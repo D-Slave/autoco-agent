@@ -11,6 +11,7 @@ from autoco_agent import __version__
 from autoco_agent.api import (
     routes_environment,
     routes_flows,
+    routes_health,
     routes_node_types,
     routes_runs,
     routes_session,
@@ -86,6 +87,7 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
     app.state.services = services
     install_error_handlers(app)
     for router in (
+        routes_health.router,
         routes_session.router,
         routes_node_types.router,
         routes_flows.router,

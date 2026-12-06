@@ -8,6 +8,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from autoco_agent.health import instance_nonce
 
 DEFAULT_PORT = 7357
 LOOPBACK_HOST = "127.0.0.1"
@@ -51,6 +54,8 @@ class Settings:
     timeout_override_seconds: float = 0.0
     # 처음 실행 때 예제 흐름을 넣는다(테스트는 끈다)
     seed_example_flow: bool = True
+    # run.sh가 실행마다 만드는 값(`GET /api/health` 확인용, autoco_agent.health). 비어 있으면 확인 불가
+    instance_nonce: str = ""
 
     @property
     def host(self) -> str:
@@ -73,6 +78,14 @@ class Settings:
         return self.data_dir / "key"
 
     @property
+    def github_host(self) -> str | None:
+        """`github_url`의 호스트(소문자, 포트 포함). https가 아니면(테스트의 file://) None: 토큰을 어떤 호스트에도 주지 않는다."""
+        parsed = urlsplit(self.github_url)
+        if parsed.scheme != "https" or not parsed.netloc or "@" in parsed.netloc:
+            return None
+        return parsed.netloc.lower()
+
+    @property
     def allowed_hosts(self) -> frozenset[str]:
         return frozenset({f"127.0.0.1:{self.port}", f"localhost:{self.port}"})
 
@@ -86,6 +99,14 @@ def default_data_dir() -> Path:
     return Path(raw).expanduser() if raw else Path.home() / ".autoco-agent"
 
 
+def _github_url() -> str:
+    url = _env_str("AUTOCO_AGENT_GITHUB_URL", "https://github.com").rstrip("/")
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("https", "file") or "@" in parsed.netloc:
+        raise ValueError("AUTOCO_AGENT_GITHUB_URL must be an https:// URL without credentials")
+    return parsed._replace(netloc=parsed.netloc.lower()).geturl()
+
+
 def load_settings() -> Settings:
     return Settings(
         data_dir=default_data_dir(),
@@ -96,5 +117,6 @@ def load_settings() -> Settings:
         codex_command=_env_str("AUTOCO_AGENT_CODEX_COMMAND", "codex"),
         gh_command=_env_str("AUTOCO_AGENT_GH_COMMAND", "gh"),
         git_command=_env_str("AUTOCO_AGENT_GIT_COMMAND", "git"),
-        github_url=_env_str("AUTOCO_AGENT_GITHUB_URL", "https://github.com").rstrip("/"),
+        github_url=_github_url(),
+        instance_nonce=instance_nonce(),
     )

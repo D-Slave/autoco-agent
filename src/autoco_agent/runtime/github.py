@@ -3,12 +3,17 @@
 - GitHub 토큰은 쓸 때마다 `gh auth token`으로 받아 이 단계 메모리에서만 쓴다. 저장·로그 금지(받자마자 가림 목록에 넣는다).
 - 토큰은 argv에 넣지 않는다: gh에는 `GH_TOKEN` 환경변수로, git에는 값 없이 변수 이름만 적힌 credential helper +
   `AUTOCO_GIT_TOKEN` 환경변수로 넘긴다.
+- credential helper는 `protocol=https`이고 `host`가 설정한 GitHub 호스트(`AUTOCO_AGENT_GITHUB_URL`의 호스트)와 같을 때만
+  토큰을 준다(리다이렉트·서브모듈·다른 원격으로 토큰이 새지 않게).
+- GitHub 호스트는 `AUTOCO_AGENT_GITHUB_URL` 하나가 기준이다. gh에는 그 호스트를 `GH_HOST`로 넘기고, 사용자 환경의
+  `GH_HOST`가 다르면 고정 문구로 거절한다.
 - git은 훅을 끄고(`core.hooksPath=/dev/null`) 터미널 질문을 끈다(`GIT_TERMINAL_PROMPT=0`).
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +22,7 @@ from typing import Any
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.process import Oversize, ProcessStartError, child_env, run_process
 
-GH_PASS_ENV = ("GH_CONFIG_DIR", "GH_HOST")
+GH_PASS_ENV = ("GH_CONFIG_DIR",)
 GH_FIXED_ENV = {
     "GH_PROMPT_DISABLED": "1",
     "GH_NO_UPDATE_NOTIFIER": "1",
@@ -26,11 +31,16 @@ GH_FIXED_ENV = {
 }
 GIT_FIXED_ENV = {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 TOKEN_ENV = "AUTOCO_GIT_TOKEN"  # noqa: S105 (환경변수 이름, 값 아님)
-# 값 없이 환경변수 이름만 적는다(argv에 비밀값 없음)
+HOST_ENV = "AUTOCO_GIT_HOST"
+HOST_MISMATCH = "GH_HOST가 AUTOCO_AGENT_GITHUB_URL의 호스트와 다릅니다(하나로 맞추세요)"
+# 값 없이 환경변수 이름만 적는다(argv에 비밀값 없음). git이 stdin으로 주는 protocol·host를 보고
+# https + 설정한 호스트일 때만 답한다. 그 밖에는 아무것도 출력하지 않는다(git은 다음 방법으로 넘어가고, 질문은 꺼져 있다)
 CREDENTIAL_HELPER = (
-    '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=${'
-    + TOKEN_ENV
-    + '}"; }; f'
+    '!f() { test "$1" = get || exit 0; p=; h=; '
+    'while IFS= read -r l; do case "$l" in protocol=*) p="${l#protocol=}";; '
+    "host=*) h=\"${l#host=}\";; '') break;; esac; done; "
+    f'test "$p" = https && test -n "${{{HOST_ENV}}}" && test "$h" = "${{{HOST_ENV}}}" || exit 0; '
+    f'echo username=x-access-token; echo "password=${{{TOKEN_ENV}}}"; }}; f'
 )
 OUTPUT_LINES = 2000
 
@@ -89,11 +99,24 @@ class GitHub:
             )
         return found
 
+    def _host(self) -> str | None:
+        """설정한 GitHub 호스트(https일 때). 사용자 환경의 GH_HOST가 다르면 거절한다."""
+        host = self.ctx.settings.github_host
+        user_host = os.environ.get("GH_HOST", "").strip().lower()
+        if host is not None and user_host and user_host != host:
+            raise GitHubError("not_configured", HOST_MISMATCH)
+        return host
+
+    def _gh_env(self, extra: dict[str, str]) -> dict[str, str]:
+        host = self._host()
+        fixed = {**GH_FIXED_ENV, **({"GH_HOST": host} if host else {}), **extra}
+        return child_env(self.ctx.settings.child_path, GH_PASS_ENV, fixed)
+
     async def token(self) -> str:
         if self._token is not None:
             return self._token
         gh = self._executable(self.ctx.settings.gh_command, "github")
-        env = child_env(self.ctx.settings.child_path, GH_PASS_ENV, GH_FIXED_ENV)
+        env = self._gh_env({})
         try:
             out = await _run(self.ctx, [gh, "auth", "token"], self.ctx.work_dir, env)
         except ProcessStartError:
@@ -107,9 +130,7 @@ class GitHub:
 
     async def gh(self, args: list[str], stdin: bytes | None = None) -> CommandOutput:
         gh = self._executable(self.ctx.settings.gh_command, "github")
-        env = child_env(
-            self.ctx.settings.child_path, GH_PASS_ENV, {**GH_FIXED_ENV, "GH_TOKEN": await self.token()}
-        )
+        env = self._gh_env({"GH_TOKEN": await self.token()})
         try:
             out = await _run(self.ctx, [gh, *args], self.ctx.work_dir, env, stdin)
         except ProcessStartError:
@@ -130,6 +151,7 @@ class GitHub:
         fixed = dict(GIT_FIXED_ENV)
         config = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
         if with_token:
+            fixed[HOST_ENV] = self._host() or ""
             fixed[TOKEN_ENV] = await self.token()
             config += ["-c", "credential.helper=", "-c", f"credential.helper={CREDENTIAL_HELPER}"]
         env = child_env(self.ctx.settings.child_path, (), fixed)

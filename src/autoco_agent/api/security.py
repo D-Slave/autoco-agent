@@ -2,7 +2,7 @@
 
 - 모든 요청: `Host`가 `127.0.0.1:<포트>`·`localhost:<포트>`여야 한다(DNS 리바인딩 차단).
 - `/api/*` 쓰기(POST·PUT·PATCH·DELETE): `Origin` 검사 → 세션 → `X-CSRF-Token`. `POST /api/session`은 `Origin`만.
-- `/api/*` 읽기: 세션.
+- `/api/*` 읽기: 세션. 예외: `GET /api/health`(run.sh 준비 확인, 비밀값 없음).
 - 세션 쿠키는 열쇠에서 나온 비밀로 서명한다(서버를 다시 띄워도 유지, 열쇠를 바꾸면 모두 무효).
 """
 
@@ -24,6 +24,7 @@ from autoco_agent.config import Settings
 SESSION_COOKIE = "autoco_session"
 SESSION_MAX_AGE = 30 * 24 * 3600
 CSRF_HEADER = "x-csrf-token"
+HEALTH_PATH = "/api/health"
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"x-content-type-options", b"nosniff"),
@@ -44,6 +45,16 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _bytes(text: str) -> bytes:
+    # 헤더(latin-1)·JSON(외톨이 서로게이트 가능) 어느 글이든 예외 없이 바이트로
+    return text.encode("utf-8", "surrogatepass")
+
+
+def same_text(a: str, b: str) -> bool:
+    """상수 시간 비교. ASCII 밖 글자가 섞여도 예외 없이 거짓."""
+    return hmac.compare_digest(_bytes(a), _bytes(b))
+
+
 class SessionSigner:
     def __init__(self, key: str, clock: Callable[[], float] = time.time) -> None:
         self._key = key
@@ -51,7 +62,7 @@ class SessionSigner:
         self._clock = clock
 
     def key_matches(self, candidate: str) -> bool:
-        return hmac.compare_digest(candidate.encode(), self._key.encode())
+        return same_text(candidate, self._key)
 
     def _sign(self, text: str) -> str:
         return _b64(hmac.new(self._secret, text.encode(), hashlib.sha256).digest())
@@ -70,11 +81,13 @@ class SessionSigner:
         """유효한 세션이면 그 nonce, 아니면 None."""
         if not cookie or len(cookie) > 256:
             return None
+        if not cookie.isascii():
+            return None
         parts = cookie.split(".")
-        if len(parts) != 3 or not parts[0].isdigit():
+        if len(parts) != 3 or not parts[0].isdecimal() or len(parts[0]) > 12:
             return None
         issued, nonce, signature = parts
-        if not hmac.compare_digest(signature, self._sign(f"{issued}.{nonce}")):
+        if not same_text(signature, self._sign(f"{issued}.{nonce}")):
             return None
         if self._clock() - int(issued) > SESSION_MAX_AGE:
             return None
@@ -153,10 +166,12 @@ class LocalSecurityMiddleware:
             return 403, "FORBIDDEN_ORIGIN"
         if path == "/api/session" and method == "POST":
             return None
+        if path == HEALTH_PATH and method == "GET":
+            return None  # run.sh 준비 확인용, 비밀값 없음
         nonce = self.signer.nonce_of(_cookie(headers.get("cookie"), SESSION_COOKIE))
         if nonce is None:
             return 401, "UNAUTHENTICATED"
-        if write and not hmac.compare_digest(headers.get(CSRF_HEADER, ""), self.signer.csrf_for(nonce)):
+        if write and not same_text(headers.get(CSRF_HEADER, ""), self.signer.csrf_for(nonce)):
             return 403, "CSRF_INVALID"
         scope.setdefault("state", {})["session_nonce"] = nonce
         return None

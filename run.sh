@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # autoco-agent 실행(설계 docs/specs/2026-12-06-p0.md 3장):
-#   점검 → (처음이거나 바뀌었으면) 설치·화면 빌드 → 데이터 폴더·열쇠 → 서버 → 브라우저 열기
+#   점검 → (처음이거나 바뀌었으면) 설치·화면 빌드 → 데이터 폴더·열쇠 → 포트 확인 → 서버 → 준비 확인 → 브라우저 열기
+#   준비 확인은 실행마다 만든 값으로 /api/health에 묻고 답을 검사한다(다른 프로그램에 열쇠 주소를 열지 않게).
 #
 # 옵션:
 #   --reset-key    브라우저 열쇠를 새로 만든다(기존 세션은 모두 끊긴다)
@@ -35,6 +36,7 @@ PORT=${AUTOCO_AGENT_PORT:-7357}
 case "$PORT" in
   ''|*[!0-9]*) echo "port must be a number" >&2; exit 2 ;;
 esac
+export AUTOCO_AGENT_PORT="$PORT"
 
 say() { printf '%s\n' "$*"; }
 warn() { printf '! %s\n' "$*" >&2; }
@@ -156,11 +158,21 @@ fi
 URL="http://127.0.0.1:$PORT/#key=$KEY"
 
 # 5. 서버 → 브라우저 -----------------------------------------------------------------
+# 포트를 이미 누가 쓰면 시작하지 않는다(다른 프로그램을 우리 서버로 알고 열쇠 주소를 열지 않게)
+if ! "$PY" -m autoco_agent port-check; then
+  fail "포트 ${PORT}를 이미 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄거나 --port로 다른 포트를 고르세요."
+fi
+
+# 실행마다 새로 만드는 값. 서버는 이 값으로 /api/health 질문에 답하고, 아래 준비 확인이 그 답을 검사한다
+AUTOCO_AGENT_INSTANCE_NONCE=$("$PY" -c 'import secrets; print(secrets.token_hex(32))')
+export AUTOCO_AGENT_INSTANCE_NONCE
 "$PY" -m autoco_agent serve &
 SERVER_PID=$!
+OPEN_PAGE=""
 stop_server() {
   kill "$SERVER_PID" 2>/dev/null || true
   wait "$SERVER_PID" 2>/dev/null || true
+  [ -z "$OPEN_PAGE" ] || rm -f "$OPEN_PAGE"
 }
 trap 'stop_server; exit 130' INT
 trap 'stop_server; exit 143' TERM
@@ -169,22 +181,35 @@ ready=0
 for _ in $(seq 1 100); do
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
     wait "$SERVER_PID" || true
-    fail "서버가 시작하지 못했습니다(위 로그를 보세요. 포트 $PORT를 다른 프로그램이 쓰고 있을 수 있습니다)."
+    fail "서버가 시작하지 못했습니다(위 로그를 보세요. 포트 ${PORT}를 다른 프로그램이 쓰고 있을 수 있습니다)."
   fi
-  if curl -s -o /dev/null -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$PORT/" 2>/dev/null; then
+  status=0
+  "$PY" -m autoco_agent health-check || status=$?
+  if [ "$status" = 0 ]; then
     ready=1
     break
+  elif [ "$status" = 3 ]; then
+    stop_server
+    fail "포트 ${PORT}에서 다른 프로그램이 답합니다. 열쇠 주소를 열지 않고 끝냅니다."
   fi
   sleep 0.2
 done
 [ "$ready" = 1 ] || { stop_server; fail "서버가 20초 안에 준비되지 않았습니다."; }
+unset AUTOCO_AGENT_INSTANCE_NONCE
 
 say ""
-say "autoco-agent가 실행 중입니다. 브라우저에서 이 주소를 여세요(열쇠가 들어 있으니 남에게 보여 주지 마세요):"
+say "autoco-agent가 실행 중입니다. 브라우저에서 이 주소를 여세요."
+say "이 주소에는 열쇠가 들어 있습니다. 남에게 보여 주거나 화면 공유·채팅에 붙이지 마세요(SECURITY.md):"
 say "  $URL"
 say "끝내려면 Ctrl+C"
 if [ "$NO_BROWSER" != 1 ]; then
-  open "$URL" >/dev/null 2>&1 || warn "브라우저를 열지 못했습니다. 위 주소를 직접 여세요."
+  # 열쇠를 open의 argv에 넣지 않는다: 데이터 폴더(700)에 600 HTML을 만들어 그 파일을 열고 몇 초 뒤 지운다
+  if OPEN_PAGE=$("$PY" -m autoco_agent open-page) && open "$OPEN_PAGE" >/dev/null 2>&1; then
+    (sleep 10; rm -f "$OPEN_PAGE") &
+  else
+    [ -z "$OPEN_PAGE" ] || rm -f "$OPEN_PAGE"
+    warn "브라우저를 열지 못했습니다. 위 주소를 직접 여세요."
+  fi
 fi
 
 wait "$SERVER_PID"
