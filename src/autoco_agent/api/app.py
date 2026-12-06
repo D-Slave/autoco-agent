@@ -12,6 +12,7 @@ from autoco_agent import __version__
 from autoco_agent.api import (
     routes_design,
     routes_environment,
+    routes_flow_transfer,
     routes_flows,
     routes_health,
     routes_node_types,
@@ -112,6 +113,7 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
         routes_health.router,
         routes_session.router,
         routes_node_types.router,
+        routes_flow_transfer.router,
         routes_flows.router,
         routes_runs.router,
         routes_environment.router,

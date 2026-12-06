@@ -30,6 +30,7 @@ from autoco_agent.runtime.skill_apply import SkillUnavailable, freeze_skills
 from autoco_agent.seed import example_graph
 from tests.conftest import BASE_URL, login
 from tests.fakes.world import World, args_of, make_world
+from tests.test_example_flow import example_flow
 
 
 @pytest.fixture
@@ -61,7 +62,7 @@ def step(run: dict[str, Any], node_id: str) -> dict[str, Any]:
 
 
 def example_flow_id(api: TestClient) -> str:
-    flow_id: str = api.get("/api/flows").json()["flows"][0]["id"]
+    flow_id: str = example_flow(api)["id"]
     return flow_id
 
 

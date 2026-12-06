@@ -1,4 +1,6 @@
-"""처음 실행 때 예제 흐름 하나를 넣는다("이슈 → 설계 → 승인 → 설계 PR"). 한 번만(meta.seeded).
+"""예제 흐름을 한 번씩 넣는다(meta에 기록): "이슈 → 설계 → 승인 → 설계 PR"(P0)과 코드 PR 예제 v2(설계 P1 9장).
+
+v2는 이미 쓰던 데이터 폴더에도 다음 시작 때 한 번 더해진다. 지운 예제는 다시 넣지 않는다.
 
 내장 스킬 행은 시작 때마다 코드의 파일과 맞춘다(`sync_builtin_skills`)."""
 
@@ -25,7 +27,9 @@ from autoco_agent.db.models import MetaRow
 from autoco_agent.nodes.ai_design import SKILL as DESIGN_SKILL
 
 SEEDED_KEY = "seeded_example_flow"
+SEEDED_V2_KEY = "seeded_example_flow_v2"
 EXAMPLE_NAME = "이슈 → 설계 → 승인 → 설계 PR"
+EXAMPLE_V2_NAME = "이슈 → 설계 → 승인 → 구현 → 리뷰 → 검사 → PR"
 
 
 def _node(
@@ -40,8 +44,11 @@ def _node(
     }
 
 
-def _edge(src: str, src_port: str, dst: str, dst_port: str) -> dict[str, Any]:
-    return {"from": {"node": src, "port": src_port}, "to": {"node": dst, "port": dst_port}}
+def _edge(src: str, src_port: str, dst: str, dst_port: str, loop: int | None = None) -> dict[str, Any]:
+    edge: dict[str, Any] = {"from": {"node": src, "port": src_port}, "to": {"node": dst, "port": dst_port}}
+    if loop is not None:
+        edge["loop"] = {"maxIterations": loop}
+    return edge
 
 
 def example_graph() -> Graph:
@@ -67,15 +74,59 @@ def example_graph() -> Graph:
     )
 
 
-def seed_example(db: Engine) -> bool:
+def example_graph_v2() -> Graph:
+    """수동 시작 → 복제 → 설계 → 승인 ─(반려)↺ 설계, (승인) → 구현 → 리뷰 ─(지적)↺ 구현, (통과) → 검사 ─(실패)↺ 구현,
+    (통과) → 코드 PR. 병합은 넣지 않는다(설계 P1 13장 1)."""
+    return Graph.model_validate(
+        {
+            "nodes": [
+                _node("trigger", "trigger.manual", 0),
+                _node("clone", "github.clone", 260),
+                _node("design", "ai.design", 520, version=3),
+                _node("approve", "human.approval", 780, version=2),
+                _node("implement", "ai.implement", 1040),
+                _node("review", "ai.review", 1300),
+                _node("check", "check.run", 1560),
+                _node("pr", "github.pr", 1820, version=3),
+            ],
+            "edges": [
+                _edge("trigger", "issue", "clone", "issue"),
+                _edge("trigger", "issue", "design", "issue"),
+                _edge("clone", "repo", "design", "repo"),
+                _edge("design", "spec", "approve", "spec"),
+                _edge("approve", "rejected", "design", "feedback", loop=2),
+                _edge("clone", "repo", "implement", "repo"),
+                _edge("design", "spec", "implement", "spec"),
+                _edge("approve", "approved", "implement", "approval"),
+                _edge("implement", "change", "review", "change"),
+                _edge("design", "spec", "review", "spec"),
+                _edge("review", "changes", "implement", "feedback", loop=2),
+                _edge("review", "approved", "check", "change"),
+                _edge("check", "failed", "implement", "feedback", loop=2),
+                _edge("check", "passed", "pr", "change"),
+                _edge("design", "spec", "pr", "spec"),
+                _edge("approve", "approved", "pr", "approval"),
+            ],
+        }
+    )
+
+
+def _seed_once(db: Engine, key: str, name: str, graph: Graph) -> bool:
     with Session(db) as session:
-        if session.get(MetaRow, SEEDED_KEY) is not None:
+        if session.get(MetaRow, key) is not None:
             return False
-    create_flow(db, EXAMPLE_NAME, example_graph())
+    create_flow(db, name, graph)
     with Session(db) as session:
-        session.add(MetaRow(key=SEEDED_KEY, value="1"))
+        session.add(MetaRow(key=key, value="1"))
         session.commit()
     return True
+
+
+def seed_example(db: Engine) -> bool:
+    """넣은 것이 있으면 True. P0 예제를 먼저 넣는다(목록은 최근 것이 위라 v2가 위에 온다)."""
+    first = _seed_once(db, SEEDED_KEY, EXAMPLE_NAME, example_graph())
+    second = _seed_once(db, SEEDED_V2_KEY, EXAMPLE_V2_NAME, example_graph_v2())
+    return first or second
 
 
 def builtin_skill() -> ParsedSkill:

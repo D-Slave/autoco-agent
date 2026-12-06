@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.registry import Failed, Succeeded
-from autoco_agent.nodes import human_approval
+from autoco_agent.nodes import ai_implement, human_approval
 from autoco_agent.nodes.ai_review import _to_result
 from autoco_agent.nodes.change import (
     FEEDBACK_ITEM_BYTES,
@@ -152,3 +154,16 @@ def test_make_feedback_trims_and_prompt_escapes() -> None:
 )
 def test_sensitive_paths(path: str, sensitive: bool) -> None:
     assert is_sensitive(path) is sensitive
+
+
+@pytest.mark.parametrize("approval", [{"approved": False, "note": "다시"}, {"note": "모양이 틀림"}])
+async def test_implement_refuses_without_approval(tmp_path: Path, approval: dict[str, Any]) -> None:
+    inputs = {
+        "repo": {"repo": "octo/hello", "defaultBranch": "main", "commit": SHA},
+        "spec": {"title": "t", "markdown": "m", "tasks": []},
+        "approval": approval,
+    }
+    ctx = SimpleNamespace(work_dir=tmp_path)
+    result = await ai_implement.execute(ctx, ai_implement.Params(), inputs)  # type: ignore[arg-type]
+    assert isinstance(result, Failed) and result.code == StepErrorCode.INVALID_INPUT
+    assert "승인" in (result.detail or "")

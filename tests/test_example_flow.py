@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from autoco_agent.api.app import create_app
 from autoco_agent.config import Settings
 from autoco_agent.db import runs as runs_repo
+from autoco_agent.seed import EXAMPLE_NAME, EXAMPLE_V2_NAME
 from tests.conftest import BASE_URL, login
 from tests.fakes.world import TOKEN, World, args_of, env_names, make_world
 
@@ -71,14 +72,18 @@ def wait_status(api: TestClient, run_id: str, *wanted: str, timeout: float = 20)
 
 
 def start_example(api: TestClient) -> dict[str, Any]:
-    flows = api.get("/api/flows").json()["flows"]
-    assert len(flows) == 1 and flows[0]["valid"] is True
-    response = api.post(
-        f"/api/flows/{flows[0]['id']}/runs", json={"inputs": {"repo": "octo/hello", "issue": 1}}
-    )
+    flow = example_flow(api)
+    assert flow["valid"] is True
+    response = api.post(f"/api/flows/{flow['id']}/runs", json={"inputs": {"repo": "octo/hello", "issue": 1}})
     assert response.status_code == 201, response.text
     run: dict[str, Any] = response.json()
     return run
+
+
+def example_flow(api: TestClient, name: str = EXAMPLE_NAME) -> dict[str, Any]:
+    """시드한 예제 흐름(이름으로). 예제가 둘이라 목록 순서에 기대지 않는다."""
+    found: dict[str, Any] = next(f for f in api.get("/api/flows").json()["flows"] if f["name"] == name)
+    return found
 
 
 def step(run: dict[str, Any], node_id: str) -> dict[str, Any]:
@@ -302,7 +307,7 @@ def test_codex_runner(api: TestClient, world: World) -> None:
         {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}},
     ]
     (world.bin / "codex-events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
-    flow = api.get("/api/flows").json()["flows"][0]
+    flow = example_flow(api)
     full = api.get(f"/api/flows/{flow['id']}").json()
     for node in full["graph"]["nodes"]:
         if node["id"] == "design":
@@ -327,7 +332,9 @@ def test_seed_once_and_environment(world: World) -> None:
     for _ in range(2):
         with TestClient(create_app(world.settings), base_url=BASE_URL) as client:
             login(client, world.settings)
-            assert len(client.get("/api/flows").json()["flows"]) == 1
+            flows = client.get("/api/flows").json()["flows"]
+            # 예제 둘(P0 설계 PR, P1 코드 PR), 다시 켜도 그대로. v2가 나중에 들어가 위에 온다
+            assert [(f["name"], f["valid"]) for f in flows] == [(EXAMPLE_V2_NAME, True), (EXAMPLE_NAME, True)]
     with TestClient(create_app(world.settings), base_url=BASE_URL) as client:
         login(client, world.settings)
         tools = {t["name"]: t for t in client.get("/api/environment?refresh=1").json()["tools"]}
