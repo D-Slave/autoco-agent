@@ -1,0 +1,36 @@
+# 개발 의존성 잠금(실행 의존성 + 테스트·린트). CI가 쓴다. 만든 방법은 README의 '잠금 파일' 절.
+# pip install --uploaded-prior-to 2026-11-22 -e .[dev] && pip freeze --exclude-editable (Python 3.12)
+alembic==1.20.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+ast_serialize==0.13.1
+certifi==2026.11.20
+click==8.5.1
+fastapi==0.165.0
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.20
+iniconfig==2.3.1
+librt==0.17.0
+Mako==1.4.3
+MarkupSafe==3.0.4
+mypy==2.4.1
+mypy_extensions==1.2.0
+opentelemetry-api==1.45.2
+packaging==26.3
+pathspec==1.1.1
+pluggy==1.7.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
+ruff==0.17.6
+SQLAlchemy==2.1.9
+sqlmodel==0.0.50
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.54.0

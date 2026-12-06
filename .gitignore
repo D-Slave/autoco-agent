@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+.coverage
+# 화면 빌드 결과(run.sh가 web/out에서 복사한다)
+src/autoco_agent/static/
+.DS_Store

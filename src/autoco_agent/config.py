@@ -1,0 +1,98 @@
+"""실행 설정. 모두 환경변수로 바꿀 수 있다(테스트는 임시 데이터 폴더를 넣는다).
+
+비밀값은 여기 두지 않는다: claude·codex·gh가 각자 로그인 정보를 보관하고, 열쇠는 데이터 폴더의 `key` 파일에만 있다.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_PORT = 7357
+LOOPBACK_HOST = "127.0.0.1"
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def _env_str(name: str, default: str) -> str:
+    value = os.environ.get(name, "").strip()
+    return value or default
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    port: int = DEFAULT_PORT
+    concurrency: int = 1
+    retention_days: int = 7
+    claude_command: str = "claude"
+    codex_command: str = "codex"
+    gh_command: str = "gh"
+    git_command: str = "git"
+    # 복제 주소의 앞부분. 테스트는 로컬 bare 레포 폴더(file://)를 넣는다
+    github_url: str = "https://github.com"
+    # 자식 프로세스 PATH. 기본은 서버를 띄운 셸의 PATH(비밀값이 아니다)
+    child_path: str = field(default_factory=lambda: os.environ.get("PATH", "/usr/bin:/bin"))
+    kill_grace_seconds: float = 5.0
+    cleanup_interval_seconds: float = 3600.0
+    # 테스트에서 노드 시간 제한을 줄인다(0이면 노드 선언값)
+    timeout_override_seconds: float = 0.0
+
+    @property
+    def host(self) -> str:
+        return LOOPBACK_HOST
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "data.db"
+
+    @property
+    def runs_dir(self) -> Path:
+        return self.data_dir / "runs"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
+    def key_path(self) -> Path:
+        return self.data_dir / "key"
+
+    @property
+    def allowed_hosts(self) -> frozenset[str]:
+        return frozenset({f"127.0.0.1:{self.port}", f"localhost:{self.port}"})
+
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        return frozenset(f"http://{host}" for host in self.allowed_hosts)
+
+
+def default_data_dir() -> Path:
+    raw = os.environ.get("AUTOCO_AGENT_HOME", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".autoco-agent"
+
+
+def load_settings() -> Settings:
+    return Settings(
+        data_dir=default_data_dir(),
+        port=_env_int("AUTOCO_AGENT_PORT", DEFAULT_PORT, 1024, 65535),
+        concurrency=_env_int("AUTOCO_AGENT_CONCURRENCY", 1, 1, 16),
+        retention_days=_env_int("AUTOCO_AGENT_RETENTION_DAYS", 7, 1, 365),
+        claude_command=_env_str("AUTOCO_AGENT_CLAUDE_COMMAND", "claude"),
+        codex_command=_env_str("AUTOCO_AGENT_CODEX_COMMAND", "codex"),
+        gh_command=_env_str("AUTOCO_AGENT_GH_COMMAND", "gh"),
+        git_command=_env_str("AUTOCO_AGENT_GIT_COMMAND", "git"),
+        github_url=_env_str("AUTOCO_AGENT_GITHUB_URL", "https://github.com").rstrip("/"),
+    )
