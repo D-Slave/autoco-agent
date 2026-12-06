@@ -8,23 +8,27 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 from autoco_agent import __version__
-from autoco_agent.api import routes_session
+from autoco_agent.api import routes_flows, routes_node_types, routes_session
 from autoco_agent.api.deps import Services
 from autoco_agent.api.errors import ApiError, install_error_handlers
 from autoco_agent.api.security import LocalSecurityMiddleware, SessionSigner
 from autoco_agent.api.static import static_router
 from autoco_agent.config import Settings
+from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.db.engine import create_db_engine, migrate
+from autoco_agent.nodes import build_registry
 from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
 
 
-def build_services(settings: Settings) -> Services:
+def build_services(settings: Settings, registry: NodeRegistry | None = None) -> Services:
     ensure_data_dir(settings)
     key = ensure_key(settings)
     db = create_db_engine(settings.db_path)
     migrate(db)
     settings.db_path.chmod(0o600)
-    return Services(settings=settings, db=db, signer=SessionSigner(key))
+    return Services(
+        settings=settings, db=db, signer=SessionSigner(key), registry=registry or build_registry()
+    )
 
 
 def _api_not_found() -> APIRouter:
@@ -39,8 +43,8 @@ def _api_not_found() -> APIRouter:
     return router
 
 
-def create_app(settings: Settings) -> FastAPI:
-    services = build_services(settings)
+def create_app(settings: Settings, registry: NodeRegistry | None = None) -> FastAPI:
+    services = build_services(settings, registry)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -58,6 +62,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.services = services
     install_error_handlers(app)
     app.include_router(routes_session.router)
+    app.include_router(routes_node_types.router)
+    app.include_router(routes_flows.router)
     app.include_router(_api_not_found())
     app.include_router(static_router())
     app.add_middleware(LocalSecurityMiddleware, settings=settings, signer=services.signer)

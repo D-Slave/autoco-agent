@@ -9,6 +9,7 @@ from sqlalchemy import Engine
 
 from autoco_agent.api.security import AttemptLimiter, SessionSigner
 from autoco_agent.config import Settings
+from autoco_agent.core.registry import NodeRegistry
 
 
 @dataclass
@@ -16,6 +17,7 @@ class Services:
     settings: Settings
     db: Engine
     signer: SessionSigner
+    registry: NodeRegistry
     limiter: AttemptLimiter = field(default_factory=AttemptLimiter)
 
 

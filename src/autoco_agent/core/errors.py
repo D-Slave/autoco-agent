@@ -1,0 +1,46 @@
+"""단계 실패 코드와 고정 문구. 화면·API는 이 코드로 분기하고 문구를 그대로 보여 준다."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class StepErrorCode(StrEnum):
+    INTERRUPTED = "INTERRUPTED"
+    TIMEOUT = "TIMEOUT"
+    CANCELLED = "CANCELLED"
+    INVALID_INPUT = "INVALID_INPUT"
+    NODE_FAILED = "NODE_FAILED"
+    MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED"
+    MODEL_AUTH_FAILED = "MODEL_AUTH_FAILED"
+    MODEL_RATE_LIMITED = "MODEL_RATE_LIMITED"
+    MODEL_FAILED = "MODEL_FAILED"
+    MODEL_TOOL_VIOLATION = "MODEL_TOOL_VIOLATION"
+    INVALID_OUTPUT = "INVALID_OUTPUT"
+    GITHUB_NOT_CONFIGURED = "GITHUB_NOT_CONFIGURED"
+    GITHUB_FAILED = "GITHUB_FAILED"
+    GIT_FAILED = "GIT_FAILED"
+    INTERNAL = "INTERNAL"
+
+
+STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
+    StepErrorCode.INTERRUPTED: "서버가 멈춰 단계가 중단됐습니다(다시 하면 안 되는 노드)",
+    StepErrorCode.TIMEOUT: "단계가 시간 제한을 넘어 멈췄습니다",
+    StepErrorCode.CANCELLED: "실행이 취소됐습니다",
+    StepErrorCode.INVALID_INPUT: "단계 입력이 올바르지 않습니다",
+    StepErrorCode.NODE_FAILED: "노드가 실패했습니다",
+    StepErrorCode.MODEL_NOT_CONFIGURED: "모델 CLI를 찾을 수 없거나 시작할 수 없습니다",
+    StepErrorCode.MODEL_AUTH_FAILED: "모델 CLI 인증에 실패했습니다(터미널에서 다시 로그인하세요)",
+    StepErrorCode.MODEL_RATE_LIMITED: "모델 사용량 한도에 걸렸습니다",
+    StepErrorCode.MODEL_FAILED: "모델 실행이 실패했습니다",
+    StepErrorCode.MODEL_TOOL_VIOLATION: "모델이 허용되지 않은 도구를 쓰려 해 멈췄습니다",
+    StepErrorCode.INVALID_OUTPUT: "모델 결과가 정해진 모양이 아닙니다",
+    StepErrorCode.GITHUB_NOT_CONFIGURED: "gh CLI를 찾을 수 없거나 로그인돼 있지 않습니다",
+    StepErrorCode.GITHUB_FAILED: "GitHub 요청이 실패했습니다",
+    StepErrorCode.GIT_FAILED: "git 명령이 실패했습니다",
+    StepErrorCode.INTERNAL: "내부 오류로 단계가 실패했습니다",
+}
+
+
+def step_error_message(code: StepErrorCode) -> str:
+    return STEP_ERROR_MESSAGES[code]

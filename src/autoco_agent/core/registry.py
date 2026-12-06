@@ -1,0 +1,97 @@
+"""노드 등록부(설계 5장). 노드 종류는 코드로만 등록한다.
+
+노드마다 종류·버전·이름·포트·속성 모델(Pydantic → JSON 스키마)·권한·시간 제한·다시 해도 되는지를 선언한다.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel
+
+from autoco_agent.core.errors import StepErrorCode
+from autoco_agent.core.permissions import Permission
+from autoco_agent.core.ports import Port
+
+
+@dataclass(frozen=True)
+class Succeeded:
+    outputs: dict[str, Any]
+    usage: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class WaitHuman:
+    message: str
+
+
+@dataclass(frozen=True)
+class Failed:
+    code: StepErrorCode
+    # 화면에 보일 덧붙임(이미 가린 글만). 없으면 코드의 고정 문구만
+    detail: str | None = None
+
+
+NodeResult = Succeeded | WaitHuman | Failed
+ParamsModel = type[BaseModel]
+
+# (문맥, 속성, 입력 포트 값) → 결과. 문맥 타입은 runtime이 정한다(core는 모른다)
+Execute = Callable[[Any, Any, dict[str, Any]], Awaitable[NodeResult]]
+# 사람 결정(승인 여부, 메모) → 출력 포트 값
+Decide = Callable[[bool, str], dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class NodeSpec:
+    type: str
+    type_version: int
+    title: str
+    description: str
+    category: str
+    inputs: tuple[Port, ...]
+    outputs: tuple[Port, ...]
+    params_model: ParamsModel
+    permissions: frozenset[Permission]
+    timeout_seconds: int
+    retry_safe: bool
+    trigger: bool = False
+    human: bool = False
+    # 트리거만: 실행 시작 때 받는 입력의 모델
+    run_inputs_model: ParamsModel | None = None
+
+    def input(self, name: str) -> Port | None:
+        return next((p for p in self.inputs if p.name == name), None)
+
+    def output(self, name: str) -> Port | None:
+        return next((p for p in self.outputs if p.name == name), None)
+
+
+@dataclass(frozen=True)
+class NodeDefinition:
+    spec: NodeSpec
+    execute: Execute
+    decide: Decide | None = None
+
+
+@dataclass
+class NodeRegistry:
+    _nodes: dict[tuple[str, int], NodeDefinition] = field(default_factory=dict)
+
+    def register(self, definition: NodeDefinition) -> None:
+        key = (definition.spec.type, definition.spec.type_version)
+        if key in self._nodes:
+            raise ValueError(f"duplicate node type {key}")
+        if definition.spec.human and definition.decide is None:
+            raise ValueError("human node needs decide")
+        self._nodes[key] = definition
+
+    def get(self, node_type: str, type_version: int) -> NodeDefinition | None:
+        return self._nodes.get((node_type, type_version))
+
+    def has_type(self, node_type: str) -> bool:
+        return any(t == node_type for t, _ in self._nodes)
+
+    def all(self) -> Iterable[NodeDefinition]:
+        return sorted(self._nodes.values(), key=lambda d: (d.spec.category, d.spec.type, d.spec.type_version))
