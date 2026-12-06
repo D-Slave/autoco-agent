@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","cwd":"__CWD__","session_id":"s-fake","tools":["Glob","Grep","Read","StructuredOutput"],"mcp_servers":[],"model":"fake-model","permissionMode":"default","claude_code_version":"0.0.0-fake"}
+{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Invalid API key"}]}}
+{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key","usage":{}}
+#exit 1

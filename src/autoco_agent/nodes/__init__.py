@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from autoco_agent.core.registry import NodeRegistry
+from autoco_agent.nodes import ai_design, github_clone, github_pr, human_approval, trigger_manual
+
+ALL = (trigger_manual, github_clone, ai_design, human_approval, github_pr)
 
 
 def build_registry() -> NodeRegistry:
-    return NodeRegistry()
+    registry = NodeRegistry()
+    for module in ALL:
+        registry.register(module.DEFINITION)
+    return registry

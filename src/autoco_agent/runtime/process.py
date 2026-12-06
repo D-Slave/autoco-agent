@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import os
 import signal
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -230,3 +230,28 @@ async def _finish_readers(readers: asyncio.Future[tuple[None, bytes, None]]) -> 
         readers.cancel()
         return b""
     return stderr
+
+
+async def run_until_stopped(
+    coro: Coroutine[object, object, ProcessResult], stop: asyncio.Event
+) -> ProcessResult | None:
+    """프로세스를 돌리다 stop이 켜지면(예: 도구 위반) 프로세스 그룹을 멈추고 None. 시작 실패는 ProcessStartError."""
+    process = asyncio.create_task(coro)
+    watcher = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({process, watcher}, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        await _cancel(process)
+        raise
+    finally:
+        watcher.cancel()
+    if stop.is_set():
+        await _cancel(process)
+        return None
+    return process.result()
+
+
+async def _cancel(task: asyncio.Task[ProcessResult]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError, ProcessStartError):
+        await task

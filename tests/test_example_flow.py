@@ -1,0 +1,282 @@
+"""예제 흐름 끝까지(이슈 → 복제 → 설계 → 승인 → 설계 PR): 가짜 claude·gh, 로컬 bare 원격. 실제 Claude·GitHub는 부르지 않는다."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from autoco_agent.api.app import create_app
+from autoco_agent.config import Settings
+from autoco_agent.db import runs as runs_repo
+from tests.conftest import BASE_URL, login
+from tests.fakes.world import TOKEN, World, args_of, env_names, make_world
+
+ALLOWED_ENV = {
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "CLAUDE_CONFIG_DIR",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "DISABLE_AUTOUPDATER",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "PWD",
+    "SHLVL",
+    "OLDPWD",
+    "_",
+}
+
+
+@pytest.fixture
+def world(tmp_path: Path, settings: Settings) -> World:
+    return make_world(tmp_path, replace(settings, seed_example_flow=True))
+
+
+@pytest.fixture
+def api(world: World) -> Iterator[TestClient]:
+    with TestClient(create_app(world.settings), base_url=BASE_URL) as client:
+        login(client, world.settings)
+        yield client
+
+
+def wait_status(api: TestClient, run_id: str, *wanted: str, timeout: float = 20) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        run: dict[str, Any] = api.get(f"/api/runs/{run_id}").json()
+        if run["status"] in wanted:
+            return run
+        time.sleep(0.05)
+    raise AssertionError(json.dumps(run, ensure_ascii=False)[:3000])
+
+
+def start_example(api: TestClient) -> dict[str, Any]:
+    flows = api.get("/api/flows").json()["flows"]
+    assert len(flows) == 1 and flows[0]["valid"] is True
+    response = api.post(
+        f"/api/flows/{flows[0]['id']}/runs", json={"inputs": {"repo": "octo/hello", "issue": 1}}
+    )
+    assert response.status_code == 201, response.text
+    run: dict[str, Any] = response.json()
+    return run
+
+
+def step(run: dict[str, Any], node_id: str) -> dict[str, Any]:
+    found: dict[str, Any] = next(s for s in run["steps"] if s["nodeId"] == node_id)
+    return found
+
+
+def test_example_flow_end_to_end(api: TestClient, world: World) -> None:
+    run = start_example(api)
+    waiting = wait_status(api, run["id"], "WAITING_HUMAN", "FAILED")
+    assert waiting["status"] == "WAITING_HUMAN", json.dumps(waiting["steps"], ensure_ascii=False)
+    issue = step(waiting, "trigger")["outputs"]["issue"]
+    assert issue["number"] == 1 and issue["repo"] == "octo/hello"
+    repo = step(waiting, "clone")["outputs"]["repo"]
+    assert repo["defaultBranch"] == "main" and len(repo["commit"]) == 40
+    design = step(waiting, "design")
+    assert design["outputs"]["spec"]["title"] == "덧셈 함수 문서화"
+    assert design["usage"]["inputTokens"] == 100
+
+    approve_id = step(waiting, "approve")["id"]
+    approved = api.post(f"/api/runs/{run['id']}/steps/{approve_id}/approve", json={"note": "좋아요"})
+    assert approved.status_code == 200
+    done = wait_status(api, run["id"], "SUCCEEDED", "FAILED")
+    assert done["status"] == "SUCCEEDED", json.dumps(done["steps"], ensure_ascii=False)
+    pr = step(done, "pr")["outputs"]["pr"]
+    assert pr["url"] == "https://github.com/octo/hello/pull/7"
+    assert pr["number"] == 7
+    assert pr["branch"] == f"autoco-agent/issue-1-{run['id'][:8]}"
+
+    document = world.git("show", f"{pr['branch']}:docs/agent/issue-1.md")
+    assert document.startswith("# 덧셈 함수 문서화")
+    assert "- [ ] README에 add 예제가 있다" in document
+
+    _check_claude_call(world, run["id"])
+    _check_gh_calls(world)
+    _check_no_token_in_events(api, run["id"])
+
+
+def _check_claude_call(world: World, run_id: str) -> None:
+    (call,) = world.calls("claude")
+    args = args_of(call)
+    assert args[0] == "-p"
+    assert args[args.index("--tools") + 1] == "Read,Grep,Glob"
+    assert args[args.index("--allowedTools") + 1] == "Read,Grep,Glob"
+    assert args[args.index("--permission-mode") + 1] == "default"
+    assert {"--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(args)
+    assert json.loads(args[args.index("--json-schema") + 1])["required"] == ["title", "markdown", "tasks"]
+    assert Path(args[args.index("--append-system-prompt-file") + 1]).name == "SKILL.md"
+    assert env_names(call) <= ALLOWED_ENV
+    assert (call / "cwd").read_text().strip().endswith(f"runs/{run_id}/repo")
+    prompt = (call / "stdin").read_text()
+    # 이슈 글은 태그 안에 이스케이프돼 들어간다(태그를 닫는 글로 빠져나갈 수 없다)
+    assert "&lt;/issue_title&gt;" in prompt
+    assert "&lt;script&gt;" in prompt
+    assert prompt.count("</issue_title>") == 1
+    assert TOKEN not in prompt
+
+
+def _check_gh_calls(world: World) -> None:
+    calls = world.calls("gh")
+    for call in calls:
+        assert TOKEN not in (call / "args").read_text()
+    creates = [c for c in calls if args_of(c)[:2] == ["pr", "create"]]
+    assert len(creates) == 1
+    args = args_of(creates[0])
+    assert args[args.index("--base") + 1] == "main"
+    assert "GH_TOKEN" in env_names(creates[0])
+    assert "Refs #1" in (creates[0] / "stdin").read_text()
+
+
+def _check_no_token_in_events(api: TestClient, run_id: str) -> None:
+    services = api.app.state.services  # type: ignore[attr-defined]
+    for row in runs_repo.events_after(services.db, run_id, 0, limit=10_000):
+        assert TOKEN not in row.data_json
+
+
+def test_reject_stops_before_pr(api: TestClient, world: World) -> None:
+    run = start_example(api)
+    waiting = wait_status(api, run["id"], "WAITING_HUMAN", "FAILED")
+    approve_id = step(waiting, "approve")["id"]
+    api.post(f"/api/runs/{run['id']}/steps/{approve_id}/reject", json={"note": "다시"})
+    done = wait_status(api, run["id"], "REJECTED")
+    assert step(done, "pr")["status"] == "SKIPPED"
+    assert not [c for c in world.calls("gh") if args_of(c)[:2] == ["pr", "create"]]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "code"),
+    [
+        ("bad-tools", "MODEL_TOOL_VIOLATION"),
+        ("tool-call-bash", "MODEL_TOOL_VIOLATION"),
+        ("auth-failed", "MODEL_AUTH_FAILED"),
+        ("rate-limit", "MODEL_RATE_LIMITED"),
+        ("no-output", "INVALID_OUTPUT"),
+        ("bad-shape", "INVALID_OUTPUT"),
+        ("crash", "MODEL_FAILED"),
+    ],
+)
+def test_design_failures(api: TestClient, world: World, scenario: str, code: str) -> None:
+    world.scenario(scenario)
+    run = start_example(api)
+    done = wait_status(api, run["id"], "FAILED", "WAITING_HUMAN")
+    design = step(done, "design")
+    assert (done["status"], design["status"], design["errorCode"]) == ("FAILED", "FAILED", code)
+    assert step(done, "pr")["status"] == "SKIPPED"
+
+
+def test_cancel_kills_hanging_claude(api: TestClient, world: World) -> None:
+    world.scenario("hang")
+    run = start_example(api)
+    deadline = time.monotonic() + 20
+    pid_file: Path | None = None
+    while time.monotonic() < deadline and pid_file is None:
+        calls = world.calls("claude")
+        if calls and (calls[0] / "child.pid").exists():
+            pid_file = calls[0] / "child.pid"
+        time.sleep(0.05)
+    assert pid_file is not None
+    child = int(pid_file.read_text())
+    assert api.post(f"/api/runs/{run['id']}/cancel").status_code == 202
+    done = wait_status(api, run["id"], "CANCELLED")
+    assert step(done, "design")["status"] == "CANCELLED"
+    import os
+
+    for _ in range(100):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError("claude grandchild survived cancel")
+
+
+def test_missing_gh_login(api: TestClient, world: World) -> None:
+    (world.bin / "token").write_text("")
+    run = start_example(api)
+    done = wait_status(api, run["id"], "FAILED")
+    assert step(done, "trigger")["errorCode"] == "GITHUB_NOT_CONFIGURED"
+
+
+def test_node_types_for_real_nodes(api: TestClient) -> None:
+    body = api.get("/api/node-types").json()
+    types = {n["type"]: n for n in body["nodeTypes"]}
+    assert set(types) == {"trigger.manual", "github.clone", "ai.design", "human.approval", "github.pr"}
+    design = types["ai.design"]["paramsSchema"]
+    assert design["properties"]["runner"]["enum"] == ["claude", "codex"]
+    assert design["properties"]["extraInstructions"]["x-widget"] == "textarea"
+    assert types["trigger.manual"]["runInputsSchema"]["required"] == ["issue"]
+    assert types["github.pr"]["retrySafe"] is False
+    assert types["human.approval"]["human"] is True
+    for node in body["nodeTypes"]:
+        raw = json.dumps(node)
+        assert "$ref" not in raw and "anyOf" not in raw
+
+
+def test_codex_runner(api: TestClient, world: World) -> None:
+    result = {
+        "title": "Codex 설계",
+        "markdown": "# 목표\n\n문서화",
+        "tasks": [{"key": "T1", "title": "README", "description": "쓴다", "acceptanceCriteria": ["있다"]}],
+    }
+    (world.bin / "codex-result.json").write_text(json.dumps(result, ensure_ascii=False))
+    events = [
+        {"type": "thread.started", "thread_id": "t"},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "읽는 중"}},
+        {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}},
+    ]
+    (world.bin / "codex-events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    flow = api.get("/api/flows").json()["flows"][0]
+    full = api.get(f"/api/flows/{flow['id']}").json()
+    for node in full["graph"]["nodes"]:
+        if node["id"] == "design":
+            node["params"] = {"runner": "codex"}
+    saved = api.put(
+        f"/api/flows/{flow['id']}",
+        json={"name": full["name"], "graph": full["graph"], "version": full["version"]},
+    )
+    assert saved.status_code == 200
+    run = start_example(api)
+    waiting = wait_status(api, run["id"], "WAITING_HUMAN", "FAILED")
+    design = step(waiting, "design")
+    assert design["status"] == "SUCCEEDED", design
+    assert design["outputs"]["spec"]["runner"] == "codex"
+    assert design["usage"]["outputTokens"] == 5
+    args = (world.bin / "codex-calls" / "args").read_text().split("\0")
+    assert args[args.index("--sandbox") + 1] == "read-only"
+    assert "autoco-agent-design" in (world.bin / "codex-calls" / "stdin").read_text()
+
+
+def test_seed_once_and_environment(world: World) -> None:
+    for _ in range(2):
+        with TestClient(create_app(world.settings), base_url=BASE_URL) as client:
+            login(client, world.settings)
+            assert len(client.get("/api/flows").json()["flows"]) == 1
+    with TestClient(create_app(world.settings), base_url=BASE_URL) as client:
+        login(client, world.settings)
+        tools = {t["name"]: t for t in client.get("/api/environment?refresh=1").json()["tools"]}
+        assert tools["claude"]["installed"] and tools["claude"]["loggedIn"] is True
+        assert tools["gh"]["loggedIn"] is True
+        assert tools["git"]["installed"] and tools["git"]["loggedIn"] is None
+        assert TOKEN not in json.dumps(tools)

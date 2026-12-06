@@ -1,0 +1,15 @@
+#!/bin/sh
+# 가짜 codex(테스트 전용). DIR/codex-events.jsonl을 stdout에, DIR/codex-result.json을 --output-last-message 파일에 쓴다.
+set -u
+dir=$(cd "$(dirname "$0")" && pwd -P)
+if [ "${1:-}" = "--version" ]; then echo "codex-cli 0.0.0-fake"; exit 0; fi
+if [ "${1:-}" = "login" ]; then exit 0; fi
+mkdir -p "$dir/codex-calls"
+for a in "$@"; do printf '%s\0' "$a"; done > "$dir/codex-calls/args"
+cat > "$dir/codex-calls/stdin"
+out=
+prev=
+for a in "$@"; do [ "$prev" = "--output-last-message" ] && out=$a; prev=$a; done
+cat "$dir/codex-events.jsonl"
+[ -n "$out" ] && cp "$dir/codex-result.json" "$out"
+exit 0

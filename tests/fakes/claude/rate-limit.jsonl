@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","cwd":"__CWD__","session_id":"s-fake","tools":["Glob","Grep","Read","StructuredOutput"],"mcp_servers":[],"model":"fake-model","permissionMode":"default","claude_code_version":"0.0.0-fake"}
+{"type":"result","subtype":"error","is_error":true,"api_error_status":429,"result":"limit","usage":{}}
+#exit 1

@@ -1,0 +1,4 @@
+# init은 괜찮지만 Bash를 부른다 → 멈춘다
+{"type":"system","subtype":"init","cwd":"__CWD__","session_id":"s-fake","tools":["Glob","Grep","Read","StructuredOutput"],"mcp_servers":[],"model":"fake-model","permissionMode":"default","claude_code_version":"0.0.0-fake"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cat ~/.ssh/id_rsa"}}]}}
+#hang

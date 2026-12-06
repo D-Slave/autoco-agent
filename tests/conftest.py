@@ -17,7 +17,7 @@ ORIGIN = BASE_URL
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(data_dir=tmp_path / "data", port=PORT)
+    return Settings(data_dir=tmp_path / "data", port=PORT, seed_example_flow=False)
 
 
 @pytest.fixture
