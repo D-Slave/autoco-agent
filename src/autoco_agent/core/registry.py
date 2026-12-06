@@ -66,6 +66,8 @@ class NodeSpec:
     executes_commands: bool = False
     # 옛 버전(지난 흐름·실행을 읽으려고 남김). 팔레트에는 보이지 않는다
     deprecated: bool = False
+    # 샌드박스 안에서 도는 노드(샌드박스를 못 쓰면 시작하지 않는다)
+    sandboxed: bool = False
 
     def input(self, name: str) -> Port | None:
         return next((p for p in self.inputs if p.name == name), None)
@@ -91,6 +93,9 @@ class NodeRegistry:
             raise ValueError(f"duplicate node type {key}")
         if definition.spec.human and definition.decide is None:
             raise ValueError("human node needs decide")
+        for port in definition.spec.inputs:
+            if port.loop_target and (port.required or port.type.value != "feedback"):
+                raise ValueError("loop target input must be an optional feedback port")
         self._nodes[key] = definition
 
     def get(self, node_type: str, type_version: int) -> NodeDefinition | None:

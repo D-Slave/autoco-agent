@@ -9,6 +9,9 @@
 - 갑자기 죽은 뒤 다시 켜지면, 단계가 기록해 둔 자식 프로세스 그룹이 아직 남아 있고 우리 것으로 보이면 먼저 멈춘다.
 - 단계 출력은 저장하기 전에 가린다(토큰 모양·알려 준 비밀값). 뒤 노드(예: 설계 PR 커밋)도 가린 값을 받는다.
 - 단계별 로그 수는 메모리에서 센다(단계 시작·복구 때 DB에서 한 번 읽는다).
+- 갈래·되돌림(설계 P1 3장): 노드마다 가장 큰 회차 단계가 "현재 단계"다. 채우지 않은 갈래 뒤 단계는 SKIPPED(번짐).
+  되돌림 포트를 채우면 반복 구간 단계의 새 회차를 만들고, 상한을 넘으면 FAILED(LOOP_LIMIT).
+  받을 곳 없는 되돌림 지적은 FAILED(FEEDBACK_UNHANDLED)(사람 노드는 P0처럼 반려).
 상태 규칙(전이·도출)은 core.run_state에 있다. 여기는 저장·알림·작업만 한다.
 """
 
@@ -19,6 +22,8 @@ import contextlib
 import functools
 import json
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -28,11 +33,13 @@ from sqlalchemy import Engine
 from autoco_agent.config import Settings
 from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.graph import Graph
+from autoco_agent.core.ports import PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeRegistry, NodeResult, Succeeded, WaitHuman
 from autoco_agent.core.run_state import (
     TERMINAL_RUN,
     RunStatus,
     StepStatus,
+    branch_skips,
     cancel_targets,
     check_transition,
     derive_run_status,
@@ -114,7 +121,7 @@ class Executor:
     # 재시작 -----------------------------------------------------------------------
     def recover(self) -> None:
         for run in repo.active_runs(self.db):
-            for step in repo.steps_of(self.db, run.id):
+            for step in repo.current_steps(self.db, run.id):
                 self._kill_orphans(run, step)
                 self._recover_step(run, step)
             self._settle(run.id)
@@ -172,14 +179,35 @@ class Executor:
 
     def _start_ready(self, run: RunRow) -> None:
         graph = Graph.model_validate(json.loads(run.graph_json))
-        steps = {s.node_id: s for s in repo.steps_of(self.db, run.id)}
-        statuses = {node_id: StepStatus(s.status) for node_id, s in steps.items()}
-        if BLOCKING & set(statuses.values()):
+        steps = {s.node_id: s for s in repo.current_steps(self.db, run.id)}
+        if BLOCKING & {StepStatus(s.status) for s in steps.values()}:
             return
-        for node_id in ready_steps(graph, statuses):
+        steps = self._apply_branch_skips(graph, steps)
+        statuses = {node_id: StepStatus(s.status) for node_id, s in steps.items()}
+        for node_id in ready_steps(graph, statuses, _filled(steps), self._required_for(graph)):
             if len(self._tasks) >= self.settings.concurrency:
                 return
             self._launch(run, graph, steps[node_id], steps)
+
+    def _required_for(self, graph: Graph) -> Callable[[str, str], bool]:
+        """(노드 id, 입력 포트) → 필수 입력인지(모르는 노드·포트는 필수로 본다)."""
+
+        def required(node_id: str, port: str) -> bool:
+            node = graph.node(node_id)
+            definition = self.registry.get(node.type, node.type_version) if node is not None else None
+            spec_port = definition.spec.input(port) if definition is not None else None
+            return spec_port.required if spec_port is not None else True
+
+        return required
+
+    def _apply_branch_skips(self, graph: Graph, steps: dict[str, StepRow]) -> dict[str, StepRow]:
+        """채우지 않은 갈래 때문에 돌 수 없는 PENDING 단계를 SKIPPED(skipped_branch)로 바꾼다."""
+        statuses = {node_id: StepStatus(s.status) for node_id, s in steps.items()}
+        for node_id in branch_skips(graph, statuses, _filled(steps), self._required_for(graph)):
+            steps[node_id] = self._set_step(
+                steps[node_id], StepStatus.SKIPPED, skipped_branch=True, finished_at=utcnow()
+            )
+        return steps
 
     def _launch(self, run: RunRow, graph: Graph, step: StepRow, steps: dict[str, StepRow]) -> None:
         if run.status == RunStatus.QUEUED.value:
@@ -201,6 +229,9 @@ class Executor:
             source = steps[edge.source.node]
             outputs = json.loads(source.outputs_json) if source.outputs_json else {}
             inputs[edge.target.port] = outputs.get(edge.source.port)
+        step = steps[node_id]
+        if step.loop_inputs_json:
+            inputs.update(json.loads(step.loop_inputs_json))
         return inputs
 
     # 단계 실행 ---------------------------------------------------------------------
@@ -322,13 +353,17 @@ class Executor:
             return
         if isinstance(result, Succeeded):
             usage = json.dumps(result.usage) if result.usage else None
-            self._set_step(
-                step,
-                StepStatus.SUCCEEDED,
-                outputs_json=json.dumps(result.outputs, ensure_ascii=False),
-                usage_json=usage,
-                finished_at=utcnow(),
-            )
+            route = self._route(run_id, step, result.outputs)
+            fields: dict[str, Any] = {
+                "outputs_json": json.dumps(result.outputs, ensure_ascii=False),
+                "usage_json": usage,
+                "finished_at": utcnow(),
+            }
+            if route.failure is not None:
+                self._set_step(step, StepStatus.FAILED, error_code=route.failure.value, **fields)
+            else:
+                updated = self._set_step(step, StepStatus.SUCCEEDED, **fields)
+                self._start_loop(run_id, updated, route)
         elif isinstance(result, WaitHuman):
             self._set_step(step, StepStatus.WAITING_HUMAN, wait_message=result.message)
         else:
@@ -356,13 +391,20 @@ class Executor:
         run = repo.get_run(self.db, run_id)
         if run is None or run.status in {s.value for s in TERMINAL_RUN}:
             return
-        steps = repo.steps_of(self.db, run_id)
-        statuses = {s.node_id: StepStatus(s.status) for s in steps}
         if any(rid == run_id for rid, _ in self._tasks.values()):
             return
         graph = Graph.model_validate(json.loads(run.graph_json))
-        blocked = bool(BLOCKING & set(statuses.values()))
-        if not blocked and not run.cancel_requested and ready_steps(graph, statuses):
+        current = {s.node_id: s for s in repo.current_steps(self.db, run_id)}
+        blocked = bool(BLOCKING & {StepStatus(s.status) for s in current.values()})
+        if not blocked and not run.cancel_requested:
+            current = self._apply_branch_skips(graph, current)
+        steps = list(current.values())
+        statuses = {s.node_id: StepStatus(s.status) for s in steps}
+        ready = ready_steps(graph, statuses, _filled(current), self._required_for(graph))
+        if not blocked and not run.cancel_requested and ready:
+            if run.status == RunStatus.WAITING_HUMAN.value:
+                # 사람 결정(반려 되돌림 포함) 뒤 다시 돌 단계가 생겼다: 자리가 날 때까지도 실행은 진행 중이다
+                self._publish_run(repo.update_run(self.db, run_id, status=RunStatus.RUNNING.value))
             return
         status = RunStatus.CANCELLED if run.cancel_requested else derive_run_status(statuses)
         if blocked or run.cancel_requested or status == RunStatus.SUCCEEDED:
@@ -400,7 +442,7 @@ class Executor:
         running = [task for rid, task in self._tasks.values() if rid == run_id]
         for task in running:
             task.cancel()
-        steps = repo.steps_of(self.db, run_id)
+        steps = repo.current_steps(self.db, run_id)
         changes = cancel_targets({s.node_id: StepStatus(s.status) for s in steps})
         for step in steps:
             target = changes.get(step.node_id)
@@ -425,13 +467,79 @@ class Executor:
             "decision_note": note,
             "finished_at": utcnow(),
         }
+        outputs = definition.decide(approved, note)
+        route = self._route(run_id, step, outputs)
         if approved:
-            fields["outputs_json"] = json.dumps(definition.decide(True, note), ensure_ascii=False)
-        target = StepStatus.SUCCEEDED if approved else StepStatus.REJECTED
-        updated = self._set_step(step, target, **fields)
+            fields["outputs_json"] = json.dumps(outputs, ensure_ascii=False)
+            if route.failure is not None:
+                updated = self._set_step(step, StepStatus.FAILED, error_code=route.failure.value, **fields)
+            else:
+                updated = self._set_step(step, StepStatus.SUCCEEDED, **fields)
+                self._start_loop(run_id, updated, route)
+        elif route.body:
+            # 반려를 되돌림으로 받는 흐름: 단계는 반려됨, 실행은 앞 노드로 돌아가 이어 간다
+            fields["outputs_json"] = json.dumps(outputs, ensure_ascii=False)
+            updated = self._set_step(step, StepStatus.REJECTED, **fields)
+            self._start_loop(run_id, updated, route)
+        else:
+            # 받을 곳 없는 반려·상한을 넘은 반려는 P0처럼 실행을 반려로 끝낸다
+            updated = self._set_step(step, StepStatus.REJECTED, **fields)
         self._settle(run_id)
         self.wake()
         return updated
+
+    # 되돌림 ---------------------------------------------------------------------------
+    def _route(self, run_id: str, step: StepRow, outputs: dict[str, Any]) -> _Route:
+        """채운 출력 포트를 보고 되돌림을 할지, 상한·받을 곳 없음으로 멈출지 정한다."""
+        run = repo.get_run(self.db, run_id)
+        definition = self.registry.get(step.node_type, step.type_version)
+        if run is None or definition is None:
+            return _Route()
+        graph = Graph.model_validate(json.loads(run.graph_json))
+        used: dict[str, int] = json.loads(run.loops_json) if run.loops_json else {}
+        body: set[str] = set()
+        loop_inputs: dict[str, dict[str, Any]] = {}
+        new_used = dict(used)
+        for port_name, value in outputs.items():
+            port = definition.spec.output(port_name)
+            if port is None:
+                continue
+            loops = [
+                (i, e)
+                for i, e in graph.loop_edges()
+                if e.source.node == step.node_id and e.source.port == port_name
+            ]
+            if loops:
+                for index, edge in loops:
+                    assert edge.loop is not None  # noqa: S101 - loop_edges가 고른 연결
+                    if used.get(str(index), 0) >= edge.loop.max_iterations:
+                        return _Route(failure=StepErrorCode.LOOP_LIMIT)
+                    new_used[str(index)] = used.get(str(index), 0) + 1
+                    body |= graph.loop_body(edge)
+                    loop_inputs.setdefault(edge.target.node, {})[edge.target.port] = value
+                continue
+            unhandled = port.type == PortType.FEEDBACK and not any(
+                e.source.node == step.node_id and e.source.port == port_name for e in graph.edges
+            )
+            if unhandled:
+                return _Route(failure=StepErrorCode.FEEDBACK_UNHANDLED)
+        return _Route(body=frozenset(body), loop_inputs=loop_inputs, used=new_used)
+
+    def _start_loop(self, run_id: str, step: StepRow, route: _Route) -> None:
+        if not route.body:
+            return
+        current = {s.node_id: s for s in repo.current_steps(self.db, run_id)}
+        body = [current[node_id] for node_id in sorted(route.body, key=lambda n: current[n].position)]
+        created = repo.start_iteration(self.db, run_id, body, route.loop_inputs, route.used)
+        for new in created:
+            repo.add_event(self.db, run_id, new.id, "step", {"step": step_json(new)})
+        self._log(
+            run_id,
+            step,
+            "worker",
+            f"되돌림: {len(created)}개 단계를 {created[0].iteration}회차로 다시 합니다",
+        )
+        self.hub.notify(run_id)
 
     # 기록 ---------------------------------------------------------------------------
     def _set_step(self, step: StepRow, status: StepStatus, **fields: Any) -> StepRow:
@@ -510,3 +618,23 @@ def scrub_result(result: NodeResult, scrubber: Scrubber) -> NodeResult:
     if isinstance(result, Failed) and result.detail:
         return Failed(result.code, scrubber.head(result.detail, 1000))
     return result
+
+
+@dataclass(frozen=True)
+class _Route:
+    """단계 결과의 갈래 처리: 되돌림 구간(없으면 빈 집합) 또는 멈춤 코드."""
+
+    body: frozenset[str] = frozenset()
+    loop_inputs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    used: dict[str, int] = field(default_factory=dict)
+    failure: StepErrorCode | None = None
+
+
+def _filled(steps: dict[str, StepRow]) -> dict[str, frozenset[str]]:
+    """SUCCEEDED 단계가 채운 출력 포트."""
+    filled: dict[str, frozenset[str]] = {}
+    for node_id, step in steps.items():
+        if step.status == StepStatus.SUCCEEDED.value:
+            outputs = json.loads(step.outputs_json) if step.outputs_json else {}
+            filled[node_id] = frozenset(outputs) if isinstance(outputs, dict) else frozenset()
+    return filled

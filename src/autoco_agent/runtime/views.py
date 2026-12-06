@@ -37,7 +37,9 @@ def step_json(step: StepRow) -> dict[str, Any]:
         "nodeId": step.node_id,
         "nodeType": step.node_type,
         "typeVersion": step.type_version,
+        "iteration": step.iteration,
         "status": step.status,
+        "skippedBranch": step.skipped_branch,
         "attempt": step.attempt,
         "errorCode": step.error_code,
         "errorMessage": error_message(step.error_code, step.error_detail),
@@ -67,11 +69,31 @@ def run_summary_json(run: RunRow) -> dict[str, Any]:
 
 
 def run_detail_json(run: RunRow, steps: list[StepRow]) -> dict[str, Any]:
+    """`steps`는 실행의 모든 단계(지난 회차 포함). 현재 회차는 `steps`, 지난 회차는 `history`(P1 계약 3.2)."""
+    latest: dict[str, StepRow] = {}
+    for step in steps:
+        if step.node_id not in latest or step.iteration > latest[step.node_id].iteration:
+            latest[step.node_id] = step
+    current_ids = {s.id for s in latest.values()}
+    graph = json.loads(run.graph_json)
+    used = json.loads(run.loops_json) if run.loops_json else {}
+    loops = [
+        {"edge": index, "used": int(used.get(str(index), 0)), "max": edge["loop"]["maxIterations"]}
+        for index, edge in enumerate(graph.get("edges", []))
+        if isinstance(edge, dict) and isinstance(edge.get("loop"), dict)
+    ]
     return {
         **run_summary_json(run),
-        "graph": json.loads(run.graph_json),
+        "graph": graph,
         "workDirRemoved": run.work_dir_removed,
-        "steps": [step_json(s) for s in steps],
+        "steps": [step_json(s) for s in sorted(latest.values(), key=lambda s: s.position)],
+        "history": [
+            step_json(s)
+            for s in sorted(
+                (s for s in steps if s.id not in current_ids), key=lambda s: (s.node_id, s.iteration)
+            )
+        ],
+        "loops": loops,
     }
 
 

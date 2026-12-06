@@ -251,4 +251,8 @@ async def list_design_runs(
     frozen: dict[str, list[RunSkillRow]] = {run_id: [] for run_id in ids}
     for row in skills_repo.run_skills_of(services.db, ids):
         frozen[row.run_id].append(row)
-    return {"runs": [_record(services, r, steps.get(r.id, []), frozen[r.id]) for r in runs]}
+    return {
+        "runs": [
+            _record(services, r, runs_repo.latest_steps(steps.get(r.id, [])), frozen[r.id]) for r in runs
+        ]
+    }

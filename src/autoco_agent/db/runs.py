@@ -84,9 +84,64 @@ def active_runs(db: Engine) -> list[RunRow]:
 
 
 def steps_of(db: Engine, run_id: str) -> list[StepRow]:
-    statement = select(StepRow).where(col(StepRow.run_id) == run_id).order_by(col(StepRow.position))
+    """실행의 모든 단계(지난 회차 포함), 그래프 순서 → 회차 순."""
+    statement = (
+        select(StepRow)
+        .where(col(StepRow.run_id) == run_id)
+        .order_by(col(StepRow.position), col(StepRow.iteration))
+    )
     with Session(db) as session:
         return list(session.exec(statement))
+
+
+def latest_steps(steps: list[StepRow]) -> list[StepRow]:
+    """노드마다 가장 큰 회차 단계만(그래프 순서)."""
+    latest: dict[str, StepRow] = {}
+    for step in steps:
+        if step.node_id not in latest or step.iteration > latest[step.node_id].iteration:
+            latest[step.node_id] = step
+    return sorted(latest.values(), key=lambda s: s.position)
+
+
+def current_steps(db: Engine, run_id: str) -> list[StepRow]:
+    return latest_steps(steps_of(db, run_id))
+
+
+def start_iteration(
+    db: Engine,
+    run_id: str,
+    body: list[StepRow],
+    loop_inputs: dict[str, dict[str, Any]],
+    loops: dict[str, int],
+) -> list[StepRow]:
+    """반복 구간 단계들의 새 회차(PENDING)를 만들고 실행의 되돌림 횟수를 적는다(한 트랜잭션)."""
+    created = [
+        StepRow(
+            id=new_id(),
+            run_id=run_id,
+            node_id=step.node_id,
+            node_type=step.node_type,
+            type_version=step.type_version,
+            position=step.position,
+            iteration=step.iteration + 1,
+            status=StepStatus.PENDING.value,
+            loop_inputs_json=(
+                json.dumps(loop_inputs[step.node_id], ensure_ascii=False)
+                if step.node_id in loop_inputs
+                else None
+            ),
+        )
+        for step in body
+    ]
+    with Session(db, expire_on_commit=False) as session:
+        run = session.get(RunRow, run_id)
+        if run is None:
+            raise LookupError("run not found")
+        run.loops_json = json.dumps(loops)
+        session.add(run)
+        session.add_all(created)
+        session.commit()
+    return created
 
 
 def get_step(db: Engine, step_id: str) -> StepRow | None:
@@ -171,7 +226,11 @@ def runs_with_node_type(db: Engine, node_type: str, limit: int) -> list[RunRow]:
 def steps_of_runs(db: Engine, run_ids: list[str]) -> dict[str, list[StepRow]]:
     if not run_ids:
         return {}
-    statement = select(StepRow).where(col(StepRow.run_id).in_(run_ids)).order_by(col(StepRow.position))
+    statement = (
+        select(StepRow)
+        .where(col(StepRow.run_id).in_(run_ids))
+        .order_by(col(StepRow.position), col(StepRow.iteration))
+    )
     grouped: dict[str, list[StepRow]] = {run_id: [] for run_id in run_ids}
     with Session(db) as session:
         for step in session.exec(statement):

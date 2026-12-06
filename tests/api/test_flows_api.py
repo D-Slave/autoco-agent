@@ -20,10 +20,22 @@ def api(settings: Settings) -> Iterator[TestClient]:
 
 def test_node_types_lists_specs_and_schemas(api: TestClient) -> None:
     body = api.get("/api/node-types").json()
-    assert {p["type"] for p in body["portTypes"]} == {"repo", "issue", "spec", "approval", "pr", "flow"}
+    assert {p["type"] for p in body["portTypes"]} == {
+        "repo",
+        "issue",
+        "spec",
+        "approval",
+        "pr",
+        "flow",
+        "change",
+        "feedback",
+    }
     by_type = {n["type"]: n for n in body["nodeTypes"]}
     work = by_type["t.work"]
-    assert work["inputs"] == [{"name": "in", "type": "issue", "title": "in", "required": True}]
+    assert work["inputs"] == [
+        {"name": "in", "type": "issue", "title": "in", "required": True, "branch": False, "loopTarget": False}
+    ]
+    assert work["executesCommands"] is False and work["sandboxed"] is False
     assert work["paramsSchema"]["type"] == "object"
     assert work["paramsSchema"]["additionalProperties"] is False
     assert set(work["paramsSchema"]["properties"]) == {"label", "mode", "seconds"}

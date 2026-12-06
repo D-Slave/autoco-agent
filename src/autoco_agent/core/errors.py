@@ -22,6 +22,8 @@ class StepErrorCode(StrEnum):
     GITHUB_FAILED = "GITHUB_FAILED"
     GIT_FAILED = "GIT_FAILED"
     SANDBOX_UNAVAILABLE = "SANDBOX_UNAVAILABLE"
+    LOOP_LIMIT = "LOOP_LIMIT"
+    FEEDBACK_UNHANDLED = "FEEDBACK_UNHANDLED"
     INTERNAL = "INTERNAL"
 
 
@@ -42,6 +44,8 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.GITHUB_FAILED: "GitHub 요청이 실패했습니다",
     StepErrorCode.GIT_FAILED: "git 명령이 실패했습니다",
     StepErrorCode.SANDBOX_UNAVAILABLE: "샌드박스를 쓸 수 없어 명령을 실행하는 단계를 시작하지 않았습니다(환경 점검을 보세요)",
+    StepErrorCode.LOOP_LIMIT: "되돌림 횟수 상한에 닿아 멈췄습니다(마지막 지적은 단계 출력에 있습니다)",
+    StepErrorCode.FEEDBACK_UNHANDLED: "되돌림 지적을 받을 연결이 없어 멈췄습니다(지적은 단계 출력에 있습니다)",
     StepErrorCode.INTERNAL: "내부 오류로 단계가 실패했습니다",
 }
 
