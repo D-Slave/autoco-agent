@@ -1,0 +1,162 @@
+// 속성 스키마(계약 2.1, JSON Schema의 작은 부분집합)를 읽고 값을 검사한다. 서버가 같은 모델로 다시 검사한다.
+
+import { isRecord } from "@/lib/api";
+import type { FieldSchema, FieldType, FieldValue, FormSchema, FormValues } from "@/lib/types";
+
+const FIELD_TYPES: readonly FieldType[] = ["string", "integer", "number", "boolean"];
+
+function isFieldValue(value: unknown): value is FieldValue {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** 칸 하나. 지원하지 않는 모양이면 null(화면은 "지원하지 않는 칸"으로 보인다). */
+export function parseField(raw: unknown): FieldSchema | null {
+  if (!isRecord(raw) || typeof raw.type !== "string" || !FIELD_TYPES.includes(raw.type as FieldType)) return null;
+  const field: FieldSchema = { type: raw.type as FieldType };
+  field.title = optionalString(raw.title);
+  field.description = optionalString(raw.description);
+  if (isFieldValue(raw.default)) field.default = raw.default;
+  if (Array.isArray(raw.enum)) field.enum = raw.enum.filter(isFieldValue);
+  field.minimum = optionalNumber(raw.minimum);
+  field.maximum = optionalNumber(raw.maximum);
+  field.minLength = optionalNumber(raw.minLength);
+  field.maxLength = optionalNumber(raw.maxLength);
+  field.pattern = optionalString(raw.pattern);
+  field["x-widget"] = optionalString(raw["x-widget"]);
+  if (Array.isArray(raw["x-enum-titles"])) {
+    field["x-enum-titles"] = raw["x-enum-titles"].filter((t): t is string => typeof t === "string");
+  }
+  return field;
+}
+
+export interface ParsedSchema {
+  schema: FormSchema;
+  /** 그리지 못하는 칸 이름 */
+  unsupported: string[];
+}
+
+export function parseFormSchema(raw: unknown): ParsedSchema | null {
+  if (!isRecord(raw) || raw.type !== "object") return null;
+  const properties: Record<string, FieldSchema> = {};
+  const unsupported: string[] = [];
+  if (isRecord(raw.properties)) {
+    for (const [name, value] of Object.entries(raw.properties)) {
+      const field = parseField(value);
+      if (field) properties[name] = field;
+      else unsupported.push(name);
+    }
+  }
+  const required = Array.isArray(raw.required) ? raw.required.filter((r): r is string => typeof r === "string") : [];
+  return {
+    schema: { type: "object", title: optionalString(raw.title), properties, required },
+    unsupported,
+  };
+}
+
+/** 기본값으로 채운 값. 기본값이 없는 칸은 비워 둔다. */
+export function defaultsOf(schema: FormSchema): FormValues {
+  const values: FormValues = {};
+  for (const [name, field] of Object.entries(schema.properties)) {
+    if (field.default !== undefined) values[name] = field.default;
+  }
+  return values;
+}
+
+/** 저장된 params(신뢰하지 않음)에서 스키마 칸의 단순 값만 꺼낸다. */
+export function valuesFrom(schema: FormSchema, params: Record<string, unknown>): FormValues {
+  const values: FormValues = {};
+  for (const name of Object.keys(schema.properties)) {
+    const value = params[name];
+    if (isFieldValue(value)) values[name] = value;
+  }
+  return values;
+}
+
+export function enumOptions(field: FieldSchema): { value: FieldValue; label: string }[] {
+  const titles = field["x-enum-titles"] ?? [];
+  return (field.enum ?? []).map((value, index) => ({ value, label: titles[index] ?? String(value) }));
+}
+
+export type WidgetKind = "checkbox" | "select" | "textarea" | "number" | "text";
+
+export function widgetOf(field: FieldSchema): WidgetKind {
+  if (field.type === "boolean") return "checkbox";
+  if ((field.enum && field.enum.length > 0) || field["x-widget"] === "select") return "select";
+  if (field.type === "integer" || field.type === "number") return "number";
+  if (field["x-widget"] === "textarea") return "textarea";
+  return "text";
+}
+
+/**
+ * 입력 칸의 글을 값으로. 숫자 칸은 숫자로 바꾸고, 바꿀 수 없으면 글 그대로 둔다(검사에서 오류로 보인다).
+ * 빈 글은 undefined(값 없음).
+ */
+export function coerceInput(field: FieldSchema, text: string): FieldValue | undefined {
+  if (field.type === "integer" || field.type === "number") {
+    if (text.trim() === "") return undefined;
+    const parsed = Number(text);
+    return Number.isFinite(parsed) ? parsed : text;
+  }
+  return text;
+}
+
+function compilePattern(pattern: string): RegExp | null {
+  try {
+    return new RegExp(pattern, "u");
+  } catch {
+    try {
+      return new RegExp(pattern);
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** 칸 하나 검사. 문제가 없으면 null. */
+export function validateField(field: FieldSchema, value: FieldValue | undefined, required: boolean): string | null {
+  if (value === undefined || (value === "" && field.type !== "string")) {
+    return required ? "필수 칸입니다" : null;
+  }
+  if (field.enum && field.enum.length > 0 && !field.enum.includes(value)) return "고를 수 있는 값이 아닙니다";
+  switch (field.type) {
+    case "boolean":
+      return typeof value === "boolean" ? null : "참/거짓 값이어야 합니다";
+    case "integer":
+    case "number": {
+      if (typeof value !== "number") return "숫자를 넣으세요";
+      if (field.type === "integer" && !Number.isInteger(value)) return "정수를 넣으세요";
+      if (field.minimum !== undefined && value < field.minimum) return `${field.minimum} 이상이어야 합니다`;
+      if (field.maximum !== undefined && value > field.maximum) return `${field.maximum} 이하여야 합니다`;
+      return null;
+    }
+    case "string": {
+      if (typeof value !== "string") return "글을 넣으세요";
+      if (required && value === "" && (field.minLength ?? 0) > 0) return "필수 칸입니다";
+      const length = [...value].length;
+      if (field.minLength !== undefined && length < field.minLength) return `${field.minLength}자 이상이어야 합니다`;
+      if (field.maxLength !== undefined && length > field.maxLength) return `${field.maxLength}자 이하여야 합니다`;
+      if (field.pattern !== undefined) {
+        const regex = compilePattern(field.pattern);
+        if (regex && !regex.test(value)) return "형식이 맞지 않습니다";
+      }
+      return null;
+    }
+  }
+}
+
+export function validateValues(schema: FormSchema, values: FormValues): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const [name, field] of Object.entries(schema.properties)) {
+    const message = validateField(field, values[name], schema.required.includes(name));
+    if (message) errors[name] = message;
+  }
+  return errors;
+}

@@ -1,0 +1,146 @@
+// 실행 상세 상태와 SSE 이벤트 적용(계약 4장 `GET /api/runs/{id}/events`).
+
+import { isRecord } from "@/lib/api";
+import type { LogEvent, RunDetail, RunStatus, RunSummary, Step } from "@/lib/types";
+
+/** 화면에 들고 있는 로그 상한(오래된 것부터 버린다). */
+export const MAX_LOGS = 5000;
+
+export type StreamStatus = "idle" | "connecting" | "open" | "reconnecting" | "ended";
+
+export interface RunViewState {
+  run: RunDetail | null;
+  logs: LogEvent[];
+  /** 받은 이벤트 id 중 가장 큰 값(다시 붙을 때 `?after=`) */
+  lastEventId: number;
+  stream: StreamStatus;
+  droppedLogs: number;
+}
+
+export const initialRunViewState: RunViewState = {
+  run: null,
+  logs: [],
+  lastEventId: 0,
+  stream: "idle",
+  droppedLogs: 0,
+};
+
+export type RunViewAction =
+  | { type: "loaded"; run: RunDetail }
+  | { type: "stream"; status: StreamStatus }
+  | { type: "sse"; event: string; data: unknown; id: number | null }
+  | { type: "step-updated"; step: Step };
+
+const SUMMARY_KEYS: readonly (keyof RunSummary)[] = [
+  "id",
+  "flowId",
+  "flowName",
+  "flowVersion",
+  "status",
+  "inputs",
+  "cancelRequested",
+  "createdAt",
+  "startedAt",
+  "finishedAt",
+];
+
+function replaceStep(run: RunDetail, step: Step): RunDetail {
+  const exists = run.steps.some((s) => s.id === step.id);
+  return {
+    ...run,
+    steps: exists ? run.steps.map((s) => (s.id === step.id ? step : s)) : [...run.steps, step],
+  };
+}
+
+function isStep(value: unknown): value is Step {
+  return isRecord(value) && typeof value.id === "string" && typeof value.nodeId === "string" && typeof value.status === "string";
+}
+
+function isLog(value: unknown): value is LogEvent {
+  return isRecord(value) && typeof value.id === "number" && typeof value.kind === "string" && typeof value.text === "string";
+}
+
+function mergeSummary(run: RunDetail, summary: Record<string, unknown>): RunDetail {
+  if (summary.id !== run.id) return run;
+  const next: RunDetail = { ...run };
+  const target = next as unknown as Record<string, unknown>;
+  for (const key of SUMMARY_KEYS) {
+    if (key in summary) target[key] = summary[key];
+  }
+  return next;
+}
+
+function applySse(state: RunViewState, event: string, data: unknown, id: number | null): RunViewState {
+  // 다시 붙을 때 이미 받은 이벤트가 또 오면 버린다(end는 id가 없다)
+  if (id !== null && id <= state.lastEventId) return state;
+  const lastEventId = id !== null ? id : state.lastEventId;
+  if (!isRecord(data)) return { ...state, lastEventId };
+  switch (event) {
+    case "log": {
+      if (!isLog(data)) return { ...state, lastEventId };
+      const logs = [...state.logs, data];
+      const overflow = Math.max(0, logs.length - MAX_LOGS);
+      return {
+        ...state,
+        lastEventId,
+        logs: overflow > 0 ? logs.slice(overflow) : logs,
+        droppedLogs: state.droppedLogs + overflow,
+      };
+    }
+    case "step": {
+      if (!state.run || !isStep(data.step)) return { ...state, lastEventId };
+      return { ...state, lastEventId, run: replaceStep(state.run, data.step) };
+    }
+    case "run": {
+      if (!state.run || !isRecord(data.run)) return { ...state, lastEventId };
+      return { ...state, lastEventId, run: mergeSummary(state.run, data.run) };
+    }
+    case "end": {
+      const status = typeof data.status === "string" ? (data.status as RunStatus) : null;
+      const run = state.run && status ? { ...state.run, status } : state.run;
+      return { ...state, lastEventId, run, stream: "ended" };
+    }
+    default:
+      return { ...state, lastEventId };
+  }
+}
+
+export function runViewReducer(state: RunViewState, action: RunViewAction): RunViewState {
+  switch (action.type) {
+    case "loaded":
+      return { ...state, run: action.run };
+    case "stream":
+      // 끝난 스트림은 다시 연결 상태로 돌리지 않는다
+      if (state.stream === "ended") return state;
+      return { ...state, stream: action.status };
+    case "sse":
+      return applySse(state, action.event, action.data, action.id);
+    case "step-updated":
+      return state.run ? { ...state, run: replaceStep(state.run, action.step) } : state;
+  }
+}
+
+/** EventSource 메시지의 lastEventId를 정수로(없거나 숫자가 아니면 null). */
+export function parseEventId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+export function parseEventData(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** 다시 붙기 대기 시간(밀리초): 1초부터 두 배씩, 30초까지. */
+export function reconnectDelay(attempt: number): number {
+  return Math.min(30_000, 1000 * 2 ** Math.max(0, Math.min(attempt, 5)));
+}
+
+export function eventsUrl(runId: string, after: number): string {
+  const base = `/api/runs/${encodeURIComponent(runId)}/events`;
+  return after > 0 ? `${base}?after=${after}` : base;
+}

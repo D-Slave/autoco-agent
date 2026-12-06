@@ -1,0 +1,450 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { GuardedLink } from "@/components/AppShell";
+import { ErrorBox, Notice, useNodeTypes } from "@/components/common";
+import { FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
+import { RunStartDialog } from "@/components/RunStartDialog";
+import { SchemaForm } from "@/components/SchemaForm";
+import { useApi } from "@/components/SessionProvider";
+import { ApiError, errorText } from "@/lib/api";
+import {
+  addNode,
+  groupByCategory,
+  indexIssues,
+  portTypeTitle,
+  removeNode,
+  setParams,
+  specOf,
+  typeKey,
+  type NodeTypeIndex,
+} from "@/lib/graph";
+import { useLeaveGuard, useLoad } from "@/lib/hooks";
+import { setLeaveGuard } from "@/lib/leaveGuard";
+import { defaultsOf, parseFormSchema, validateValues, valuesFrom } from "@/lib/schema";
+import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, Validation } from "@/lib/types";
+
+const PERMISSION_TITLES: Record<string, string> = {
+  READ_REPO: "레포 읽기",
+  WRITE_REPO: "레포 쓰기",
+  GITHUB_WRITE: "GitHub 쓰기",
+  MODEL: "AI 모델",
+};
+
+export function nameProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return "이름을 넣으세요";
+  if ([...trimmed].length > 100) return "이름은 100자까지입니다";
+  return null;
+}
+
+type Banner = { tone: "bad" | "warn" | "ok" | "info"; text: string } | null;
+
+export function FlowEditor({ flowId }: { flowId: string }) {
+  const api = useApi();
+  const nodeTypes = useNodeTypes();
+  const flow = useLoad<Flow>(`flow:${flowId}`, () => api.get<Flow>(`/api/flows/${encodeURIComponent(flowId)}`));
+
+  if (flow.error || nodeTypes.error) {
+    const notFound = flow.error instanceof ApiError && flow.error.code === "FLOW_NOT_FOUND";
+    return (
+      <main>
+        {notFound ? <Notice tone="warn">흐름이 없습니다(지워졌을 수 있습니다).</Notice> : <ErrorBox error={flow.error ?? nodeTypes.error} onRetry={flow.reload} />}
+        <GuardedLink href="/">흐름 목록으로</GuardedLink>
+      </main>
+    );
+  }
+  if (!flow.data || !nodeTypes.data) return <p className="muted">불러오는 중…</p>;
+  return (
+    <EditorBody
+      key={`${flow.data.id}:${flow.data.version}:${flow.data.updatedAt ?? ""}`}
+      initial={flow.data}
+      nodeTypes={nodeTypes.data.response.nodeTypes}
+      portTypes={nodeTypes.data.response.portTypes}
+      index={nodeTypes.data.index}
+      onReloaded={(f) => flow.setData(() => f)}
+    />
+  );
+}
+
+function EditorBody({
+  initial,
+  nodeTypes,
+  portTypes,
+  index,
+  onReloaded,
+}: {
+  initial: Flow;
+  nodeTypes: NodeTypeSpec[];
+  portTypes: PortTypeInfo[];
+  index: NodeTypeIndex;
+  onReloaded: (flow: Flow) => void;
+}) {
+  const api = useApi();
+  const router = useRouter();
+  const [saved, setSaved] = useState<Flow>(initial);
+  const [name, setName] = useState(initial.name);
+  const [graph, setGraph] = useState<Graph>(initial.graph);
+  const [dirty, setDirty] = useState(false);
+  const [validation, setValidation] = useState<Validation>(initial.validation);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [banner, setBanner] = useState<Banner>(null);
+  const [conflict, setConflict] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [showRun, setShowRun] = useState(false);
+  const validateSeq = useRef(0);
+
+  useLeaveGuard(dirty);
+
+  const changeGraph = (update: (g: Graph) => Graph) => {
+    setGraph((g) => update(g));
+    setDirty(true);
+  };
+
+  // 편집하면 잠시 뒤 서버 검증(POST /api/flows/validate)으로 문제 목록을 새로 고친다
+  useEffect(() => {
+    if (!dirty) return;
+    const seq = ++validateSeq.current;
+    const timer = window.setTimeout(() => {
+      api.post<Validation>("/api/flows/validate", { graph }).then(
+        (result) => {
+          if (seq === validateSeq.current) setValidation(result);
+        },
+        () => {
+          // 모양 오류는 저장 때 보인다
+        },
+      );
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [api, graph, dirty]);
+
+  const issues = useMemo(() => indexIssues(validation.issues), [validation]);
+  const nameError = nameProblem(name);
+
+  const save = async (version: number = saved.version) => {
+    if (nameError) {
+      setBanner({ tone: "bad", text: nameError });
+      return;
+    }
+    setSaving(true);
+    setBanner(null);
+    try {
+      const result = await api.put<Flow>(`/api/flows/${encodeURIComponent(saved.id)}`, {
+        name: name.trim(),
+        graph,
+        version,
+      });
+      setSaved(result);
+      setName(result.name);
+      setGraph(result.graph);
+      setValidation(result.validation);
+      setDirty(false);
+      setConflict(null);
+      validateSeq.current += 1;
+      setBanner(
+        result.validation.valid
+          ? { tone: "ok", text: `저장했습니다(버전 ${result.version}).` }
+          : { tone: "warn", text: `저장했습니다(버전 ${result.version}). 검증 문제가 있어 실행할 수 없습니다.` },
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "VERSION_CONFLICT") {
+        setConflict(err.currentVersion ?? saved.version + 1);
+      } else if (err instanceof ApiError && err.code === "INVALID_REQUEST") {
+        setBanner({ tone: "bad", text: `${err.message}${err.fields.length ? `: ${err.fields.join(", ")}` : ""}` });
+      } else {
+        setBanner({ tone: "bad", text: errorText(err) });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reload = async () => {
+    try {
+      const fresh = await api.get<Flow>(`/api/flows/${encodeURIComponent(saved.id)}`);
+      setDirty(false);
+      setLeaveGuard(null);
+      onReloaded(fresh);
+    } catch (err) {
+      setBanner({ tone: "bad", text: errorText(err) });
+    }
+  };
+
+  const remove = async () => {
+    if (!window.confirm("이 흐름을 지울까요? 이미 만든 실행 기록은 남습니다.")) return;
+    try {
+      await api.delete(`/api/flows/${encodeURIComponent(saved.id)}`);
+      setDirty(false);
+      setLeaveGuard(null);
+      router.push("/");
+    } catch (err) {
+      setBanner({ tone: "bad", text: errorText(err) });
+    }
+  };
+
+  const dropType = (key: string, position: { x: number; y: number }) => {
+    const spec = index.get(key);
+    if (!spec) return;
+    const result = addNode(graph, index, spec, position);
+    if (!result.ok) {
+      setBanner({ tone: "warn", text: result.reason });
+      return;
+    }
+    setGraph(result.graph);
+    setDirty(true);
+    setSelected(result.nodeId);
+  };
+
+  const addByClick = (spec: NodeTypeSpec) => {
+    const maxX = graph.nodes.reduce((m, n) => Math.max(m, n.position.x), -260);
+    dropType(typeKey(spec.type, spec.typeVersion), { x: maxX + 260, y: 0 });
+  };
+
+  const selectedNode = graph.nodes.find((n) => n.id === selected) ?? null;
+
+  return (
+    <main className="editor">
+      <div className="editor-toolbar">
+        <GuardedLink href="/" className="btn btn-small">
+          ← 목록
+        </GuardedLink>
+        <label className="sr-only" htmlFor="flow-name">
+          흐름 이름
+        </label>
+        <input
+          id="flow-name"
+          className="flow-name-input"
+          value={name}
+          maxLength={200}
+          aria-invalid={nameError ? true : undefined}
+          onChange={(e) => {
+            setName(e.target.value);
+            setDirty(true);
+          }}
+        />
+        <span className="muted small">버전 {saved.version}</span>
+        {dirty && <span className="badge tone-warn">저장 안 됨</span>}
+        <span className="spacer" />
+        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !dirty}>
+          {saving ? "저장하는 중…" : "저장"}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setShowRun(true)}
+          disabled={dirty || !saved.validation.valid}
+          title={dirty ? "먼저 저장하세요" : !saved.validation.valid ? "검증 문제를 고치고 저장하세요" : undefined}
+        >
+          실행
+        </button>
+        <button type="button" className="btn btn-danger" onClick={() => void remove()}>
+          지우기
+        </button>
+      </div>
+
+      {conflict !== null && (
+        <div className="alert alert-warn" role="alert">
+          <span>다른 곳에서 먼저 고쳤습니다(지금 버전 {conflict}). 다시 불러오면 내 변경은 사라집니다.</span>
+          <button type="button" className="btn btn-small" onClick={() => void reload()}>
+            다시 불러오기
+          </button>
+          <button type="button" className="btn btn-small btn-danger" onClick={() => void save(conflict)}>
+            내 변경으로 덮어쓰기
+          </button>
+        </div>
+      )}
+      {banner && <Notice tone={banner.tone}>{banner.text}</Notice>}
+
+      <div className="editor-grid">
+        <Palette nodeTypes={nodeTypes} onAdd={addByClick} />
+        <FlowCanvas
+          graph={graph}
+          index={index}
+          portTypes={portTypes}
+          editable
+          selectedNodeId={selected}
+          onSelectNode={setSelected}
+          issues={issues}
+          onGraphChange={changeGraph}
+          onReject={(reason) => setBanner({ tone: "warn", text: reason })}
+          onDropType={dropType}
+        />
+        <aside className="side-panel">
+          {selectedNode ? (
+            <NodeProperties
+              key={selectedNode.id}
+              nodeId={selectedNode.id}
+              graph={graph}
+              index={index}
+              portTypes={portTypes}
+              issues={issues.byNode.get(selectedNode.id) ?? []}
+              onChange={changeGraph}
+              onRemove={() => {
+                changeGraph((g) => removeNode(g, selectedNode.id));
+                setSelected(null);
+              }}
+            />
+          ) : (
+            <p className="muted">노드를 누르면 속성이 보입니다. 왼쪽에서 노드를 끌어 놓고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 이으세요.</p>
+          )}
+          <ValidationList validation={validation} onSelect={setSelected} />
+        </aside>
+      </div>
+
+      {showRun && (
+        <RunStartDialog
+          flowId={saved.id}
+          flowName={saved.name}
+          graph={saved.graph}
+          index={index}
+          onClose={() => setShowRun(false)}
+          onStarted={(run) => router.push(`/runs/detail/?id=${encodeURIComponent(run.id)}`)}
+        />
+      )}
+    </main>
+  );
+}
+
+function Palette({ nodeTypes, onAdd }: { nodeTypes: NodeTypeSpec[]; onAdd: (spec: NodeTypeSpec) => void }) {
+  const groups = groupByCategory(nodeTypes);
+  return (
+    <aside className="palette" aria-label="노드 팔레트" data-testid="palette">
+      {groups.map((group) => (
+        <section key={group.category}>
+          <h3>{group.title}</h3>
+          {group.types.map((spec) => (
+            <button
+              key={typeKey(spec.type, spec.typeVersion)}
+              type="button"
+              className={`palette-item cat-${spec.category.replace(/[^a-z0-9-]/g, "")}`}
+              draggable
+              title={spec.description}
+              data-type={spec.type}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(PALETTE_MIME, typeKey(spec.type, spec.typeVersion));
+                e.dataTransfer.effectAllowed = "copy";
+              }}
+              onClick={() => onAdd(spec)}
+            >
+              <span className="palette-title">{spec.title}</span>
+              <span className="palette-desc">{spec.description}</span>
+            </button>
+          ))}
+        </section>
+      ))}
+      <p className="muted small">끌어 놓거나 눌러서 더합니다.</p>
+    </aside>
+  );
+}
+
+function NodeProperties({
+  nodeId,
+  graph,
+  index,
+  portTypes,
+  issues,
+  onChange,
+  onRemove,
+}: {
+  nodeId: string;
+  graph: Graph;
+  index: NodeTypeIndex;
+  portTypes: PortTypeInfo[];
+  issues: Issue[];
+  onChange: (update: (g: Graph) => Graph) => void;
+  onRemove: () => void;
+}) {
+  const node = graph.nodes.find((n) => n.id === nodeId);
+  if (!node) return null;
+  const spec = specOf(index, node);
+  const parsed = spec ? parseFormSchema(spec.paramsSchema) : null;
+  const values = parsed ? { ...defaultsOf(parsed.schema), ...valuesFrom(parsed.schema, node.params) } : {};
+  const errors: Record<string, string> = parsed ? validateValues(parsed.schema, values) : {};
+  for (const issue of issues) {
+    if (issue.code === "INVALID_PARAMS" && issue.field && !errors[issue.field]) errors[issue.field] = issue.message;
+  }
+
+  return (
+    <section className="node-props" data-testid="node-properties">
+      <h2>{spec?.title ?? node.type}</h2>
+      <p className="muted small">
+        id <code>{node.id}</code> · {node.type} v{node.typeVersion}
+      </p>
+      {spec && <p className="small">{spec.description}</p>}
+      {spec && spec.permissions.length > 0 && (
+        <p className="small">
+          권한:{" "}
+          {spec.permissions.map((p) => (
+            <span key={p} className="badge tone-neutral">
+              {PERMISSION_TITLES[p] ?? p}
+            </span>
+          ))}
+        </p>
+      )}
+      {spec && (
+        <dl className="ports small">
+          <dt>입력</dt>
+          <dd>{spec.inputs.length ? spec.inputs.map((p) => `${p.title}(${portTypeTitle(portTypes, p.type)})`).join(", ") : "없음"}</dd>
+          <dt>출력</dt>
+          <dd>{spec.outputs.length ? spec.outputs.map((p) => `${p.title}(${portTypeTitle(portTypes, p.type)})`).join(", ") : "없음"}</dd>
+        </dl>
+      )}
+      {issues.filter((i) => i.code !== "INVALID_PARAMS" || !i.field).length > 0 && (
+        <ul className="issue-list">
+          {issues
+            .filter((i) => i.code !== "INVALID_PARAMS" || !i.field)
+            .map((issue, i) => (
+              <li key={i}>
+                {issue.message}
+                {issue.port && <span className="muted"> ({issue.port})</span>}
+              </li>
+            ))}
+        </ul>
+      )}
+      <h3>속성</h3>
+      {parsed ? (
+        <SchemaForm
+          parsed={parsed}
+          values={values}
+          errors={errors}
+          idPrefix={`param-${node.id}`}
+          onChange={(next) => onChange((g) => setParams(g, node.id, next))}
+        />
+      ) : (
+        <p className="muted">이 노드의 속성 스키마를 읽지 못했습니다.</p>
+      )}
+      <button type="button" className="btn btn-danger btn-small" onClick={onRemove}>
+        노드 지우기
+      </button>
+    </section>
+  );
+}
+
+function ValidationList({ validation, onSelect }: { validation: Validation; onSelect: (nodeId: string) => void }) {
+  return (
+    <section className="validation" data-testid="validation" data-valid={validation.valid ? "true" : "false"}>
+      <h3>검증</h3>
+      {validation.valid ? (
+        <p className="ok-text">문제 없음. 저장하면 실행할 수 있습니다.</p>
+      ) : (
+        <ul className="issue-list">
+          {validation.issues.map((issue, i) => (
+            <li key={i}>
+              {issue.nodeId !== null ? (
+                <button type="button" className="link-button" onClick={() => onSelect(issue.nodeId as string)}>
+                  {issue.nodeId}
+                </button>
+              ) : issue.edgeIndex !== null ? (
+                <span className="muted">연결 {issue.edgeIndex + 1}</span>
+              ) : null}{" "}
+              {issue.message}
+              {issue.port && <span className="muted"> ({issue.port})</span>}
+              {issue.field && <span className="muted"> ({issue.field})</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
