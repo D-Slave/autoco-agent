@@ -27,6 +27,7 @@ def create_run(
     graph: Graph,
     inputs: dict[str, Any],
     skills: dict[str, list[FrozenSkill]] | None = None,
+    trigger: dict[str, Any] | None = None,
 ) -> tuple[RunRow, list[StepRow]]:
     """실행·단계와 (있으면) 고정한 스킬 사본을 한 트랜잭션으로 넣는다."""
     run = RunRow(
@@ -37,6 +38,7 @@ def create_run(
         graph_json=json.dumps(graph.to_json()),
         inputs_json=json.dumps(inputs),
         status=RunStatus.QUEUED.value,
+        trigger_json=json.dumps(trigger, ensure_ascii=False) if trigger else None,
     )
     steps = [
         StepRow(

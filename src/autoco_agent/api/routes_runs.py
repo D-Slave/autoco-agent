@@ -60,8 +60,11 @@ def _detail(services: Services, run_id: str) -> dict[str, Any]:
 def _trigger_inputs(registry: NodeRegistry, graph_nodes: list[Any], raw: dict[str, Any]) -> dict[str, Any]:
     for node in graph_nodes:
         definition = registry.get(node.type, node.type_version)
-        if definition is None or not definition.spec.trigger or definition.spec.run_inputs_model is None:
+        if definition is None or not definition.spec.trigger:
             continue
+        if definition.spec.run_inputs_model is None:
+            # 사람이 시작하지 않는 트리거(라벨 트리거): 흐름을 켜 두면 폴러가 시작한다
+            raise ApiError(422, "INVALID_RUN_INPUTS", fields=[])
         try:
             parsed = definition.spec.run_inputs_model.model_validate(raw)
         except ValidationError as exc:
@@ -72,13 +75,23 @@ def _trigger_inputs(registry: NodeRegistry, graph_nodes: list[Any], raw: dict[st
 
 
 def create_run_from(
-    services: Services, flow: FlowRow, graph: Graph, raw_inputs: dict[str, Any]
+    services: Services,
+    flow: FlowRow,
+    graph: Graph,
+    raw_inputs: dict[str, Any],
+    *,
+    trigger: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """검증 → 트리거 입력 → 스킬 사본 고정 → 실행 만들기(흐름 실행·새 설계가 같이 쓴다)."""
+    """검증 → 트리거 입력 → 스킬 사본 고정 → 실행 만들기(흐름 실행·새 설계·라벨 폴러가 같이 쓴다).
+
+    `trigger`가 있으면 폴러가 검사한 입력(`raw_inputs`)을 그대로 쓰고 실행에 트리거 정보를 남긴다.
+    """
     issues = validate_graph(graph, services.registry)
     if issues:
         raise ApiError(422, "FLOW_INVALID", issues=validation_json(issues)["issues"])
-    inputs = _trigger_inputs(services.registry, graph.nodes, raw_inputs)
+    inputs = (
+        raw_inputs if trigger is not None else _trigger_inputs(services.registry, graph.nodes, raw_inputs)
+    )
     try:
         skills = freeze_skills(services.db, services.registry, graph)
     except SkillUnavailable as missing:
@@ -87,7 +100,9 @@ def create_run_from(
         ) from None
     except SkillError as error:
         raise api_error(error) from None
-    run, steps = repo.create_run(services.db, flow.id, flow.name, flow.version, graph, inputs, skills)
+    run, steps = repo.create_run(
+        services.db, flow.id, flow.name, flow.version, graph, inputs, skills, trigger
+    )
     repo.add_event(services.db, run.id, None, "run", {"run": run_summary_json(run)})
     services.executor.wake()
     return run_detail_json(run, steps)

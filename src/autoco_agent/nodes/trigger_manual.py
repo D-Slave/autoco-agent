@@ -63,6 +63,11 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     number = ctx.run_inputs.get("issue")
     if not valid_repo(repo) or not isinstance(number, int) or number < 1:
         return Failed(StepErrorCode.INVALID_INPUT, "레포(owner/name)와 이슈 번호가 필요합니다")
+    return await read_issue(ctx, repo, number)
+
+
+async def read_issue(ctx: StepContext, repo: str, number: int) -> NodeResult:
+    """gh로 이슈 제목·본문을 읽어 `issue` 출력으로(트리거 노드 공통)."""
     try:
         data = await GitHub(ctx).gh_json(
             ["issue", "view", str(number), "--repo", repo, "--json", "number,title,body,url"]

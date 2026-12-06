@@ -17,10 +17,10 @@ def test_migrations_create_tables_in_wal_mode(tmp_path: Path) -> None:
     migrate(engine)  # 두 번 불러도 그대로
     tables = set(inspect(engine).get_table_names())
     assert {"flows", "runs", "steps", "run_events", "meta", "alembic_version"} <= tables
-    assert {"skills", "skill_files", "skill_sources", "settings", "run_skills"} <= tables
+    assert {"skills", "skill_files", "skill_sources", "settings", "run_skills", "trigger_events"} <= tables
     with engine.connect() as connection:
         assert connection.execute(text("PRAGMA journal_mode")).scalar() == "wal"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0006"
     engine.dispose()
 
 

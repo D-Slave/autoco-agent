@@ -142,7 +142,8 @@ def test_approve_reject_and_cancel_endpoints(api: TestClient) -> None:
 
 def test_environment_endpoint_shape(api: TestClient) -> None:
     body = api.get("/api/environment").json()
-    assert set(body) == {"os", "python", "app", "dataDir", "tools", "sandbox"}
+    assert set(body) == {"os", "python", "app", "dataDir", "tools", "sandbox", "poller"}
+    assert body["poller"] == {"activeFlows": 0, "lastPollAt": None, "rateLimitedUntil": None}
     assert set(body["sandbox"]) == {"kind", "available", "version", "checkedAt", "checks", "hint"}
     assert [t["name"] for t in body["tools"]] == ["claude", "codex", "gh", "git"]
     assert set(body["tools"][0]) == {

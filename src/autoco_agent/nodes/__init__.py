@@ -9,12 +9,29 @@ from autoco_agent.nodes import (
     ai_review,
     check_run,
     github_clone,
+    github_merge,
     github_pr,
+    github_pr_v3,
+    github_wait_ci,
     human_approval,
+    trigger_label,
     trigger_manual,
 )
 
-ALL = (trigger_manual, github_clone, ai_design, human_approval, ai_implement, ai_review, check_run, github_pr)
+ALL = (
+    trigger_manual,
+    trigger_label,
+    github_clone,
+    ai_design,
+    human_approval,
+    ai_implement,
+    ai_review,
+    check_run,
+    github_pr,
+    github_pr_v3,
+    github_wait_ci,
+    github_merge,
+)
 
 
 def build_registry() -> NodeRegistry:

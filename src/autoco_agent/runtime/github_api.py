@@ -116,8 +116,9 @@ def with_query(path: str, **params: str | int) -> str:
 
 
 class GitHubApi:
-    def __init__(self, settings: Settings) -> None:
-        self.github = GitHub(tool_context(settings))
+    def __init__(self, settings: Settings, ctx: StepContext | None = None) -> None:
+        """`ctx`를 주면 그 단계의 프로세스 그룹·가림으로 부른다(노드 안에서)."""
+        self.github = GitHub(ctx if ctx is not None else tool_context(settings))
 
     async def get(self, path: str) -> Any:
         args = ["api", "--include", "--method", "GET", "-H", "Accept: application/vnd.github+json", path]

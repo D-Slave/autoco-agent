@@ -7,8 +7,8 @@ from typing import Any
 from pydantic import BaseModel
 
 ALLOWED_PROPERTY_TYPES = frozenset({"string", "integer", "number", "boolean"})
-# 목록 칸은 스킬 고르기(`x-widget: "skill-picker"`, 글 id 목록)만 허용한다
-LIST_WIDGETS = frozenset({"skill-picker"})
+# 목록 칸은 스킬 고르기(`skill-picker`, 글 id 목록)와 짧은 글 목록(`string-list`, 예: 무시할 검사 이름)만 허용한다
+LIST_WIDGETS = frozenset({"skill-picker", "string-list"})
 
 
 class UnsupportedSchema(Exception):
