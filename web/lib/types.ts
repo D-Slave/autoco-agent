@@ -60,6 +60,10 @@ export interface NodeTypeSpec {
   human: boolean;
   paramsSchema: unknown;
   runInputsSchema: unknown;
+  /** 스킬 칸이 있는 노드의 단계(설계 페이지 API 6장). 옛 서버 응답엔 없을 수 있다. */
+  skillStage?: SkillStage | null;
+  /** 옛 버전 노드(지난 흐름·실행을 그리려고 남김): 팔레트에 보이지 않는다. */
+  deprecated?: boolean;
 }
 
 export interface NodeTypesResponse {
@@ -220,4 +224,200 @@ export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["SUCCEEDED", "FAILED
 
 export function isTerminalRun(status: RunStatus): boolean {
   return TERMINAL_RUN_STATUSES.includes(status);
+}
+
+// ── 설계 페이지·스킬(docs/specs/2026-12-06-design-page-api.md). 스킬 이름·설명·내용은 신뢰하지 않는 글이다.
+
+export type SkillStage = "design" | "implement" | "test";
+export type SkillSourceKind = "BUILTIN" | "UPLOAD" | "LOCAL_CLAUDE" | "GITHUB" | "MARKETPLACE";
+
+export interface SkillSourceInfo {
+  uploadedAt?: string | null;
+  name?: string;
+  importedAt?: string | null;
+  repo?: string;
+  path?: string;
+  commitSha?: string;
+  ref?: string | null;
+  fetchedAt?: string | null;
+  url?: string;
+  sourceId?: string;
+  marketplace?: string;
+  plugin?: string;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  sourceKind: SkillSourceKind;
+  source: SkillSourceInfo;
+  license: string | null;
+  stages: SkillStage[];
+  trustedStages: SkillStage[];
+  contentHash: string;
+  enabled: boolean;
+  builtin: boolean;
+  version: number;
+  fileCount: number;
+  totalSize: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface SkillFile {
+  path: string;
+  size: number;
+  content: string;
+}
+
+export interface SkillDetail extends Skill {
+  files: SkillFile[];
+}
+
+export type SkippedReason = "NOT_MARKDOWN" | "HIDDEN" | "NOT_REGULAR" | "TOO_DEEP" | "INVALID_PATH" | string;
+
+export interface SkippedFile {
+  path: string;
+  reason: SkippedReason;
+}
+
+export interface SaveResult {
+  skill: SkillDetail;
+  skipped: SkippedFile[];
+  updated: boolean;
+}
+
+export interface LocalSkill {
+  name: string;
+  title: string;
+  description: string;
+  valid: boolean;
+  importedSkillId: string | null;
+}
+
+export interface LocalSkillsResponse {
+  available: boolean;
+  skills: LocalSkill[];
+}
+
+export interface GithubSearchItem {
+  repo: string;
+  path: string;
+  name: string;
+  url: string;
+  stars: number | null;
+  license: string | null;
+  pushedAt: string | null;
+  description: string | null;
+  installedSkillId: string | null;
+}
+
+export interface GithubSearchResponse {
+  items: GithubSearchItem[];
+  page: number;
+  totalCount: number;
+  hasMore: boolean;
+}
+
+export interface SkillPreview {
+  repo: string;
+  path: string;
+  commitSha: string;
+  contentHash: string;
+  name: string;
+  description: string;
+  license: string | null;
+  stars: number | null;
+  url: string;
+  files: SkillFile[];
+  skipped: SkippedFile[];
+  totalSize: number;
+  existingSkillId: string | null;
+}
+
+export interface FileDiff {
+  path: string;
+  status: "added" | "removed" | "modified";
+  diff: string;
+}
+
+export interface CheckUpdateResponse {
+  skillId: string;
+  changed: boolean;
+  current: { commitSha: string; contentHash: string };
+  latest: SkillPreview;
+  diff: FileDiff[];
+}
+
+export interface MarketplaceSource {
+  id: string;
+  repo: string;
+  name: string;
+  kind: "marketplace" | "collection";
+  pluginCount: number;
+  skillCount: number;
+  fetchedAt: string | null;
+  fetchedCommit: string | null;
+  url: string;
+  createdAt: string | null;
+}
+
+export interface MarketplacePlugin {
+  name: string;
+  description: string;
+  supported: boolean;
+  reason: string | null;
+  repo: string | null;
+  commitSha: string | null;
+  skillCount: number;
+}
+
+export interface MarketplaceSkill {
+  plugin: string;
+  name: string;
+  repo: string;
+  path: string;
+  commitSha: string;
+  installedSkillId: string | null;
+}
+
+export interface SourceSkillsResponse {
+  source: MarketplaceSource;
+  plugins: MarketplacePlugin[];
+  skills: MarketplaceSkill[];
+}
+
+export type DesignLanguage = "auto" | "ko" | "en";
+
+export interface DesignSettings {
+  flowId: string | null;
+  runner: string;
+  model: string;
+  skills: string[];
+  language: DesignLanguage;
+  docPath: string;
+  version: number;
+}
+
+export interface DesignOptions {
+  runner: string;
+  model: string;
+  skills: string[];
+  language: DesignLanguage;
+  extraInstructions: string;
+}
+
+export interface DesignRunSkill {
+  id: string;
+  name: string;
+  contentHash: string;
+  available: boolean;
+}
+
+export interface DesignRunSummary extends RunSummary {
+  designTitle: string | null;
+  prUrl: string | null;
+  design: DesignOptions & { flowId: string };
+  skills: DesignRunSkill[];
 }

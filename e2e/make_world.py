@@ -13,9 +13,35 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from tests.fakes import github as gh  # noqa: E402
 from tests.fakes.world import make_world  # noqa: E402
 
 from autoco_agent.config import Settings  # noqa: E402
+
+# 설계 페이지 E2E: 가짜 gh의 `gh api` 응답(GitHub 검색 → 미리 보기 → 설치)
+SKILL_REPO = "octo/skills"
+SKILL_SHA = "a" * 40
+SKILL_MD = "---\nname: API 점검\ndescription: API 설계 점검표\n---\n# API 점검\n\n- 엔드포인트마다 오류 응답을 적는다\n"
+
+
+def serve_github_skill(bin_dir: Path) -> None:
+    gh.put(
+        bin_dir,
+        "search/code",
+        {
+            "total_count": 1,
+            "items": [{"path": "skills/api-check/SKILL.md", "repository": {"full_name": SKILL_REPO}}],
+        },
+    )
+    gh.repo_info(bin_dir, SKILL_REPO, stars=42)
+    gh.head(bin_dir, SKILL_REPO, "main", SKILL_SHA)
+    gh.skill_folder(
+        bin_dir,
+        SKILL_REPO,
+        "skills/api-check",
+        {"SKILL.md": SKILL_MD, "refs/guide.md": "# 안내\n", "run.sh": "echo hi"},
+    )
+
 
 # 설계 단계가 몇 초 걸리게(화면이 SSE로 '실행 중' → '승인 대기'를 실시간으로 보이는지 확인)
 SLOW_DELAY = "#sleep 3"
@@ -31,6 +57,7 @@ def main() -> int:
     slow = [*lines[: first + 1], SLOW_DELAY, *lines[first + 1 :]]
     (scenarios / "design-slow.jsonl").write_text("\n".join(slow) + "\n", encoding="utf-8")
     world.scenario("design-slow")
+    serve_github_skill(world.bin)
     print(json.dumps({"bin": str(world.bin), "remotes": str(world.remote.parent.parent)}))
     return 0
 

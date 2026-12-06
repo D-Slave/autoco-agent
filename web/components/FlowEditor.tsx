@@ -7,6 +7,7 @@ import { ErrorBox, Notice, useNodeTypes } from "@/components/common";
 import { FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
 import { RunStartDialog } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
+import { SkillPickerField } from "@/components/SkillPicker";
 import { useApi } from "@/components/SessionProvider";
 import { ApiError, errorText } from "@/lib/api";
 import {
@@ -22,6 +23,7 @@ import {
 } from "@/lib/graph";
 import { useLeaveGuard, useLoad } from "@/lib/hooks";
 import { setLeaveGuard } from "@/lib/leaveGuard";
+import { skillIdsFrom } from "@/lib/skills";
 import { defaultsOf, parseFormSchema, validateValues, valuesFrom } from "@/lib/schema";
 import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, Validation } from "@/lib/types";
 
@@ -307,7 +309,8 @@ function EditorBody({
 }
 
 function Palette({ nodeTypes, onAdd }: { nodeTypes: NodeTypeSpec[]; onAdd: (spec: NodeTypeSpec) => void }) {
-  const groups = groupByCategory(nodeTypes);
+  // 옛 버전 노드는 지난 흐름·실행을 그리려고 남긴 것: 새로 더하지 않게 팔레트에서 뺀다
+  const groups = groupByCategory(nodeTypes.filter((spec) => spec.deprecated !== true));
   return (
     <aside className="palette" aria-label="노드 팔레트" data-testid="palette">
       {groups.map((group) => (
@@ -364,6 +367,9 @@ function NodeProperties({
   for (const issue of issues) {
     if (issue.code === "INVALID_PARAMS" && issue.field && !errors[issue.field]) errors[issue.field] = issue.message;
   }
+  // 스킬 칸(목록 값)은 SchemaForm이 다루지 않으니 따로 들고 있다가 함께 저장한다
+  const skillValues: Record<string, string[]> = {};
+  for (const field of parsed?.skillFields ?? []) skillValues[field.name] = skillIdsFrom(node.params[field.name]);
 
   return (
     <section className="node-props" data-testid="node-properties">
@@ -409,11 +415,23 @@ function NodeProperties({
           values={values}
           errors={errors}
           idPrefix={`param-${node.id}`}
-          onChange={(next) => onChange((g) => setParams(g, node.id, next))}
+          onChange={(next) => onChange((g) => setParams(g, node.id, { ...skillValues, ...next }))}
         />
       ) : (
         <p className="muted">이 노드의 속성 스키마를 읽지 못했습니다.</p>
       )}
+      {parsed?.skillFields.map((field) => (
+        <SkillPickerField
+          key={field.name}
+          title={field.title}
+          description={field.description}
+          stage={field.stage}
+          maxItems={field.maxItems}
+          value={skillValues[field.name] ?? []}
+          idPrefix={`param-${node.id}-${field.name}`}
+          onChange={(next) => onChange((g) => setParams(g, node.id, { ...values, ...skillValues, [field.name]: next }))}
+        />
+      ))}
       <button type="button" className="btn btn-danger btn-small" onClick={onRemove}>
         노드 지우기
       </button>

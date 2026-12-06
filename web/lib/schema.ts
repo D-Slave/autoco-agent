@@ -1,7 +1,7 @@
 // 속성 스키마(계약 2.1, JSON Schema의 작은 부분집합)를 읽고 값을 검사한다. 서버가 같은 모델로 다시 검사한다.
 
 import { isRecord } from "@/lib/api";
-import type { FieldSchema, FieldType, FieldValue, FormSchema, FormValues } from "@/lib/types";
+import type { FieldSchema, FieldType, FieldValue, FormSchema, FormValues, SkillStage } from "@/lib/types";
 
 const FIELD_TYPES: readonly FieldType[] = ["string", "integer", "number", "boolean"];
 
@@ -37,20 +37,50 @@ export function parseField(raw: unknown): FieldSchema | null {
   return field;
 }
 
+/** 스킬 고르기 칸(`type: array`, `x-widget: skill-picker`, 설계 페이지 API 6장). */
+export interface SkillFieldSchema {
+  name: string;
+  title: string;
+  description?: string;
+  stage: SkillStage;
+  maxItems: number;
+}
+
+const SKILL_STAGES: readonly SkillStage[] = ["design", "implement", "test"];
+
+function parseSkillField(name: string, raw: unknown): SkillFieldSchema | null {
+  if (!isRecord(raw) || raw.type !== "array" || raw["x-widget"] !== "skill-picker") return null;
+  const stage = raw["x-skill-stage"];
+  if (typeof stage !== "string" || !SKILL_STAGES.includes(stage as SkillStage)) return null;
+  const maxItems = optionalNumber(raw.maxItems);
+  return {
+    name,
+    title: optionalString(raw.title) ?? name,
+    description: optionalString(raw.description),
+    stage: stage as SkillStage,
+    maxItems: maxItems !== undefined && maxItems > 0 ? Math.floor(maxItems) : 8,
+  };
+}
+
 export interface ParsedSchema {
   schema: FormSchema;
   /** 그리지 못하는 칸 이름 */
   unsupported: string[];
+  /** 스킬 고르기 칸(SchemaForm 밖에서 SkillPicker로 그린다) */
+  skillFields: SkillFieldSchema[];
 }
 
 export function parseFormSchema(raw: unknown): ParsedSchema | null {
   if (!isRecord(raw) || raw.type !== "object") return null;
   const properties: Record<string, FieldSchema> = {};
   const unsupported: string[] = [];
+  const skillFields: SkillFieldSchema[] = [];
   if (isRecord(raw.properties)) {
     for (const [name, value] of Object.entries(raw.properties)) {
       const field = parseField(value);
+      const skillField = field ? null : parseSkillField(name, value);
       if (field) properties[name] = field;
+      else if (skillField) skillFields.push(skillField);
       else unsupported.push(name);
     }
   }
@@ -58,6 +88,21 @@ export function parseFormSchema(raw: unknown): ParsedSchema | null {
   return {
     schema: { type: "object", title: optionalString(raw.title), properties, required },
     unsupported,
+    skillFields,
+  };
+}
+
+/** 스키마에서 칸 몇 개만 남긴 사본(설계 화면이 ai.design 속성 중 일부만 그릴 때). */
+export function pickFields(parsed: ParsedSchema, names: readonly string[]): ParsedSchema {
+  const properties: Record<string, FieldSchema> = {};
+  for (const name of names) {
+    const field = parsed.schema.properties[name];
+    if (field) properties[name] = field;
+  }
+  return {
+    schema: { ...parsed.schema, properties, required: parsed.schema.required.filter((r) => names.includes(r)) },
+    unsupported: [],
+    skillFields: [],
   };
 }
 

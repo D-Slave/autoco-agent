@@ -32,6 +32,7 @@ export function GuardedLink({
 const NAV: { href: string; label: string; match: (path: string) => boolean }[] = [
   { href: "/", label: "흐름", match: (p) => p === "/" || p.startsWith("/flows") },
   { href: "/runs/", label: "실행", match: (p) => p.startsWith("/runs") },
+  { href: "/design/new/", label: "설계", match: (p) => p.startsWith("/design") },
   { href: "/environment/", label: "환경 점검", match: (p) => p.startsWith("/environment") },
 ];
 
