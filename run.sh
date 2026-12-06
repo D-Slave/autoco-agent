@@ -72,8 +72,16 @@ fi
 
 # 화면 소스·빌드 결과
 STATIC_DIR="$ROOT/src/autoco_agent/static"
-WEB_HASH=$(cd "$ROOT/web" && find app public next.config.mjs package.json pnpm-lock.yaml tsconfig.json \
-  -type f 2>/dev/null | LC_ALL=C sort | while read -r f; do printf '%s\n' "$f"; cat "$f"; done | shasum -a 256 | cut -d' ' -f1)
+web_files() {
+  # 화면 소스 목록(없는 경로는 건너뛴다)
+  local p
+  for p in app public components lib next.config.mjs package.json pnpm-lock.yaml tsconfig.json; do
+    [ -e "$p" ] && find "$p" -type f -not -path '*/node_modules/*'
+  done
+  return 0
+}
+WEB_HASH=$(cd "$ROOT/web" && web_files | LC_ALL=C sort | while read -r f; do printf '%s\n' "$f"; cat "$f"; done |
+  shasum -a 256 | cut -d' ' -f1)
 WEB_STAMP="$STATIC_DIR/.web-stamp"
 NEED_WEB=1
 if [ -f "$WEB_STAMP" ] && [ "$(cat "$WEB_STAMP")" = "$WEB_HASH" ]; then
