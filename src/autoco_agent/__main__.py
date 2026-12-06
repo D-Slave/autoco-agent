@@ -17,7 +17,7 @@ import sys
 import time
 
 from autoco_agent.config import Settings, load_settings
-from autoco_agent.runtime.datadir import FILE_MODE, ensure_key
+from autoco_agent.runtime.datadir import FILE_MODE, apply_private_umask, ensure_key
 
 OPEN_PAGE_PREFIX = "open-"
 OPEN_PAGE_STALE_SECONDS = 60.0
@@ -97,6 +97,8 @@ def _open_page() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # 데이터 폴더에 새로 생기는 파일(DB WAL·SHM, 로그, 작업 폴더)이 600·700이 되게. run.sh도 umask 077로 띄운다
+    apply_private_umask()
     parser = argparse.ArgumentParser(prog="autoco-agent")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("serve", help="start the local server")
