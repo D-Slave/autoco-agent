@@ -49,10 +49,13 @@ CI(`.github/workflows/ci.yml`, macOS)와 같습니다. 모두 통과해야 합�
 ```python
 from pydantic import BaseModel, ConfigDict, Field
 
+
 class Params(BaseModel):
     model_config = ConfigDict(extra="forbid", title="라벨 달기")
 
-    label: str = Field(default="autoco", title="라벨", description="이슈에 달 라벨", min_length=1, max_length=50)
+    label: str = Field(
+        default="autoco", title="라벨", description="이슈에 달 라벨", min_length=1, max_length=50
+    )
     notify: bool = Field(default=False, title="알림")
 ```
 
@@ -72,6 +75,7 @@ from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.registry import Failed, NodeResult, Succeeded
 from autoco_agent.nodes.common import IssueValue, parse_input
 from autoco_agent.runtime.context import StepContext
+
 
 async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> NodeResult:
     issue = parse_input(IssueValue, inputs.get("issue"))
@@ -97,17 +101,17 @@ from autoco_agent.core.registry import NodeDefinition, NodeSpec
 
 DEFINITION = NodeDefinition(
     NodeSpec(
-        type="github.label",            # ^[a-z][a-z0-9_.-]*$
-        type_version=1,                 # 속성·포트 모양을 바꾸면 올린다
+        type="github.label",  # ^[a-z][a-z0-9_.-]*$
+        type_version=1,  # 속성·포트 모양을 바꾸면 올린다
         title="라벨 달기",
         description="이슈에 라벨을 단다",
-        category="github",              # 팔레트 묶음: trigger · github · ai · human
+        category="github",  # 팔레트 묶음: trigger · github · ai · human
         inputs=(Port("issue", PortType.ISSUE, "이슈"),),
         outputs=(Port("issue", PortType.ISSUE, "이슈"),),
         params_model=Params,
         permissions=frozenset({Permission.GITHUB_WRITE}),
         timeout_seconds=120,
-        retry_safe=False,               # 서버 재시작 때 다시 해도 되는지(아니면 INTERRUPTED로 실패)
+        retry_safe=False,  # 서버 재시작 때 다시 해도 되는지(아니면 INTERRUPTED로 실패)
     ),
     execute,
 )
