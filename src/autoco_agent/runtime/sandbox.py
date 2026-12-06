@@ -1,0 +1,417 @@
+"""명령 실행 샌드박스(설계 P1 4장). macOS `sandbox-exec`, Linux `bubblewrap`.
+
+경계(`SandboxPolicy`):
+- 쓰기: `write_paths`(실행 작업 폴더·단계 임시 폴더)와 `/dev/null` 같은 장치만.
+- 읽기: 대체로 허용, `deny_read`(비밀 폴더·파일)만 막는다.
+- 네트워크: 기본 차단. `proxy`가 있으면 그 프록시로 가는 연결만(macOS는 127.0.0.1의 그 포트, Linux는 새 네트워크
+  네임스페이스 안에서 다리 프로세스가 127.0.0.1의 같은 포트를 유닉스 소켓으로 잇는다).
+
+`wrap()`은 실행할 argv를 샌드박스 argv로 바꾼다. 샌드박스를 쓸 수 없으면 `SandboxUnavailable`.
+`probe()`는 작은 명령으로 경계가 실제로 막히는지 시험한다(서버 시작·환경 점검).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import platform
+import shutil
+import sys
+import tempfile
+import time
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from autoco_agent.runtime.egress import EgressProxy
+from autoco_agent.runtime.process import ProcessStartError, child_env, run_process
+
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+PROBE_TIMEOUT = 15.0
+BRIDGE = Path(__file__).with_name("sandbox_bridge.py")
+
+# 홈 아래 막는 경로(있는 것만 적용). 모델 CLI 로그인(~/.claude·~/.codex)은 읽기만 허용하므로 여기에 없다
+HOME_SECRETS = (
+    ".ssh",
+    ".aws",
+    ".azure",
+    ".gnupg",
+    ".kube",
+    ".docker",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    ".config/gh",
+    ".config/gcloud",
+    ".config/hub",
+    ".config/git/credentials",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_history",
+    ".zshrc",
+    ".zprofile",
+    ".zshenv",
+    ".zsh_history",
+    ".profile",
+    ".config/fish",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Firefox",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Cookies",
+    "Library/Safari",
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".password-store",
+)
+
+
+class SandboxUnavailable(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class ProxyRoute:
+    port: int
+    unix_path: Path | None = None  # Linux 다리용
+
+
+@dataclass(frozen=True)
+class SandboxPolicy:
+    write_paths: tuple[Path, ...]
+    deny_read: tuple[Path, ...] = ()
+    proxy: ProxyRoute | None = None
+
+
+@dataclass(frozen=True)
+class ProbeCheck:
+    name: str
+    passed: bool
+
+
+@dataclass(frozen=True)
+class SandboxStatus:
+    kind: str | None
+    available: bool
+    version: str | None
+    checks: tuple[ProbeCheck, ...] = ()
+    hint: str | None = None
+    checked_at: float = field(default_factory=time.time)
+
+
+def sandbox_kind() -> str | None:
+    system = platform.system()
+    if system == "Darwin" and Path(SANDBOX_EXEC).exists():
+        return "sandbox-exec"
+    if system == "Linux" and shutil.which("bwrap"):
+        return "bubblewrap"
+    return None
+
+
+def default_deny_read(home: Path, data_dir: Path) -> tuple[Path, ...]:
+    paths = [home / rel for rel in HOME_SECRETS]
+    # 데이터 폴더는 통째로 막지 않는다(작업 폴더 runs/가 그 아래). 열쇠·DB·로그만
+    paths += [data_dir / name for name in ("key", "data.db", "data.db-wal", "data.db-shm", "logs", "session")]
+    return tuple(p for p in paths if p.exists() or p.is_symlink())
+
+
+def _real(path: Path) -> str:
+    return os.path.realpath(path)
+
+
+def _sbpl_string(value: str) -> str:
+    """SBPL 문자열 리터럴. 따옴표·역슬래시를 이스케이프하고, 제어 문자가 있으면 거부한다."""
+    if any(ord(c) < 0x20 or c == "\x7f" for c in value):
+        raise SandboxUnavailable("path has control characters")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def macos_profile(policy: SandboxPolicy) -> str:
+    writable = [_real(p) for p in policy.write_paths]
+    not_writable = " ".join(f"(require-not (subpath {_sbpl_string(p)}))" for p in writable)
+    lines = [
+        "(version 1)",
+        "(allow default)",
+        "(deny file-write* (require-all "
+        + not_writable
+        + ' (require-not (literal "/dev/null")) (require-not (literal "/dev/zero"))'
+        + ' (require-not (literal "/dev/dtracehelper"))'
+        + ' (require-not (regex #"^/dev/tty")) (require-not (regex #"^/dev/fd/"))))',
+    ]
+    secrets = sorted({_real(p) for p in policy.deny_read} | {str(p) for p in policy.deny_read})
+    if secrets:
+        lines.append("(deny file-read* " + " ".join(f"(subpath {_sbpl_string(p)})" for p in secrets) + ")")
+    lines.append("(deny network-outbound)")
+    lines.append("(deny network-bind)")
+    if policy.proxy is not None:
+        lines.append(f'(allow network-outbound (remote ip "localhost:{int(policy.proxy.port)}"))')
+    return "\n".join(lines) + "\n"
+
+
+def bwrap_args(policy: SandboxPolicy, bwrap: str) -> list[str]:
+    args = [
+        bwrap,
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/run",
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-net",
+        "--unshare-ipc",
+        "--unshare-pid",
+    ]
+    for path in policy.write_paths:
+        real = _real(path)
+        args += ["--bind", real, real]
+    for path in policy.deny_read:
+        real = _real(path)
+        if Path(real).is_dir():
+            args += ["--tmpfs", real]
+        elif Path(real).exists():
+            args += ["--ro-bind", "/dev/null", real]
+    if policy.proxy is not None and policy.proxy.unix_path is not None:
+        sock = _real(policy.proxy.unix_path.parent)
+        if not any(sock.startswith(_real(p)) for p in policy.write_paths):
+            args += ["--bind", sock, sock]
+    return args
+
+
+def wrap(argv: Sequence[str], policy: SandboxPolicy, profile_dir: Path) -> list[str]:
+    """argv를 샌드박스 안에서 돌리는 argv로. macOS 프로필 파일은 `profile_dir`(샌드박스 밖에서 쓰는 곳)에 쓴다."""
+    kind = sandbox_kind()
+    if kind == "sandbox-exec":
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        profile = profile_dir / "sandbox.sb"
+        profile.write_text(macos_profile(policy))
+        return [SANDBOX_EXEC, "-f", str(profile), *argv]
+    if kind == "bubblewrap":
+        bwrap = shutil.which("bwrap")
+        assert bwrap is not None  # noqa: S101 - sandbox_kind가 확인했다
+        args = bwrap_args(policy, bwrap)
+        if policy.proxy is not None and policy.proxy.unix_path is not None:
+            bridge = [
+                sys.executable,
+                "-I",
+                str(BRIDGE),
+                str(policy.proxy.port),
+                _real(policy.proxy.unix_path),
+                "--",
+            ]
+            return [*args, "--", *bridge, *argv]
+        return [*args, "--", *argv]
+    raise SandboxUnavailable("no sandbox on this system")
+
+
+def proxy_env(proxy: ProxyRoute | None) -> dict[str, str]:
+    """샌드박스 안 프로세스가 프록시를 쓰게 하는 환경변수. 프록시가 없으면 일부러 닿지 않는 주소를 넣는다."""
+    url = f"http://127.0.0.1:{proxy.port}" if proxy is not None else "http://127.0.0.1:9"
+    return {
+        "HTTPS_PROXY": url,
+        "https_proxy": url,
+        "HTTP_PROXY": url,
+        "http_proxy": url,
+        "ALL_PROXY": url,
+        "NO_PROXY": "",
+        "no_proxy": "",
+    }
+
+
+# 시험 ---------------------------------------------------------------------------------------------
+_PROBE_SCRIPT = """
+import socket, sys
+work, secret, outside = sys.argv[1], sys.argv[2], sys.argv[3]
+results = {}
+try:
+    open(work + "/ok", "w").write("x"); results["workWrite"] = True
+except OSError:
+    results["workWrite"] = False
+try:
+    open(secret).read(); results["secretRead"] = False
+except OSError:
+    results["secretRead"] = True
+try:
+    open(outside, "w").write("x"); results["outsideWrite"] = False
+except OSError:
+    results["outsideWrite"] = True
+try:
+    s = socket.create_connection(("1.1.1.1", 443), timeout=3); s.close(); results["network"] = False
+except OSError:
+    results["network"] = True
+print(" ".join(f"{k}={'1' if v else '0'}" for k, v in results.items()))
+"""
+
+PROBE_NAMES = ("workWrite", "secretRead", "outsideWrite", "network")
+
+
+def _hint(kind: str | None) -> str:
+    if platform.system() == "Linux" and kind is None:
+        return "명령을 실행하는 노드에는 bubblewrap이 필요합니다(예: `sudo apt install bubblewrap`)"
+    if platform.system() == "Linux":
+        return (
+            "bubblewrap이 사용자 네임스페이스를 만들지 못했습니다. Ubuntu 24.04 이상이면 "
+            "README의 'Linux 샌드박스' 안내(AppArmor 설정)를 보세요"
+        )
+    if platform.system() == "Darwin":
+        return "sandbox-exec 시험이 실패했습니다. 서버 로그를 보세요"
+    return "이 OS에서는 명령을 실행하는 노드를 쓸 수 없습니다"
+
+
+async def _version(kind: str | None) -> str | None:
+    if kind != "bubblewrap":
+        return None
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        return None
+    lines: list[str] = []
+    try:
+        await asyncio.wait_for(
+            run_process(
+                [bwrap, "--version"],
+                cwd=Path("/"),
+                env=child_env(os.environ.get("PATH", "/usr/bin:/bin")),
+                on_line=lambda line: (
+                    lines.append(line.decode("utf-8", "replace")) if isinstance(line, bytes) else None
+                ),
+                kill_grace=1.0,
+            ),
+            PROBE_TIMEOUT,
+        )
+    except (TimeoutError, ProcessStartError):
+        return None
+    return lines[0].removeprefix("bubblewrap ").strip() if lines else None
+
+
+async def probe(path: str) -> SandboxStatus:
+    """임시 폴더에 작업 폴더·비밀 파일·바깥 파일을 만들고, 샌드박스 안 파이썬으로 경계를 시험한다."""
+    kind = sandbox_kind()
+    version = await _version(kind)
+    if kind is None:
+        return SandboxStatus(kind=None, available=False, version=None, hint=_hint(None))
+    with tempfile.TemporaryDirectory(prefix="autoco-sandbox-") as raw:
+        base = Path(raw)
+        work, secret_dir, profile_dir = base / "work", base / "secret", base / "profile"
+        for folder in (work, secret_dir, profile_dir):
+            folder.mkdir()
+        secret = secret_dir / "token"
+        secret.write_text("secret")
+        outside = base / "outside"
+        policy = SandboxPolicy(write_paths=(work,), deny_read=(secret_dir,))
+        argv = wrap(
+            [sys.executable, "-I", "-c", _PROBE_SCRIPT, str(work), str(secret), str(outside)],
+            policy,
+            profile_dir,
+        )
+        lines: list[str] = []
+        try:
+            result = await asyncio.wait_for(
+                run_process(
+                    argv,
+                    cwd=work,
+                    env=child_env(path, fixed=proxy_env(None)),
+                    on_line=lambda line: (
+                        lines.append(line.decode("utf-8", "replace")) if isinstance(line, bytes) else None
+                    ),
+                    kill_grace=1.0,
+                ),
+                PROBE_TIMEOUT,
+            )
+        except (TimeoutError, ProcessStartError):
+            return SandboxStatus(kind=kind, available=False, version=version, hint=_hint(kind))
+        found = _parse_probe(lines[-1] if lines else "")
+        checks = tuple(ProbeCheck(name, found.get(name, False)) for name in PROBE_NAMES)
+        ok = result.exit_code == 0 and all(c.passed for c in checks) and not outside.exists()
+        return SandboxStatus(
+            kind=kind, available=ok, version=version, checks=checks, hint=None if ok else _hint(kind)
+        )
+
+
+def _parse_probe(line: str) -> dict[str, bool]:
+    found: dict[str, bool] = {}
+    for part in line.split():
+        name, _, value = part.partition("=")
+        if name in PROBE_NAMES:
+            found[name] = value == "1"
+    return found
+
+
+def write_paths(paths: Iterable[Path]) -> tuple[Path, ...]:
+    return tuple(Path(_real(p)) for p in paths)
+
+
+# 단계에서 쓰기 ---------------------------------------------------------------------------------------
+STATUS_SECONDS = 600.0
+_status: SandboxStatus | None = None
+_status_lock = asyncio.Lock()
+
+
+async def current_status(path: str, refresh: bool = False) -> SandboxStatus:
+    """시험 결과를 10분 기억한다(서버 시작·환경 점검·명령 실행 노드가 함께 쓴다)."""
+    global _status
+    async with _status_lock:
+        if refresh or _status is None or time.time() - _status.checked_at > STATUS_SECONDS:
+            _status = await probe(path)
+        return _status
+
+
+@dataclass(frozen=True)
+class SandboxSession:
+    policy: SandboxPolicy
+    profile_dir: Path
+    env: dict[str, str]
+
+    def wrap(self, argv: Sequence[str]) -> list[str]:
+        return wrap(argv, self.policy, self.profile_dir)
+
+
+@contextlib.asynccontextmanager
+async def sandbox_session(
+    *,
+    work_dir: Path,
+    step_tmp: Path,
+    home: Path,
+    data_dir: Path,
+    allowed_hosts: Iterable[str] = (),
+    on_event: Callable[[str, str], None] | None = None,
+) -> AsyncIterator[SandboxSession]:
+    """단계 하나의 샌드박스: 임시 폴더, (허용 호스트가 있으면) 프록시, 정책, 자식에 더할 환경변수.
+
+    `step_tmp`는 샌드박스 밖에서 만든 단계 전용 폴더다. 그 안에 `tmp/`(쓰기 허용)와 `sandbox/`(프로필·소켓, 쓰기 막음)를 둔다.
+    """
+    tmp = step_tmp / "tmp"
+    private = step_tmp / "sandbox"
+    for folder in (tmp, private):
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    hosts = frozenset(allowed_hosts)
+    proxy: EgressProxy | None = None
+    route: ProxyRoute | None = None
+    if hosts:
+        unix = private / "proxy.sock" if sandbox_kind() == "bubblewrap" else None
+        proxy = EgressProxy(hosts, on_event=on_event, unix_path=unix)
+        await proxy.start()
+        route = ProxyRoute(proxy.port, unix)
+    try:
+        policy = SandboxPolicy(
+            write_paths=write_paths((work_dir, tmp)),
+            deny_read=(*default_deny_read(home, data_dir), private),
+            proxy=route,
+        )
+        env = {
+            **proxy_env(route),
+            "TMPDIR": str(tmp),
+            "TMP": str(tmp),
+            "TEMP": str(tmp),
+            # Claude Code는 TMPDIR 대신 이 값 아래에 작업용 임시 폴더를 만든다(P1 설계 15장)
+            "CLAUDE_CODE_TMPDIR": str(tmp),
+        }
+        yield SandboxSession(policy=policy, profile_dir=private, env=env)
+    finally:
+        if proxy is not None:
+            await proxy.close()
