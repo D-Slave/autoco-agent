@@ -94,6 +94,7 @@ def run_detail_json(run: RunRow, steps: list[StepRow]) -> dict[str, Any]:
             )
         ],
         "loops": loops,
+        "trigger": json.loads(run.trigger_json) if run.trigger_json else {"kind": "manual"},
     }
 
 

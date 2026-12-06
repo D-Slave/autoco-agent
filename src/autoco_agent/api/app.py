@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import APIRouter, FastAPI
 
@@ -25,12 +26,15 @@ from autoco_agent.api.security import LocalSecurityMiddleware, SessionSigner
 from autoco_agent.api.static import static_router
 from autoco_agent.config import Settings
 from autoco_agent.core.registry import NodeRegistry
+from autoco_agent.db import flows as flows_repo
 from autoco_agent.db.engine import create_db_engine, migrate
+from autoco_agent.db.models import FlowRow
 from autoco_agent.nodes import build_registry
 from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
 from autoco_agent.runtime.environment import EnvironmentProbe
 from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.executor import Executor
+from autoco_agent.runtime.poller import LabelPoller
 from autoco_agent.seed import seed_example, sync_builtin_skills
 
 
@@ -45,7 +49,7 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
         seed_example(db)
     registry = registry or build_registry()
     hub = EventHub()
-    return Services(
+    services = Services(
         settings=settings,
         db=db,
         signer=SessionSigner(key),
@@ -54,6 +58,16 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
         executor=Executor(settings, db, registry, hub),
         environment=EnvironmentProbe(settings),
     )
+
+    def start_labeled_run(flow: FlowRow, inputs: dict[str, Any], trigger: dict[str, Any]) -> str:
+        run: dict[str, Any] = routes_runs.create_run_from(
+            services, flow, flows_repo.graph_of(flow), inputs, trigger=trigger
+        )
+        return str(run["id"])
+
+    services.poller = LabelPoller(settings, db, start_labeled_run)
+    services.environment.poller_status = services.poller.status
+    return services
 
 
 def _api_not_found() -> APIRouter:
@@ -74,9 +88,13 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await services.executor.start()
+        if services.poller is not None:
+            await services.poller.start()
         try:
             yield
         finally:
+            if services.poller is not None:
+                await services.poller.stop()
             await services.executor.stop()
             services.db.dispose()
 

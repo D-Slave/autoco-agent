@@ -14,6 +14,7 @@ from autoco_agent.runtime.environment import EnvironmentProbe
 from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.executor import Executor
 from autoco_agent.runtime.github_api import RepoInfoCache
+from autoco_agent.runtime.poller import LabelPoller
 
 
 @dataclass
@@ -27,6 +28,8 @@ class Services:
     environment: EnvironmentProbe
     limiter: AttemptLimiter = field(default_factory=AttemptLimiter)
     repo_cache: RepoInfoCache = field(default_factory=RepoInfoCache)
+    # 라벨 트리거 폴러(앱이 만든다)
+    poller: LabelPoller | None = None
 
 
 def services_of(request: Request) -> Services:

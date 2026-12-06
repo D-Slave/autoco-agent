@@ -266,6 +266,7 @@ def test_node_types_for_real_nodes(api: TestClient) -> None:
     types = {n["type"]: n for n in body["nodeTypes"]}
     assert set(types) == {
         "trigger.manual",
+        "trigger.issue_label",
         "github.clone",
         "ai.design",
         "human.approval",
@@ -273,11 +274,14 @@ def test_node_types_for_real_nodes(api: TestClient) -> None:
         "ai.review",
         "check.run",
         "github.pr",
+        "github.wait_ci",
+        "github.merge",
     }
     design = types["ai.design"]["paramsSchema"]
     assert design["properties"]["runner"]["enum"] == ["claude", "codex"]
     assert design["properties"]["extraInstructions"]["x-widget"] == "textarea"
     assert types["trigger.manual"]["runInputsSchema"]["required"] == ["issue"]
+    assert types["trigger.issue_label"]["runInputsSchema"] is None
     assert types["github.pr"]["retrySafe"] is False
     assert types["human.approval"]["human"] is True
     for node in body["nodeTypes"]:

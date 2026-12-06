@@ -22,6 +22,8 @@ MESSAGES: dict[str, str] = {
     "NOT_FOUND": "없는 경로입니다",
     "METHOD_NOT_ALLOWED": "허용되지 않은 메서드입니다",
     "FLOW_NOT_FOUND": "흐름이 없습니다",
+    "FLOW_NOT_ACTIVATABLE": "켤 수 없는 흐름입니다(검증을 통과하고 레포를 정한 라벨 트리거가 있어야 합니다)",
+    "FLOW_ACTIVE": "켜져 있는 흐름은 지울 수 없습니다. 먼저 끄세요",
     "RUN_NOT_FOUND": "실행이 없습니다",
     "STEP_NOT_FOUND": "단계가 없습니다",
     "VERSION_CONFLICT": "다른 곳에서 먼저 고쳤습니다. 다시 불러오세요",

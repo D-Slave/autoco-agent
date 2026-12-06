@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, Index, Text
+from sqlalchemy import BigInteger, Column, Index, Text
 from sqlmodel import Field, SQLModel
 
 
@@ -21,6 +21,11 @@ class FlowRow(SQLModel, table=True):
     graph_json: str = Field(sa_column=Column(Text, nullable=False))
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+    # 라벨 트리거 흐름이 켜져 있는지. 켠 시각 이후의 라벨 이벤트만 실행한다
+    active: bool = False
+    activated_at: datetime | None = None
+    # 가져온 뒤 아직 저장하지 않음(태스크 5)
+    imported: bool = False
 
 
 class RunRow(SQLModel, table=True):
@@ -41,6 +46,8 @@ class RunRow(SQLModel, table=True):
     work_dir_removed: bool = False
     # 되돌림 연결별 쓴 횟수(JSON: {"<연결 순번>": 1}). 없으면 아직 안 씀
     loops_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    # 라벨 트리거로 시작했으면 {"kind": "label", "label": ..., "actor": ...}. 없으면 수동
+    trigger_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
 
 
 class StepRow(SQLModel, table=True):
@@ -159,3 +166,21 @@ class RunSkillRow(SQLModel, table=True):
     source_json: str = Field(sa_column=Column(Text, nullable=False))
     content_hash: str = Field(max_length=64)
     files_json: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class TriggerEventRow(SQLModel, table=True):
+    """처리한 라벨 이벤트(같은 이벤트로 두 번 실행하지 않는다)."""
+
+    __tablename__ = "trigger_events"
+    __table_args__ = (Index("ux_trigger_events_event", "flow_id", "repo", "issue", "event_id", unique=True),)
+
+    id: str = Field(primary_key=True, max_length=32)
+    flow_id: str = Field(max_length=32)
+    repo: str = Field(max_length=140)
+    issue: int
+    event_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    actor: str = Field(max_length=100)
+    # started · denied · failed
+    outcome: str = Field(max_length=20)
+    run_id: str | None = Field(default=None, max_length=32)
+    created_at: datetime = Field(default_factory=utcnow)

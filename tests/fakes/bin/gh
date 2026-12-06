@@ -3,6 +3,8 @@
 # auth token: DIR/token 내용(없으면 실패), issue view: DIR/issue.json, pr create: PR 주소 출력.
 # api --include ... <경로>: DIR/api/<경로에서 ?뒤를 떼고 /를 __로 바꾼 이름> 파일(상태 줄·헤더·본문 그대로)을 출력한다.
 #   첫 줄이 HTTP 2xx가 아니면 종료 코드 1. 파일이 없으면 404 응답.
+# pr create는 DIR/pr-open에 주소를 남기고, pr list --json은 그 주소를 JSON 목록으로 준다(없으면 []).
+# pr merge: DIR/merge-fail이 있으면 그 내용을 stderr로 내고 실패. 호출 인자는 calls에 남는다.
 # GH_TOKEN이 필요한 명령은 환경변수로 받았는지 확인한다. 호출 기록: DIR/calls/<n>/{args,env-names,stdin}
 set -u
 dir=$(cd "$(dirname "$0")" && pwd -P)
@@ -39,6 +41,11 @@ case "${1:-} ${2:-}" in
     prev=
     for a in "$@"; do [ "$prev" = "--repo" ] && repo=$a; prev=$a; done
     echo "Creating pull request..."
-    echo "https://github.com/$repo/pull/7" ;;
+    echo "https://github.com/$repo/pull/7" | tee "$dir/pr-open" ;;
+  "pr list")
+    if [ -s "$dir/pr-open" ]; then printf '[{"url": "%s"}]\n' "$(cat "$dir/pr-open")"; else echo "[]"; fi ;;
+  "pr merge")
+    if [ -f "$dir/merge-fail" ]; then cat "$dir/merge-fail" >&2; exit 1; fi
+    echo "Merged pull request" ;;
   *) echo "fake-gh: unsupported" >&2; exit 2 ;;
 esac

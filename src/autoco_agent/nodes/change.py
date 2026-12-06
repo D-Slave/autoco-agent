@@ -65,6 +65,8 @@ class ChangeValue(BaseModel):
 
     repo: str
     branch: str
+    # PR을 올릴 기본 브랜치(복제 때 받은 값)
+    baseBranch: str = ""
     baseSha: str = Field(pattern=r"^[0-9a-f]{40}$")
     headSha: str = Field(pattern=r"^[0-9a-f]{40}$")
     files: list[ChangedFile] = Field(default_factory=list)

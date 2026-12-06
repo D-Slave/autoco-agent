@@ -12,6 +12,7 @@ import platform
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,8 @@ class EnvironmentProbe:
         self.settings = settings
         self._cached: tuple[float, dict[str, Any]] | None = None
         self._lock = asyncio.Lock()
+        # 라벨 트리거 폴러 상태(앱이 넣는다). 캐시하지 않고 부를 때마다 읽는다
+        self.poller_status: Callable[[], dict[str, Any]] | None = None
 
     def tools(self) -> list[ToolCheck]:
         s = self.settings
@@ -121,11 +124,14 @@ class EnvironmentProbe:
     async def snapshot(self, refresh: bool = False) -> dict[str, Any]:
         async with self._lock:
             now = time.monotonic()
-            if not refresh and self._cached and now - self._cached[0] < CACHE_SECONDS:
-                return self._cached[1]
-            result = await self._collect()
-            self._cached = (time.monotonic(), result)
-            return result
+            if refresh or not self._cached or now - self._cached[0] >= CACHE_SECONDS:
+                self._cached = (time.monotonic(), await self._collect())
+            result = self._cached[1]
+        poller = self.poller_status() if self.poller_status is not None else None
+        return {
+            **result,
+            "poller": poller or {"activeFlows": 0, "lastPollAt": None, "rateLimitedUntil": None},
+        }
 
     async def _collect(self) -> dict[str, Any]:
         tools = await asyncio.gather(*(self._check(t) for t in self.tools()))

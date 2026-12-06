@@ -14,9 +14,11 @@ from autoco_agent.core.graph import Graph
 from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.core.validation import validate_graph
 from autoco_agent.db import flows as repo
+from autoco_agent.db import triggers as triggers_repo
 from autoco_agent.db.models import FlowRow
 
 router = APIRouter()
+TRIGGER_TYPE = "trigger.issue_label"
 
 FlowName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -38,6 +40,18 @@ class ValidateRequest(BaseModel):
     graph: Graph
 
 
+def trigger_of(graph: Graph, registry: NodeRegistry) -> str | None:
+    for node in graph.nodes:
+        definition = registry.get(node.type, node.type_version)
+        if definition is not None and definition.spec.trigger:
+            return node.type
+    return None
+
+
+def _state_json(row: FlowRow, graph: Graph, registry: NodeRegistry) -> dict[str, Any]:
+    return {"active": row.active, "imported": row.imported, "trigger": trigger_of(graph, registry)}
+
+
 def flow_json(row: FlowRow, registry: NodeRegistry) -> dict[str, Any]:
     graph = repo.graph_of(row)
     return {
@@ -46,6 +60,7 @@ def flow_json(row: FlowRow, registry: NodeRegistry) -> dict[str, Any]:
         "version": row.version,
         "graph": graph.to_json(),
         "validation": validation_json(validate_graph(graph, registry)),
+        **_state_json(row, graph, registry),
         "createdAt": iso(row.created_at),
         "updatedAt": iso(row.updated_at),
     }
@@ -59,9 +74,18 @@ def summary_json(row: FlowRow, registry: NodeRegistry) -> dict[str, Any]:
         "version": row.version,
         "nodeCount": len(graph.nodes),
         "valid": not validate_graph(graph, registry),
+        **_state_json(row, graph, registry),
         "createdAt": iso(row.created_at),
         "updatedAt": iso(row.updated_at),
     }
+
+
+def activatable(graph: Graph, registry: NodeRegistry) -> bool:
+    """검증을 통과하고, 트리거가 레포를 정한 라벨 트리거일 때만 켤 수 있다."""
+    if validate_graph(graph, registry) or trigger_of(graph, registry) != TRIGGER_TYPE:
+        return False
+    node = next(n for n in graph.nodes if n.type == TRIGGER_TYPE)
+    return bool(node.params.get("repo"))
 
 
 def _flow_or_404(request: Request, flow_id: str) -> FlowRow:
@@ -103,11 +127,40 @@ async def update_flow(flow_id: str, body: FlowUpdate, request: Request) -> dict[
         raise ApiError(409, "VERSION_CONFLICT", currentVersion=conflict.current) from None
     if row is None:
         raise ApiError(404, "FLOW_NOT_FOUND")
+    if row.active and not activatable(body.graph, services.registry):
+        # 켜진 흐름을 고쳐 켤 수 없는 모양이 되면 끈다(계약 2.3)
+        row = triggers_repo.set_active(services.db, flow_id, False) or row
     return flow_json(row, services.registry)
+
+
+@router.post("/api/flows/{flow_id}/activate")
+async def activate_flow(flow_id: str, request: Request) -> dict[str, Any]:
+    services = services_of(request)
+    row = _flow_or_404(request, flow_id)
+    if not activatable(repo.graph_of(row), services.registry):
+        raise ApiError(422, "FLOW_NOT_ACTIVATABLE")
+    updated = triggers_repo.set_active(services.db, flow_id, True)
+    if updated is None:
+        raise ApiError(404, "FLOW_NOT_FOUND")
+    return flow_json(updated, services.registry)
+
+
+@router.post("/api/flows/{flow_id}/deactivate")
+async def deactivate_flow(flow_id: str, request: Request) -> dict[str, Any]:
+    services = services_of(request)
+    updated = triggers_repo.set_active(services.db, flow_id, False)
+    if updated is None:
+        raise ApiError(404, "FLOW_NOT_FOUND")
+    return flow_json(updated, services.registry)
 
 
 @router.delete("/api/flows/{flow_id}", status_code=204)
 async def delete_flow(flow_id: str, request: Request) -> Response:
-    if not repo.delete_flow(services_of(request).db, flow_id):
+    services = services_of(request)
+    row = repo.get_flow(services.db, flow_id)
+    if row is None:
         raise ApiError(404, "FLOW_NOT_FOUND")
+    if row.active:
+        raise ApiError(409, "FLOW_ACTIVE")
+    repo.delete_flow(services.db, flow_id)
     return Response(status_code=204)

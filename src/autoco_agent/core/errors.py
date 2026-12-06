@@ -29,6 +29,9 @@ class StepErrorCode(StrEnum):
     CHECKS_NOT_CONFIGURED = "CHECKS_NOT_CONFIGURED"
     CHECKS_CONFIG_INVALID = "CHECKS_CONFIG_INVALID"
     CHECKS_FAILED_TO_START = "CHECKS_FAILED_TO_START"
+    SENSITIVE_CHANGE = "SENSITIVE_CHANGE"
+    MERGE_CONDITIONS_UNMET = "MERGE_CONDITIONS_UNMET"
+    CI_TIMEOUT = "CI_TIMEOUT"
     INTERNAL = "INTERNAL"
 
 
@@ -56,6 +59,9 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.CHECKS_NOT_CONFIGURED: "레포에 검사 설정 파일(.autoco-agent.yml)이 없습니다",
     StepErrorCode.CHECKS_CONFIG_INVALID: "검사 설정 파일(.autoco-agent.yml)이 형식에 맞지 않습니다",
     StepErrorCode.CHECKS_FAILED_TO_START: "검사 명령을 시작할 수 없습니다",
+    StepErrorCode.SENSITIVE_CHANGE: "민감 경로(.github/ 등)를 바꾼 변경이라 진행하지 않았습니다",
+    StepErrorCode.MERGE_CONDITIONS_UNMET: "병합 조건(로컬 검사·GitHub 검사·사람 승인)이 갖춰지지 않았습니다",
+    StepErrorCode.CI_TIMEOUT: "GitHub 검사가 시간 제한 안에 끝나지 않았습니다",
     StepErrorCode.INTERNAL: "내부 오류로 단계가 실패했습니다",
 }
 

@@ -206,6 +206,7 @@ async def _finish(
         {
             "repo": repo.repo,
             "branch": branch,
+            "baseBranch": repo.defaultBranch,
             "baseSha": repo.commit,
             "headSha": head,
             "files": files,
