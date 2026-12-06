@@ -1,4 +1,4 @@
-"""앱이 공유하는 객체(설정·DB·서명기 …). `app.state.services`에 하나."""
+"""앱이 공유하는 객체(설정·DB·서명기·등록부·실행기). `app.state.services`에 하나."""
 
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from sqlalchemy import Engine
 from autoco_agent.api.security import AttemptLimiter, SessionSigner
 from autoco_agent.config import Settings
 from autoco_agent.core.registry import NodeRegistry
+from autoco_agent.runtime.environment import EnvironmentProbe
+from autoco_agent.runtime.events import EventHub
+from autoco_agent.runtime.executor import Executor
 
 
 @dataclass
@@ -18,6 +21,9 @@ class Services:
     db: Engine
     signer: SessionSigner
     registry: NodeRegistry
+    hub: EventHub
+    executor: Executor
+    environment: EnvironmentProbe
     limiter: AttemptLimiter = field(default_factory=AttemptLimiter)
 
 

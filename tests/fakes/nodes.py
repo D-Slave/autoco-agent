@@ -19,6 +19,7 @@ from autoco_agent.core.registry import (
     Succeeded,
     WaitHuman,
 )
+from autoco_agent.runtime.process import child_env, run_process
 
 
 class NoParams(BaseModel):
@@ -59,6 +60,19 @@ async def _work(ctx: Any, params: WorkParams, inputs: dict[str, Any]) -> NodeRes
     if params.mode == "sleep":
         await asyncio.sleep(params.seconds)
     return Succeeded({"out": {"label": params.label, "from": inputs.get("in")}})
+
+
+async def _proc(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResult:
+    """자식과 손자 프로세스를 띄우고 기다린다(취소 때 프로세스 트리가 멈추는지 보는 용도)."""
+    script = 'sleep 600 & echo $! > "$1/child.pid"; echo $$ > "$1/parent.pid"; wait'
+    await run_process(
+        ["/bin/sh", "-c", script, "sh", str(ctx.work_dir)],
+        cwd=ctx.work_dir,
+        env=child_env(ctx.settings.child_path),
+        group=ctx.processes,
+        kill_grace=1.0,
+    )
+    return Succeeded({"out": {}})
 
 
 async def _human(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResult:
@@ -144,6 +158,27 @@ def fake_registry() -> NodeRegistry:
             ),
             _human,
             decide=_decide,
+        )
+    )
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.approved",
+                inputs=(Port("in", PortType.APPROVAL, "in"),),
+                outputs=(Port("out", PortType.ISSUE, "out"),),
+                params_model=WorkParams,
+            ),
+            _work,
+        )
+    )
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.proc",
+                inputs=(Port("in", PortType.ISSUE, "in"),),
+                outputs=(Port("out", PortType.ISSUE, "out"),),
+            ),
+            _proc,
         )
     )
     return registry

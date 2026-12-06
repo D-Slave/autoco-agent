@@ -1,0 +1,191 @@
+"""실행 API·SSE(계약 4장)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Header, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from autoco_agent.api.deps import Services, services_of
+from autoco_agent.api.errors import ApiError, safe_fields
+from autoco_agent.api.serialize import validation_json
+from autoco_agent.core.registry import NodeRegistry
+from autoco_agent.core.run_state import TERMINAL_RUN, RunStatus
+from autoco_agent.core.validation import validate_graph
+from autoco_agent.db import flows as flows_repo
+from autoco_agent.db import runs as repo
+from autoco_agent.db.models import RunRow
+from autoco_agent.runtime.executor import RunFinished, StepNotWaiting
+from autoco_agent.runtime.views import event_json, run_detail_json, run_summary_json, step_json
+
+router = APIRouter()
+
+PING_SECONDS = 15.0
+TERMINAL = {s.value for s in TERMINAL_RUN}
+
+
+class RunCreate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    note: str = Field(default="", max_length=4000)
+
+
+def _run_or_404(services: Services, run_id: str) -> RunRow:
+    run = repo.get_run(services.db, run_id)
+    if run is None:
+        raise ApiError(404, "RUN_NOT_FOUND")
+    return run
+
+
+def _detail(services: Services, run_id: str) -> dict[str, Any]:
+    run = _run_or_404(services, run_id)
+    return run_detail_json(run, repo.steps_of(services.db, run_id))
+
+
+def _trigger_inputs(registry: NodeRegistry, graph_nodes: list[Any], raw: dict[str, Any]) -> dict[str, Any]:
+    for node in graph_nodes:
+        definition = registry.get(node.type, node.type_version)
+        if definition is None or not definition.spec.trigger or definition.spec.run_inputs_model is None:
+            continue
+        try:
+            parsed = definition.spec.run_inputs_model.model_validate(raw)
+        except ValidationError as exc:
+            raise ApiError(422, "INVALID_RUN_INPUTS", fields=safe_fields(list(exc.errors()))) from None
+        dumped: dict[str, Any] = parsed.model_dump(mode="json")
+        return dumped
+    return {}
+
+
+@router.post("/api/flows/{flow_id}/runs", status_code=201)
+async def start_run(flow_id: str, body: RunCreate, request: Request) -> dict[str, Any]:
+    services = services_of(request)
+    flow = flows_repo.get_flow(services.db, flow_id)
+    if flow is None:
+        raise ApiError(404, "FLOW_NOT_FOUND")
+    graph = flows_repo.graph_of(flow)
+    issues = validate_graph(graph, services.registry)
+    if issues:
+        raise ApiError(422, "FLOW_INVALID", issues=validation_json(issues)["issues"])
+    inputs = _trigger_inputs(services.registry, graph.nodes, body.inputs)
+    run, steps = repo.create_run(services.db, flow.id, flow.name, flow.version, graph, inputs)
+    repo.add_event(services.db, run.id, None, "run", {"run": run_summary_json(run)})
+    services.executor.wake()
+    return run_detail_json(run, steps)
+
+
+@router.get("/api/runs")
+async def list_runs(
+    request: Request,
+    flow_id: Annotated[str | None, Query(alias="flowId", max_length=64)] = None,
+    status: Annotated[RunStatus | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> dict[str, Any]:
+    services = services_of(request)
+    rows = repo.list_runs(services.db, flow_id, status.value if status else None, limit)
+    return {"runs": [run_summary_json(r) for r in rows]}
+
+
+@router.get("/api/runs/{run_id}")
+async def get_run(run_id: str, request: Request) -> dict[str, Any]:
+    return _detail(services_of(request), run_id)
+
+
+@router.post("/api/runs/{run_id}/cancel", status_code=202)
+async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
+    services = services_of(request)
+    _run_or_404(services, run_id)
+    try:
+        services.executor.cancel(run_id)
+    except RunFinished:
+        raise ApiError(409, "RUN_FINISHED") from None
+    return _detail(services, run_id)
+
+
+def _decide(request: Request, run_id: str, step_id: str, approved: bool, note: str) -> dict[str, Any]:
+    services = services_of(request)
+    _run_or_404(services, run_id)
+    try:
+        step = services.executor.decide(run_id, step_id, approved, note)
+    except LookupError:
+        raise ApiError(404, "STEP_NOT_FOUND") from None
+    except StepNotWaiting:
+        raise ApiError(409, "STEP_NOT_WAITING") from None
+    return step_json(step)
+
+
+@router.post("/api/runs/{run_id}/steps/{step_id}/approve")
+async def approve(
+    run_id: str, step_id: str, request: Request, body: Decision | None = None
+) -> dict[str, Any]:
+    return _decide(request, run_id, step_id, True, (body or Decision()).note)
+
+
+@router.post("/api/runs/{run_id}/steps/{step_id}/reject")
+async def reject(run_id: str, step_id: str, request: Request, body: Decision | None = None) -> dict[str, Any]:
+    return _decide(request, run_id, step_id, False, (body or Decision()).note)
+
+
+def _sse(event: str, data: dict[str, Any], event_id: int | None = None) -> bytes:
+    head = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{head}event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+
+
+def _start_after(after: int | None, last_event_id: str | None) -> int:
+    if last_event_id and last_event_id.strip().isdigit():
+        return int(last_event_id.strip())
+    return after or 0
+
+
+async def _event_stream(
+    request: Request, services: Services, run_id: str, after: int
+) -> AsyncIterator[bytes]:
+    wakeup = services.hub.subscribe(run_id)
+    try:
+        while True:
+            wakeup.clear()
+            rows = repo.events_after(services.db, run_id, after)
+            for row in rows:
+                after = row.id or after
+                yield _sse(row.kind, event_json(row), row.id)
+            if rows:
+                continue
+            run = repo.get_run(services.db, run_id)
+            if run is None or run.status in TERMINAL:
+                yield _sse("end", {"runId": run_id, "status": run.status if run else None})
+                return
+            if await request.is_disconnected():
+                return
+            try:
+                await asyncio.wait_for(wakeup.wait(), PING_SECONDS)
+            except TimeoutError:
+                yield b": ping\n\n"
+    finally:
+        services.hub.unsubscribe(run_id, wakeup)
+
+
+@router.get("/api/runs/{run_id}/events")
+async def run_events(
+    run_id: str,
+    request: Request,
+    after: Annotated[int | None, Query(ge=0)] = None,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID", max_length=20)] = None,
+) -> StreamingResponse:
+    services = services_of(request)
+    _run_or_404(services, run_id)
+    stream = _event_stream(request, services, run_id, _start_after(after, last_event_id))
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no"},
+    )

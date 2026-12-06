@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 from autoco_agent.core.validation import ValidationIssue
+from autoco_agent.runtime.views import iso
 
-
-def iso(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    aware = value if value.tzinfo else value.replace(tzinfo=UTC)
-    return aware.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+__all__ = ["iso", "issue_json", "validation_json"]
 
 
 def issue_json(issue: ValidationIssue) -> dict[str, Any]:

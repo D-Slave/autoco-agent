@@ -1,4 +1,4 @@
-"""FastAPI 앱 조립: API·정적 화면을 한 프로세스에서."""
+"""FastAPI 앱 조립: API·실행기·정적 화면을 한 프로세스에서."""
 
 from __future__ import annotations
 
@@ -8,7 +8,13 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 from autoco_agent import __version__
-from autoco_agent.api import routes_flows, routes_node_types, routes_session
+from autoco_agent.api import (
+    routes_environment,
+    routes_flows,
+    routes_node_types,
+    routes_runs,
+    routes_session,
+)
 from autoco_agent.api.deps import Services
 from autoco_agent.api.errors import ApiError, install_error_handlers
 from autoco_agent.api.security import LocalSecurityMiddleware, SessionSigner
@@ -18,6 +24,9 @@ from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.db.engine import create_db_engine, migrate
 from autoco_agent.nodes import build_registry
 from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
+from autoco_agent.runtime.environment import EnvironmentProbe
+from autoco_agent.runtime.events import EventHub
+from autoco_agent.runtime.executor import Executor
 
 
 def build_services(settings: Settings, registry: NodeRegistry | None = None) -> Services:
@@ -26,8 +35,16 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
     db = create_db_engine(settings.db_path)
     migrate(db)
     settings.db_path.chmod(0o600)
+    registry = registry or build_registry()
+    hub = EventHub()
     return Services(
-        settings=settings, db=db, signer=SessionSigner(key), registry=registry or build_registry()
+        settings=settings,
+        db=db,
+        signer=SessionSigner(key),
+        registry=registry,
+        hub=hub,
+        executor=Executor(settings, db, registry, hub),
+        environment=EnvironmentProbe(settings),
     )
 
 
@@ -48,8 +65,12 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        services.db.dispose()
+        await services.executor.start()
+        try:
+            yield
+        finally:
+            await services.executor.stop()
+            services.db.dispose()
 
     app = FastAPI(
         title="autoco-agent",
@@ -61,10 +82,15 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
     )
     app.state.services = services
     install_error_handlers(app)
-    app.include_router(routes_session.router)
-    app.include_router(routes_node_types.router)
-    app.include_router(routes_flows.router)
-    app.include_router(_api_not_found())
-    app.include_router(static_router())
+    for router in (
+        routes_session.router,
+        routes_node_types.router,
+        routes_flows.router,
+        routes_runs.router,
+        routes_environment.router,
+        _api_not_found(),
+        static_router(),
+    ):
+        app.include_router(router)
     app.add_middleware(LocalSecurityMiddleware, settings=settings, signer=services.signer)
     return app

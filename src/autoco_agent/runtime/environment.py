@@ -1,0 +1,190 @@
+"""환경 점검(`GET /api/environment`, 계약 5장). 결과는 30초 기억한다.
+
+로그인 상태는 각 CLI에 물어 참·거짓만 남긴다(계정 이름·토큰은 읽지 않는다).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import platform
+import shutil
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from autoco_agent import __version__
+from autoco_agent.config import Settings
+from autoco_agent.runtime.process import ProcessStartError, child_env, run_process
+
+PROBE_TIMEOUT = 10.0
+CACHE_SECONDS = 30.0
+SIZE_LIMIT_FILES = 200_000
+
+
+@dataclass(frozen=True)
+class ToolCheck:
+    name: str
+    command: str
+    required: bool
+    login_args: list[str] | None
+    hint_missing: str
+    hint_logged_out: str | None
+    pass_env: tuple[str, ...] = ()
+
+
+async def _run(
+    command: str, args: list[str], settings: Settings, pass_env: tuple[str, ...]
+) -> tuple[int, str]:
+    executable = shutil.which(command, path=settings.child_path)
+    if executable is None:
+        return 127, ""
+    lines: list[str] = []
+
+    def on_line(line: object) -> None:
+        if isinstance(line, bytes) and len(lines) < 200:
+            lines.append(line.decode("utf-8", "replace"))
+
+    try:
+        result = await asyncio.wait_for(
+            run_process(
+                [executable, *args],
+                cwd=Path.home(),
+                env=child_env(settings.child_path, pass_env),
+                on_line=on_line,
+                kill_grace=1.0,
+            ),
+            PROBE_TIMEOUT,
+        )
+    except (TimeoutError, ProcessStartError):
+        return 124, ""
+    return result.exit_code, "\n".join(lines)
+
+
+def _claude_logged_in(output: str) -> bool | None:
+    try:
+        value = json.loads(output).get("loggedIn")
+    except (ValueError, AttributeError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+class EnvironmentProbe:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._cached: tuple[float, dict[str, Any]] | None = None
+        self._lock = asyncio.Lock()
+
+    def tools(self) -> list[ToolCheck]:
+        s = self.settings
+        return [
+            ToolCheck(
+                "claude",
+                s.claude_command,
+                True,
+                ["auth", "status", "--json"],
+                "Claude Code(claude CLI)를 설치하고 터미널에서 로그인하세요",
+                "터미널에서 claude를 실행해 로그인하세요",
+                ("CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"),
+            ),
+            ToolCheck(
+                "codex",
+                s.codex_command,
+                False,
+                ["login", "status"],
+                "Codex를 쓰려면 설치하고 터미널에서 `codex login`을 실행하세요",
+                "터미널에서 `codex login`을 실행하세요",
+                ("CODEX_HOME",),
+            ),
+            ToolCheck(
+                "gh",
+                s.gh_command,
+                True,
+                ["auth", "status"],
+                "gh CLI를 설치하세요: brew install gh",
+                "터미널에서 `gh auth login`을 실행하세요",
+                ("GH_CONFIG_DIR", "GH_HOST"),
+            ),
+            ToolCheck("git", s.git_command, True, None, "git을 설치하세요: xcode-select --install", None),
+        ]
+
+    async def snapshot(self, refresh: bool = False) -> dict[str, Any]:
+        async with self._lock:
+            now = time.monotonic()
+            if not refresh and self._cached and now - self._cached[0] < CACHE_SECONDS:
+                return self._cached[1]
+            result = await self._collect()
+            self._cached = (time.monotonic(), result)
+            return result
+
+    async def _collect(self) -> dict[str, Any]:
+        tools = await asyncio.gather(*(self._check(t) for t in self.tools()))
+        mac = platform.mac_ver()[0]
+        return {
+            "os": {
+                "name": "macOS" if sys.platform == "darwin" else platform.system(),
+                "version": mac or None,
+                "supported": sys.platform == "darwin",
+            },
+            "python": {"version": platform.python_version()},
+            "app": {
+                "version": __version__,
+                "port": self.settings.port,
+                "concurrency": self.settings.concurrency,
+                "retentionDays": self.settings.retention_days,
+            },
+            "dataDir": {
+                "path": str(self.settings.data_dir),
+                "sizeBytes": await asyncio.to_thread(self._size),
+            },
+            "tools": list(tools),
+        }
+
+    async def _check(self, tool: ToolCheck) -> dict[str, Any]:
+        code, output = await _run(tool.command, ["--version"], self.settings, tool.pass_env)
+        if code == 127:
+            return self._tool_json(tool, False, None, None, tool.hint_missing)
+        version = output.strip().splitlines()[0][:100] if code == 0 and output.strip() else None
+        logged_in = await self._logged_in(tool)
+        hint = tool.hint_logged_out if logged_in is False else None
+        return self._tool_json(tool, True, version, logged_in, hint)
+
+    async def _logged_in(self, tool: ToolCheck) -> bool | None:
+        if tool.login_args is None:
+            return None
+        code, output = await _run(tool.command, tool.login_args, self.settings, tool.pass_env)
+        if code == 124:
+            return None
+        if tool.name == "claude":
+            return _claude_logged_in(output)
+        return code == 0
+
+    @staticmethod
+    def _tool_json(
+        tool: ToolCheck, installed: bool, version: str | None, logged_in: bool | None, hint: str | None
+    ) -> dict[str, Any]:
+        return {
+            "name": tool.name,
+            "required": tool.required,
+            "installed": installed,
+            "version": version,
+            "loggedIn": logged_in,
+            "hint": hint,
+        }
+
+    def _size(self) -> int:
+        total = 0
+        seen = 0
+        for root, _dirs, files in os.walk(self.settings.data_dir):
+            for name in files:
+                seen += 1
+                if seen > SIZE_LIMIT_FILES:
+                    return total
+                try:
+                    total += os.lstat(os.path.join(root, name)).st_size
+                except OSError:
+                    continue
+        return total

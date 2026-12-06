@@ -1,0 +1,145 @@
+"""실행·단계·실행 이벤트 저장소 함수."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Engine, func
+from sqlmodel import Session, col, select
+
+from autoco_agent.core.graph import Graph
+from autoco_agent.core.run_state import TERMINAL_RUN, RunStatus, StepStatus
+from autoco_agent.db.flows import new_id
+from autoco_agent.db.models import RunEventRow, RunRow, StepRow
+
+ACTIVE_RUN = (RunStatus.QUEUED.value, RunStatus.RUNNING.value, RunStatus.WAITING_HUMAN.value)
+
+
+def create_run(
+    db: Engine, flow_id: str, flow_name: str, flow_version: int, graph: Graph, inputs: dict[str, Any]
+) -> tuple[RunRow, list[StepRow]]:
+    run = RunRow(
+        id=new_id(),
+        flow_id=flow_id,
+        flow_name=flow_name,
+        flow_version=flow_version,
+        graph_json=json.dumps(graph.to_json()),
+        inputs_json=json.dumps(inputs),
+        status=RunStatus.QUEUED.value,
+    )
+    steps = [
+        StepRow(
+            id=new_id(),
+            run_id=run.id,
+            node_id=node.id,
+            node_type=node.type,
+            type_version=node.type_version,
+            position=index,
+            status=StepStatus.PENDING.value,
+        )
+        for index, node in enumerate(graph.nodes)
+    ]
+    with Session(db, expire_on_commit=False) as session:
+        session.add(run)
+        session.add_all(steps)
+        session.commit()
+    return run, steps
+
+
+def get_run(db: Engine, run_id: str) -> RunRow | None:
+    with Session(db) as session:
+        return session.get(RunRow, run_id)
+
+
+def list_runs(db: Engine, flow_id: str | None, status: str | None, limit: int) -> list[RunRow]:
+    statement = select(RunRow)
+    if flow_id:
+        statement = statement.where(col(RunRow.flow_id) == flow_id)
+    if status:
+        statement = statement.where(col(RunRow.status) == status)
+    statement = statement.order_by(col(RunRow.created_at).desc()).limit(limit)
+    with Session(db) as session:
+        return list(session.exec(statement))
+
+
+def active_runs(db: Engine) -> list[RunRow]:
+    statement = select(RunRow).where(col(RunRow.status).in_(ACTIVE_RUN)).order_by(col(RunRow.created_at))
+    with Session(db) as session:
+        return list(session.exec(statement))
+
+
+def steps_of(db: Engine, run_id: str) -> list[StepRow]:
+    statement = select(StepRow).where(col(StepRow.run_id) == run_id).order_by(col(StepRow.position))
+    with Session(db) as session:
+        return list(session.exec(statement))
+
+
+def get_step(db: Engine, step_id: str) -> StepRow | None:
+    with Session(db) as session:
+        return session.get(StepRow, step_id)
+
+
+def update_step(db: Engine, step_id: str, **fields: Any) -> StepRow:
+    with Session(db, expire_on_commit=False) as session:
+        step = session.get(StepRow, step_id)
+        if step is None:
+            raise LookupError("step not found")
+        for name, value in fields.items():
+            setattr(step, name, value)
+        session.add(step)
+        session.commit()
+        return step
+
+
+def update_run(db: Engine, run_id: str, **fields: Any) -> RunRow:
+    with Session(db, expire_on_commit=False) as session:
+        run = session.get(RunRow, run_id)
+        if run is None:
+            raise LookupError("run not found")
+        for name, value in fields.items():
+            setattr(run, name, value)
+        session.add(run)
+        session.commit()
+        return run
+
+
+def add_event(db: Engine, run_id: str, step_id: str | None, kind: str, data: dict[str, Any]) -> RunEventRow:
+    row = RunEventRow(
+        run_id=run_id, step_id=step_id, kind=kind, data_json=json.dumps(data, ensure_ascii=False)
+    )
+    with Session(db, expire_on_commit=False) as session:
+        session.add(row)
+        session.commit()
+        return row
+
+
+def events_after(db: Engine, run_id: str, after_id: int, limit: int = 500) -> list[RunEventRow]:
+    statement = (
+        select(RunEventRow)
+        .where(col(RunEventRow.run_id) == run_id, col(RunEventRow.id) > after_id)
+        .order_by(col(RunEventRow.id))
+        .limit(limit)
+    )
+    with Session(db) as session:
+        return list(session.exec(statement))
+
+
+def count_step_logs(db: Engine, step_id: str) -> int:
+    statement = select(func.count()).where(
+        col(RunEventRow.step_id) == step_id, col(RunEventRow.kind) == "log"
+    )
+    with Session(db) as session:
+        return int(session.exec(statement).one())
+
+
+def finished_before(db: Engine, cutoff: datetime) -> list[RunRow]:
+    terminal = [s.value for s in TERMINAL_RUN]
+    statement = select(RunRow).where(
+        col(RunRow.status).in_(terminal),
+        col(RunRow.finished_at) < cutoff,
+        col(RunRow.work_dir_removed).is_(False),
+    )
+    with Session(db) as session:
+        return list(session.exec(statement))
