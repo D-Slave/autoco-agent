@@ -1,7 +1,7 @@
 // 실행 상세 상태와 SSE 이벤트 적용(계약 4장 `GET /api/runs/{id}/events`).
 
 import { isRecord } from "@/lib/api";
-import type { LogEvent, RunDetail, RunStatus, RunSummary, Step } from "@/lib/types";
+import { isTerminalRun, type LogEvent, type RunDetail, type RunStatus, type RunSummary, type Step } from "@/lib/types";
 
 /** 화면에 들고 있는 로그 상한(오래된 것부터 버린다). */
 export const MAX_LOGS = 5000;
@@ -29,7 +29,8 @@ export type RunViewAction =
   | { type: "loaded"; run: RunDetail }
   | { type: "stream"; status: StreamStatus }
   | { type: "sse"; event: string; data: unknown; id: number | null }
-  | { type: "step-updated"; step: Step };
+  | { type: "step-updated"; step: Step }
+  | { type: "cancel-requested"; runId: string };
 
 const SUMMARY_KEYS: readonly (keyof RunSummary)[] = [
   "id",
@@ -108,7 +109,15 @@ function applySse(state: RunViewState, event: string, data: unknown, id: number 
 export function runViewReducer(state: RunViewState, action: RunViewAction): RunViewState {
   switch (action.type) {
     case "loaded":
+      // 늦게 도착한 응답(예: 취소 요청 응답, 다시 읽기)이 SSE로 이미 받은 끝 상태를 되돌리지 않게 한다
+      if (state.run?.id === action.run.id && isTerminalRun(state.run.status) && !isTerminalRun(action.run.status)) {
+        return state;
+      }
       return { ...state, run: action.run };
+    case "cancel-requested":
+      // 취소 응답은 요청 순간의 사본이라 단계 상태는 SSE를 따른다. 요청했다는 표시만 바꾼다
+      if (!state.run || state.run.id !== action.runId) return state;
+      return { ...state, run: { ...state.run, cancelRequested: true } };
     case "stream":
       // 끝난 스트림은 다시 연결 상태로 돌리지 않는다
       if (state.stream === "ended") return state;

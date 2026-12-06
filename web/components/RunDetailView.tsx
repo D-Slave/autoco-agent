@@ -66,8 +66,8 @@ export function RunDetailView({ runId }: { runId: string }) {
     setCancelling(true);
     setActionError(null);
     try {
-      const detail = await api.post<RunDetail>(`/api/runs/${encodeURIComponent(run.id)}/cancel`);
-      dispatch({ type: "loaded", run: detail });
+      await api.post<RunDetail>(`/api/runs/${encodeURIComponent(run.id)}/cancel`);
+      dispatch({ type: "cancel-requested", runId: run.id });
     } catch (err) {
       setActionError(errorText(err));
       if (err instanceof ApiError && err.code === "RUN_FINISHED") void refresh();

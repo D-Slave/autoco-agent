@@ -113,6 +113,33 @@ describe("runViewReducer", () => {
     expect(state.run?.steps.find((s) => s.id === "s2")?.decision).toBe("approved");
   });
 
+  it("keeps a terminal state when a stale snapshot arrives late (cancel response after SSE end)", () => {
+    const stale: RunDetail = {
+      ...RUN,
+      status: "RUNNING",
+      cancelRequested: true,
+      steps: [step("s1", "trigger", "RUNNING"), step("s2", "approve", "SKIPPED")],
+    };
+    const state = apply(
+      loaded,
+      { type: "sse", event: "step", id: 1, data: { step: step("s1", "trigger", "CANCELLED") } },
+      { type: "sse", event: "run", id: 2, data: { run: { id: "r1", status: "CANCELLED", cancelRequested: true } } },
+      { type: "sse", event: "end", id: null, data: { runId: "r1", status: "CANCELLED" } },
+      { type: "loaded", run: stale },
+      { type: "cancel-requested", runId: "r1" },
+    );
+    expect(state.run?.status).toBe("CANCELLED");
+    expect(state.run?.steps.find((s) => s.id === "s1")?.status).toBe("CANCELLED");
+    expect(state.run?.cancelRequested).toBe(true);
+  });
+
+  it("marks cancel requested without replacing steps", () => {
+    const running = apply(loaded, { type: "sse", event: "step", id: 1, data: { step: step("s1", "trigger", "RUNNING") } });
+    const state = apply(running, { type: "cancel-requested", runId: "r1" }, { type: "cancel-requested", runId: "other" });
+    expect(state.run?.cancelRequested).toBe(true);
+    expect(state.run?.steps.find((s) => s.id === "s1")?.status).toBe("RUNNING");
+  });
+
   it("caps the log buffer", () => {
     let state = loaded;
     for (let i = 1; i <= MAX_LOGS + 5; i += 1) {
