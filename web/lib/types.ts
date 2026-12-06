@@ -203,6 +203,8 @@ export interface ToolInfo {
   installed: boolean;
   version: string | null;
   loggedIn: boolean | null;
+  /** claude만 true·false(최소 버전보다 낮으면 true, 버전을 못 읽으면 null). 다른 도구는 늘 null. */
+  outdated: boolean | null;
   hint: string | null;
 }
 

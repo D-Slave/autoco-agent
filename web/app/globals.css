@@ -767,3 +767,7 @@ textarea {
 .log-worker .log-text {
   color: #9fd3a8;
 }
+
+.step-error-hint {
+  margin: 0.4rem 0 0;
+}

@@ -8,7 +8,7 @@ import { FlowCanvas } from "@/components/FlowCanvas";
 import { useApi } from "@/components/SessionProvider";
 import { useRunStream } from "@/components/useRunStream";
 import { ApiError, errorText, isRecord } from "@/lib/api";
-import { formatDuration, formatTime, safeHttpsUrl } from "@/lib/format";
+import { formatDuration, formatTime, safeHttpsUrl, stepErrorHint, stepErrorTitle } from "@/lib/format";
 import { portTypeTitle, specOf, type NodeTypeIndex } from "@/lib/graph";
 import type { StreamStatus } from "@/lib/runEvents";
 import { isTerminalRun, type LogEvent, type PortTypeInfo, type RunDetail, type Step, type StepStatus } from "@/lib/types";
@@ -215,11 +215,7 @@ function StepDetail({ step, index, portTypes }: { step: Step; index: NodeTypeInd
           </div>
         )}
       </dl>
-      {step.errorMessage && (
-        <div className="alert alert-bad">
-          <code>{step.errorCode}</code> {step.errorMessage}
-        </div>
-      )}
+      {(step.errorCode || step.errorMessage) && <StepError code={step.errorCode} message={step.errorMessage} />}
       {step.usage && <UsageView usage={step.usage} />}
       {step.outputs &&
         Object.entries(step.outputs).map(([name, value]) => {
@@ -234,6 +230,17 @@ function StepDetail({ step, index, portTypes }: { step: Step; index: NodeTypeInd
           );
         })}
     </section>
+  );
+}
+
+export function StepError({ code, message }: { code: string | null; message: string | null }) {
+  const title = stepErrorTitle(code);
+  const hint = stepErrorHint(code);
+  return (
+    <div className="alert alert-bad" data-testid="step-error">
+      {title && <strong>{title}</strong>} {code && <code>{code}</code>} {message}
+      {hint && <p className="small step-error-hint">{hint}</p>}
+    </div>
   );
 }
 
