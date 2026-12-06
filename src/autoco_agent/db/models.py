@@ -39,14 +39,23 @@ class RunRow(SQLModel, table=True):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     work_dir_removed: bool = False
+    # 되돌림 연결별 쓴 횟수(JSON: {"<연결 순번>": 1}). 없으면 아직 안 씀
+    loops_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
 
 
 class StepRow(SQLModel, table=True):
     __tablename__ = "steps"
+    __table_args__ = (Index("ux_steps_run_node_iteration", "run_id", "node_id", "iteration", unique=True),)
 
     id: str = Field(primary_key=True, max_length=32)
     run_id: str = Field(index=True, max_length=32)
     node_id: str = Field(max_length=64)
+    # 되돌림 회차(0부터). 노드마다 가장 큰 회차가 "현재 단계"
+    iteration: int = 0
+    # 되돌림으로 받은 입력(JSON: {"<입력 포트>": 값}). 반복 구간의 도착 단계만
+    loop_inputs_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    # 채우지 않은 갈래 때문에 건너뛰었는지(실행이 끝나 건너뛴 것과 구분)
+    skipped_branch: bool = False
     node_type: str = Field(max_length=100)
     type_version: int
     position: int

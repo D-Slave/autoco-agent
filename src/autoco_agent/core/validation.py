@@ -13,9 +13,12 @@ from enum import StrEnum
 from pydantic import ValidationError
 
 from autoco_agent.core.graph import Graph, GraphEdge, GraphNode
+from autoco_agent.core.ports import PortType
 from autoco_agent.core.registry import NodeDefinition, NodeRegistry
 
 MAX_NODES = 50
+MAX_LOOPS = 4
+MAX_LOOP_ITERATIONS = 5
 
 
 class IssueCode(StrEnum):
@@ -33,6 +36,11 @@ class IssueCode(StrEnum):
     CYCLE = "CYCLE"
     UNREACHABLE_NODE = "UNREACHABLE_NODE"
     INVALID_PARAMS = "INVALID_PARAMS"
+    LOOP_NOT_BACKWARD = "LOOP_NOT_BACKWARD"
+    LOOP_PORT_INVALID = "LOOP_PORT_INVALID"
+    LOOP_LIMIT_INVALID = "LOOP_LIMIT_INVALID"
+    TOO_MANY_LOOPS = "TOO_MANY_LOOPS"
+    LOOP_INPUT_NOT_LOOP = "LOOP_INPUT_NOT_LOOP"
 
 
 ISSUE_MESSAGES: dict[IssueCode, str] = {
@@ -50,6 +58,11 @@ ISSUE_MESSAGES: dict[IssueCode, str] = {
     IssueCode.CYCLE: "연결에 순환이 있습니다",
     IssueCode.UNREACHABLE_NODE: "시작 노드에서 닿을 수 없는 노드입니다",
     IssueCode.INVALID_PARAMS: "노드 속성이 올바르지 않습니다",
+    IssueCode.LOOP_NOT_BACKWARD: "되돌림 연결은 뒤 노드에서 앞 노드로만 둘 수 있습니다",
+    IssueCode.LOOP_PORT_INVALID: "되돌림 연결은 되돌림(feedback) 출력에서 되돌림 입력으로만 둘 수 있습니다",
+    IssueCode.LOOP_LIMIT_INVALID: f"되돌림 횟수 상한은 1~{MAX_LOOP_ITERATIONS}입니다",
+    IssueCode.TOO_MANY_LOOPS: f"되돌림 연결은 흐름 하나에 {MAX_LOOPS}개까지 둘 수 있습니다",
+    IssueCode.LOOP_INPUT_NOT_LOOP: "되돌림 입력에는 되돌림 연결만 둘 수 있습니다",
 }
 
 
@@ -84,6 +97,7 @@ def validate_graph(graph: Graph, registry: NodeRegistry) -> list[ValidationIssue
     if cycle:
         return [*issues, ValidationIssue(IssueCode.CYCLE)]
     issues += _check_reachable(graph, definitions)
+    issues += _check_loops(graph)
     return issues
 
 
@@ -159,7 +173,8 @@ def _check_edges(graph: Graph, definitions: dict[str, NodeDefinition]) -> list[V
     connected: set[tuple[str, str]] = set()
     for index, edge in enumerate(graph.edges):
         issue = _edge_issue(index, edge, node_ids, definitions)
-        if issue is None and (edge.target.node, edge.target.port) in connected:
+        # 되돌림 입력 하나에는 되돌림 연결이 여럿 들어올 수 있다(리뷰·검사가 같은 구현으로)
+        if issue is None and edge.loop is None and (edge.target.node, edge.target.port) in connected:
             issue = ValidationIssue(
                 IssueCode.INPUT_ALREADY_CONNECTED, edge_index=index, node_id=edge.target.node
             )
@@ -185,6 +200,13 @@ def _edge_issue(
         return ValidationIssue(IssueCode.UNKNOWN_PORT, edge_index=index)
     if out_port.type != in_port.type:
         return ValidationIssue(IssueCode.PORT_TYPE_MISMATCH, edge_index=index, node_id=edge.target.node)
+    if edge.loop is not None:
+        if out_port.type != PortType.FEEDBACK or not in_port.loop_target:
+            return ValidationIssue(IssueCode.LOOP_PORT_INVALID, edge_index=index)
+        if not 1 <= edge.loop.max_iterations <= MAX_LOOP_ITERATIONS:
+            return ValidationIssue(IssueCode.LOOP_LIMIT_INVALID, edge_index=index)
+    elif in_port.loop_target:
+        return ValidationIssue(IssueCode.LOOP_INPUT_NOT_LOOP, edge_index=index, node_id=edge.target.node)
     return None
 
 
@@ -204,7 +226,7 @@ def _check_required_inputs(graph: Graph, definitions: dict[str, NodeDefinition])
 def _has_cycle(graph: Graph) -> bool:
     indegree = {n.id: 0 for n in graph.nodes}
     children: dict[str, list[str]] = {n.id: [] for n in graph.nodes}
-    for edge in graph.edges:
+    for edge in graph.forward_edges():
         indegree[edge.target.node] += 1
         children[edge.source.node].append(edge.target.node)
     queue = deque(n for n, d in indegree.items() if d == 0)
@@ -227,7 +249,7 @@ def _check_reachable(graph: Graph, definitions: dict[str, NodeDefinition]) -> li
     queue = deque(starts[:1])
     while queue:
         current = queue.popleft()
-        for edge in graph.edges:
+        for edge in graph.forward_edges():
             if edge.source.node == current and edge.target.node not in reached:
                 reached.add(edge.target.node)
                 queue.append(edge.target.node)
@@ -236,18 +258,30 @@ def _check_reachable(graph: Graph, definitions: dict[str, NodeDefinition]) -> li
     ]
 
 
+def _check_loops(graph: Graph) -> list[ValidationIssue]:
+    loops = graph.loop_edges()
+    if len(loops) > MAX_LOOPS:
+        return [ValidationIssue(IssueCode.TOO_MANY_LOOPS)]
+    return [
+        ValidationIssue(IssueCode.LOOP_NOT_BACKWARD, edge_index=index)
+        for index, edge in loops
+        if edge.source.node == edge.target.node
+        or edge.source.node not in graph.reachable_from(edge.target.node)
+    ]
+
+
 def topological_order(graph: Graph) -> list[str]:
     """순환 없는 그래프의 노드 순서(같은 깊이는 그래프에 적힌 순서)."""
     position = {n.id: i for i, n in enumerate(graph.nodes)}
     indegree = {n.id: 0 for n in graph.nodes}
-    for edge in graph.edges:
+    for edge in graph.forward_edges():
         indegree[edge.target.node] += 1
     ready = sorted((n for n, d in indegree.items() if d == 0), key=position.__getitem__)
     order: list[str] = []
     while ready:
         current = ready.pop(0)
         order.append(current)
-        for edge in graph.edges:
+        for edge in graph.forward_edges():
             if edge.source.node != current:
                 continue
             indegree[edge.target.node] -= 1

@@ -20,7 +20,7 @@ def test_migrations_create_tables_in_wal_mode(tmp_path: Path) -> None:
     assert {"skills", "skill_files", "skill_sources", "settings", "run_skills"} <= tables
     with engine.connect() as connection:
         assert connection.execute(text("PRAGMA journal_mode")).scalar() == "wal"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
     engine.dispose()
 
 

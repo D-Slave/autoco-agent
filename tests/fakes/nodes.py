@@ -43,6 +43,16 @@ class WorkParams(BaseModel):
 
 # 테스트가 실행 기록을 본다
 CALLS: list[str] = []
+# t.gate가 지금까지 몇 번 돌았는지(라벨별). 테스트마다 비운다
+GATE_RUNS: dict[str, int] = {}
+
+
+class GateParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(default="g", max_length=20)
+    # 처음 이 횟수만큼은 fix(되돌림)를 채우고, 그 뒤로는 pass
+    fail_times: int = Field(default=0, ge=0, le=100)
 
 
 async def _trigger(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResult:
@@ -91,6 +101,37 @@ async def _human(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResu
 
 def _decide(approved: bool, note: str) -> dict[str, Any]:
     return {"out": {"approved": approved, "note": note}}
+
+
+async def _impl(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResult:
+    feedback = inputs.get("feedback")
+    CALLS.append("impl" + (f"<{feedback['summary']}" if isinstance(feedback, dict) else ""))
+    return Succeeded({"out": {"change": len(CALLS)}})
+
+
+async def _gate(ctx: Any, params: GateParams, inputs: dict[str, Any]) -> NodeResult:
+    count = GATE_RUNS.get(params.label, 0)
+    GATE_RUNS[params.label] = count + 1
+    CALLS.append(f"gate:{params.label}")
+    if count < params.fail_times:
+        return Succeeded({"fix": {"source": "review", "summary": f"{params.label}{count}", "items": []}})
+    return Succeeded({"pass": inputs.get("in")})
+
+
+async def _sink(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResult:
+    CALLS.append("sink")
+    return Succeeded({"out": {"got": inputs.get("in")}})
+
+
+async def _human2(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResult:
+    CALLS.append("human2")
+    return WaitHuman("decide")
+
+
+def _decide2(approved: bool, note: str) -> dict[str, Any]:
+    if approved:
+        return {"approved": {"approved": True, "note": note}}
+    return {"rejected": {"source": "human", "summary": note, "items": []}}
 
 
 def _spec(type_: str, **kw: Any) -> NodeSpec:
@@ -190,7 +231,81 @@ def fake_registry() -> NodeRegistry:
             _proc,
         )
     )
+    feedback_in = Port("feedback", PortType.FEEDBACK, "되돌림", required=False, loop_target=True)
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.impl",
+                inputs=(Port("in", PortType.ISSUE, "in"), feedback_in),
+                outputs=(Port("out", PortType.CHANGE, "out"),),
+            ),
+            _impl,
+        )
+    )
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.gate",
+                inputs=(Port("in", PortType.CHANGE, "in"),),
+                outputs=(
+                    Port("pass", PortType.CHANGE, "pass", branch=True),
+                    Port("fix", PortType.FEEDBACK, "fix", branch=True),
+                ),
+                params_model=GateParams,
+            ),
+            _gate,
+        )
+    )
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.sink",
+                inputs=(Port("in", PortType.CHANGE, "in"),),
+                outputs=(Port("out", PortType.PR, "out"),),
+            ),
+            _sink,
+        )
+    )
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.fbsink",
+                inputs=(Port("in", PortType.FEEDBACK, "in"),),
+                outputs=(Port("out", PortType.PR, "out"),),
+            ),
+            _sink,
+        )
+    )
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.human2",
+                inputs=(Port("in", PortType.CHANGE, "in"),),
+                outputs=(
+                    Port("approved", PortType.APPROVAL, "approved", branch=True),
+                    Port("rejected", PortType.FEEDBACK, "rejected", branch=True),
+                ),
+                human=True,
+            ),
+            _human2,
+            decide=_decide2,
+        )
+    )
+    registry.register(
+        NodeDefinition(
+            _spec(
+                "t.after",
+                inputs=(Port("in", PortType.APPROVAL, "in"),),
+                outputs=(Port("out", PortType.PR, "out"),),
+            ),
+            _sink,
+        )
+    )
     return registry
+
+
+def loop_edge(src: str, src_port: str, dst: str, dst_port: str, max_iterations: int = 2) -> dict[str, Any]:
+    return {**edge(src, src_port, dst, dst_port), "loop": {"maxIterations": max_iterations}}
 
 
 async def _work_no_params(ctx: Any, params: NoParams, inputs: dict[str, Any]) -> NodeResult:

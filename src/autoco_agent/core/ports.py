@@ -13,6 +13,8 @@ class PortType(StrEnum):
     APPROVAL = "approval"
     PR = "pr"
     FLOW = "flow"  # 값 없이 순서만 잇는다
+    CHANGE = "change"  # 작업 폴더 브랜치의 커밋(구현이 낸 변경)
+    FEEDBACK = "feedback"  # 되돌림: 리뷰 지적·검사 실패·반려 메모
 
 
 PORT_TYPE_TITLES: dict[PortType, str] = {
@@ -22,6 +24,8 @@ PORT_TYPE_TITLES: dict[PortType, str] = {
     PortType.APPROVAL: "승인",
     PortType.PR: "PR",
     PortType.FLOW: "순서",
+    PortType.CHANGE: "변경",
+    PortType.FEEDBACK: "되돌림",
 }
 
 
@@ -31,3 +35,7 @@ class Port:
     type: PortType
     title: str
     required: bool = True
+    # 출력만: 실행 때 채우지 않을 수 있는 갈래 포트(같은 노드의 갈래 포트 중 하나를 채운다)
+    branch: bool = False
+    # 입력만: 되돌림 연결의 도착이 될 수 있는 입력(늘 feedback 타입, 선택 입력)
+    loop_target: bool = False

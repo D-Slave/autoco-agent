@@ -8,3 +8,4 @@ class Permission(StrEnum):
     WRITE_REPO = "WRITE_REPO"
     GITHUB_WRITE = "GITHUB_WRITE"
     MODEL = "MODEL"
+    MERGE = "MERGE"

@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import StrEnum
 
-from autoco_agent.core.graph import Graph
+from autoco_agent.core.graph import Graph, GraphEdge
 
 
 class StepStatus(StrEnum):
@@ -72,15 +72,78 @@ def check_transition(current: StepStatus, target: StepStatus) -> StepStatus:
     return target
 
 
-def ready_steps(graph: Graph, statuses: Mapping[str, StepStatus]) -> list[str]:
-    """입력이 모두 준비된(앞 노드가 모두 SUCCEEDED) PENDING 단계. 그래프에 적힌 순서."""
+# 노드 id → 채운 출력 포트(SUCCEEDED 단계만). None이면 모든 포트를 채운 것으로 본다(P0)
+Filled = Mapping[str, frozenset[str]]
+# (노드 id, 입력 포트) → 필수 입력인지
+Required = Callable[[str, str], bool]
+
+
+def _edge_state(edge: GraphEdge, statuses: Mapping[str, StepStatus], filled: Filled | None) -> str:
+    """앞쪽 연결 하나의 상태: ready(값 있음) · missing(채워지지 않음, 영영 안 옴) · wait(아직)."""
+    source = statuses.get(edge.source.node)
+    if source == StepStatus.SKIPPED:
+        return "missing"
+    if source != StepStatus.SUCCEEDED:
+        return "wait"
+    if filled is None or edge.source.port in filled.get(edge.source.node, frozenset()):
+        return "ready"
+    return "missing"
+
+
+def ready_steps(
+    graph: Graph,
+    statuses: Mapping[str, StepStatus],
+    filled: Filled | None = None,
+    required: Required | None = None,
+) -> list[str]:
+    """입력이 모두 준비된 PENDING 단계(그래프에 적힌 순서).
+
+    필수 입력은 값이 있어야 하고, 선택 입력은 값이 없을 수도 있지만(채우지 않은 갈래·건너뛴 노드) 앞 노드는 끝나야 한다.
+    """
+    is_required = required or (lambda _node, _port: True)
     ready: list[str] = []
     for node in graph.nodes:
         if statuses.get(node.id) != StepStatus.PENDING:
             continue
-        if all(statuses.get(p) == StepStatus.SUCCEEDED for p in graph.predecessors(node.id)):
-            ready.append(node.id)
+        states = [(e, _edge_state(e, statuses, filled)) for e in graph.incoming(node.id)]
+        if any(state == "wait" for _, state in states):
+            continue
+        if any(state == "missing" and is_required(node.id, e.target.port) for e, state in states):
+            continue
+        if states and all(state == "missing" for _, state in states):
+            continue
+        ready.append(node.id)
     return ready
+
+
+def branch_skips(
+    graph: Graph,
+    statuses: Mapping[str, StepStatus],
+    filled: Filled | None,
+    required: Required | None = None,
+) -> set[str]:
+    """채우지 않은 갈래 때문에 영영 돌 수 없는 PENDING 단계(뒤로 번진다, 설계 P1 3.1).
+
+    필수 입력 하나라도, 또는 들어오는 연결 전부가 값이 오지 않으면 건너뛴다.
+    """
+    is_required = required or (lambda _node, _port: True)
+    current = dict(statuses)
+    skipped: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for node in graph.nodes:
+            if current.get(node.id) != StepStatus.PENDING:
+                continue
+            states = [(e, _edge_state(e, current, filled)) for e in graph.incoming(node.id)]
+            if not states:
+                continue
+            dead = any(state == "missing" and is_required(node.id, e.target.port) for e, state in states)
+            if dead or all(state == "missing" for _, state in states):
+                current[node.id] = StepStatus.SKIPPED
+                skipped.add(node.id)
+                changed = True
+    return skipped
 
 
 def derive_run_status(statuses: Mapping[str, StepStatus]) -> RunStatus:
@@ -101,12 +164,12 @@ def derive_run_status(statuses: Mapping[str, StepStatus]) -> RunStatus:
     return RunStatus.RUNNING
 
 
-def is_stuck(graph: Graph, statuses: Mapping[str, StepStatus]) -> bool:
+def is_stuck(graph: Graph, statuses: Mapping[str, StepStatus], filled: Filled | None = None) -> bool:
     """돌고 있거나 기다리는 단계도, 시작할 단계도 없는데 PENDING이 남았다(앞 단계가 끝났지만 성공이 아님)."""
     values = set(statuses.values())
     if StepStatus.RUNNING in values or StepStatus.WAITING_HUMAN in values:
         return False
-    return StepStatus.PENDING in values and not ready_steps(graph, statuses)
+    return StepStatus.PENDING in values and not ready_steps(graph, statuses, filled)
 
 
 def recover_step(status: StepStatus, retry_safe: bool) -> tuple[StepStatus, bool]:
