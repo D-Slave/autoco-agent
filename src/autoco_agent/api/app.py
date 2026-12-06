@@ -2,15 +2,63 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, FastAPI
 
 from autoco_agent import __version__
+from autoco_agent.api import routes_session
+from autoco_agent.api.deps import Services
+from autoco_agent.api.errors import ApiError, install_error_handlers
+from autoco_agent.api.security import LocalSecurityMiddleware, SessionSigner
 from autoco_agent.api.static import static_router
 from autoco_agent.config import Settings
+from autoco_agent.db.engine import create_db_engine, migrate
+from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
+
+
+def build_services(settings: Settings) -> Services:
+    ensure_data_dir(settings)
+    key = ensure_key(settings)
+    db = create_db_engine(settings.db_path)
+    migrate(db)
+    settings.db_path.chmod(0o600)
+    return Services(settings=settings, db=db, signer=SessionSigner(key))
+
+
+def _api_not_found() -> APIRouter:
+    router = APIRouter()
+
+    @router.api_route(
+        "/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False
+    )
+    async def not_found(rest: str) -> None:
+        raise ApiError(404, "NOT_FOUND")
+
+    return router
 
 
 def create_app(settings: Settings) -> FastAPI:
-    app = FastAPI(title="autoco-agent", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.settings = settings
+    services = build_services(settings)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        services.db.dispose()
+
+    app = FastAPI(
+        title="autoco-agent",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
+    app.state.services = services
+    install_error_handlers(app)
+    app.include_router(routes_session.router)
+    app.include_router(_api_not_found())
     app.include_router(static_router())
+    app.add_middleware(LocalSecurityMiddleware, settings=settings, signer=services.signer)
     return app
