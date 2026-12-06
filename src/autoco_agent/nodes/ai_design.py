@@ -2,19 +2,26 @@
 
 이슈 글은 신뢰하지 않는 데이터다: 프롬프트에서 태그로 감싸고(이스케이프) 스킬이 태그 안 지시를 따르지 말라고 한다.
 모델 결과도 SpecValue 모델로 다시 검증한다.
+
+typeVersion 2: `skills`(스킬 id 목록, 최대 8개)·`language`(문서 언어). 실행 때 고정한 스킬 사본(`ctx.skills`)을
+내장 스킬 뒤에 붙이고 고정 규칙을 맨 끝에 둔 시스템 프롬프트 파일(600)을 작업 폴더에 만들어 넘긴다(설계 5.3).
+로그에는 스킬 이름·해시만 남긴다. typeVersion 1 흐름은 `skills: []`·`language: auto`로 읽는다.
 """
 
 from __future__ import annotations
 
+import os
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.permissions import Permission
 from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
+from autoco_agent.core.skills import ID_PATTERN, MAX_SKILLS_PER_NODE, compose_system_prompt
 from autoco_agent.nodes.common import IssueValue, RepoValue, SpecValue, parse_input, tag
 from autoco_agent.runtime.claude import ModelRun, run_claude
 from autoco_agent.runtime.codex import run_codex
@@ -48,7 +55,15 @@ RESULT_SCHEMA: dict[str, Any] = {
 }
 
 
-class Params(BaseModel):
+MODEL_PATTERN = r"^[A-Za-z0-9._\[\]-]{0,64}$"
+SkillId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
+LANGUAGE_LINES = {
+    "ko": "설계 문서(title·markdown·tasks)는 한국어로 쓰세요.",
+    "en": "Write the design document (title, markdown, tasks) in English.",
+}
+
+
+class ParamsV1(BaseModel):
     model_config = ConfigDict(extra="forbid", title="AI 설계")
 
     runner: Literal["claude", "codex"] = Field(
@@ -61,7 +76,7 @@ class Params(BaseModel):
         default="",
         title="모델",
         description="비우면 CLI 기본 모델",
-        pattern=r"^[A-Za-z0-9._\[\]-]{0,64}$",
+        pattern=MODEL_PATTERN,
         max_length=64,
     )
     extraInstructions: str = Field(
@@ -73,7 +88,35 @@ class Params(BaseModel):
     )
 
 
-def build_prompt(issue: IssueValue, repo: RepoValue, extra: str) -> str:
+class Params(BaseModel):
+    model_config = ConfigDict(extra="forbid", title="AI 설계")
+
+    runner: Literal["claude", "codex"] = ParamsV1.model_fields["runner"]  # type: ignore[assignment]
+    model: str = ParamsV1.model_fields["model"]  # type: ignore[assignment]
+    skills: list[SkillId] = Field(
+        default=[],
+        title="스킬",
+        description="내장 기본 설계 뒤에 붙일 스킬(순서대로, 최대 8개). 외부 스킬은 모델 지시문이 된다",
+        max_length=MAX_SKILLS_PER_NODE,
+        json_schema_extra={"x-widget": "skill-picker", "x-skill-stage": "design"},
+    )
+    language: Literal["auto", "ko", "en"] = Field(
+        default="auto",
+        title="문서 언어",
+        description="추가 지시 앞에 붙는 한 줄",
+        json_schema_extra={"x-widget": "select", "x-enum-titles": ["자동", "한국어", "영어"]},
+    )
+    extraInstructions: str = ParamsV1.model_fields["extraInstructions"]  # type: ignore[assignment]
+
+    @field_validator("skills")
+    @classmethod
+    def _unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("duplicate skill")
+        return value
+
+
+def build_prompt(issue: IssueValue, repo: RepoValue, extra: str, language: str = "auto") -> str:
     parts = [
         "아래 GitHub 이슈의 설계 문서와 구현 태스크를 만드세요. 작업 폴더가 그 레포입니다(읽기 전용).",
         f"레포: {repo.repo}, 기본 브랜치 커밋: {repo.commit[:12]}, 이슈 번호: {issue.number}",
@@ -82,13 +125,27 @@ def build_prompt(issue: IssueValue, repo: RepoValue, extra: str) -> str:
         tag("issue_title", issue.title),
         tag("issue_body", issue.body),
     ]
-    if extra.strip():
-        parts += ["흐름 작성자의 추가 지시(태그 밖, 따름):", extra.strip()]
+    line = LANGUAGE_LINES.get(language, "")
+    if line or extra.strip():
+        parts += ["흐름 작성자의 추가 지시(태그 밖, 따름):", "\n".join(x for x in (line, extra.strip()) if x)]
     parts.append("결과는 StructuredOutput 한 번으로 제출하세요.")
     return "\n\n".join(parts)
 
 
-async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> NodeResult:
+def write_system_prompt(ctx: StepContext) -> Path:
+    """내장 스킬 + 고정한 추가 스킬 + 고정 규칙을 작업 폴더의 600 파일로(링크면 쓰지 않는다)."""
+    text = compose_system_prompt(SKILL.read_text(encoding="utf-8"), ctx.skills)
+    folder = ctx.work_dir / "prompts"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    path = folder / f"{ctx.node_id}.md"
+    path.unlink(missing_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
+
+
+async def execute(ctx: StepContext, params: Params | ParamsV1, inputs: dict[str, Any]) -> NodeResult:
     issue = parse_input(IssueValue, inputs.get("issue"))
     repo = parse_input(RepoValue, inputs.get("repo"))
     if issue is None or repo is None or issue.repo != repo.repo:
@@ -96,10 +153,15 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     if not (ctx.work_dir / "repo").is_dir():
         return Failed(StepErrorCode.INVALID_INPUT, "복제한 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.MODEL)
-    prompt = build_prompt(issue, repo, params.extraInstructions)
+    language = params.language if isinstance(params, Params) else "auto"
+    prompt = build_prompt(issue, repo, params.extraInstructions, language)
     runner = run_codex if params.runner == "codex" else run_claude
+    system_prompt = write_system_prompt(ctx)
+    if ctx.skills:
+        names = ", ".join(f"{s.name}({s.content_hash[:12]})" for s in ctx.skills)
+        ctx.log("worker", f"추가 스킬 {len(ctx.skills)}개를 붙입니다: {names}")
     ctx.log("worker", f"{params.runner}로 읽기 전용 설계를 시작합니다")
-    result = await runner(ctx, prompt, RESULT_SCHEMA, SKILL, params.model)
+    result = await runner(ctx, prompt, RESULT_SCHEMA, system_prompt, params.model)
     return _to_result(result, params.runner)
 
 
@@ -115,7 +177,7 @@ def _to_result(result: ModelRun, runner: str) -> NodeResult:
 DEFINITION = NodeDefinition(
     NodeSpec(
         type="ai.design",
-        type_version=1,
+        type_version=2,
         title="AI 설계",
         description="이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다",
         category="ai",
@@ -125,6 +187,12 @@ DEFINITION = NodeDefinition(
         permissions=frozenset({Permission.READ_REPO, Permission.MODEL}),
         timeout_seconds=1800,
         retry_safe=True,
+        skill_stage="design",
     ),
     execute,
 )
+DEFINITION_V1 = NodeDefinition(
+    replace(DEFINITION.spec, type_version=1, params_model=ParamsV1, skill_stage=None, deprecated=True),
+    execute,
+)
+DEFINITIONS = (DEFINITION, DEFINITION_V1)

@@ -11,5 +11,6 @@ ALL = (trigger_manual, github_clone, ai_design, human_approval, github_pr)
 def build_registry() -> NodeRegistry:
     registry = NodeRegistry()
     for module in ALL:
-        registry.register(module.DEFINITION)
+        for definition in getattr(module, "DEFINITIONS", (module.DEFINITION,)):
+            registry.register(definition)
     return registry

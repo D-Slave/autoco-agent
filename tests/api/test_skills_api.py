@@ -480,3 +480,23 @@ def test_collection_repo_and_invalid_marketplace(api: TestClient, world: World) 
     response = api.post("/api/skill-sources", json={"repo": "octo/market"})
     assert (response.status_code, error(response)["code"]) == (422, "MARKETPLACE_INVALID")
     assert api.post("/api/skill-sources", json={"repo": "not a repo"}).status_code == 422
+
+
+def test_new_write_routes_need_csrf_and_origin(api: TestClient) -> None:
+    writes = [
+        ("POST", "/api/skills/upload"),
+        ("PATCH", f"/api/skills/{BUILTIN_DESIGN_ID}"),
+        ("DELETE", f"/api/skills/{BUILTIN_DESIGN_ID}"),
+        ("POST", "/api/skills/local/import"),
+        ("POST", "/api/skills/github/install"),
+        ("POST", "/api/skill-sources"),
+        ("PUT", "/api/design/settings"),
+        ("POST", "/api/design/runs"),
+    ]
+    for method, path in writes:
+        no_csrf = api.request(method, path, json={}, headers={"X-CSRF-Token": ""})
+        assert (no_csrf.status_code, error(no_csrf)["code"]) == (403, "CSRF_INVALID"), path
+        bad_origin = api.request(method, path, json={}, headers={"Origin": "http://evil.invalid"})
+        assert (bad_origin.status_code, error(bad_origin)["code"]) == (403, "FORBIDDEN_ORIGIN"), path
+    api.cookies.clear()
+    assert api.get("/api/skills").status_code == 401

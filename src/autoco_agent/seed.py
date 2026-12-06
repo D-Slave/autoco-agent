@@ -28,11 +28,13 @@ SEEDED_KEY = "seeded_example_flow"
 EXAMPLE_NAME = "이슈 → 설계 → 승인 → 설계 PR"
 
 
-def _node(node_id: str, node_type: str, x: float, params: dict[str, Any] | None = None) -> dict[str, Any]:
+def _node(
+    node_id: str, node_type: str, x: float, params: dict[str, Any] | None = None, version: int = 1
+) -> dict[str, Any]:
     return {
         "id": node_id,
         "type": node_type,
-        "typeVersion": 1,
+        "typeVersion": version,
         "params": params or {},
         "position": {"x": x, "y": 0},
     }
@@ -48,9 +50,9 @@ def example_graph() -> Graph:
             "nodes": [
                 _node("trigger", "trigger.manual", 0),
                 _node("clone", "github.clone", 260),
-                _node("design", "ai.design", 520),
+                _node("design", "ai.design", 520, version=2),
                 _node("approve", "human.approval", 780),
-                _node("pr", "github.pr", 1040),
+                _node("pr", "github.pr", 1040, version=2),
             ],
             "edges": [
                 _edge("trigger", "issue", "clone", "issue"),

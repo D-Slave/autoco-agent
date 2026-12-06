@@ -35,6 +35,8 @@ def node_type_json(definition: NodeDefinition) -> dict[str, Any]:
         "human": spec.human,
         "paramsSchema": form_schema(spec.params_model),
         "runInputsSchema": form_schema(spec.run_inputs_model) if spec.run_inputs_model else None,
+        "skillStage": spec.skill_stage,
+        "deprecated": spec.deprecated,
     }
 
 

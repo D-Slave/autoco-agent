@@ -40,7 +40,9 @@ from autoco_agent.core.run_state import (
     recover_step,
     skip_remaining,
 )
+from autoco_agent.core.skills import FrozenSkill
 from autoco_agent.db import runs as repo
+from autoco_agent.db import skills as skills_repo
 from autoco_agent.db.models import RunRow, StepRow, utcnow
 from autoco_agent.runtime.cleanup import cleanup_work_dirs
 from autoco_agent.runtime.context import StepContext
@@ -296,10 +298,20 @@ class Executor:
             run_inputs=json.loads(run.inputs_json),
             permissions=definition.spec.permissions,
             _sink=sink,
+            skills=self._frozen_skills(run.id, step.node_id, definition),
         )
         ctx.processes.grace = self.settings.kill_grace_seconds
         ctx.processes.on_change = functools.partial(self._record_processes, step.id)
         return ctx
+
+    def _frozen_skills(
+        self, run_id: str, node_id: str, definition: NodeDefinition
+    ) -> tuple[FrozenSkill, ...]:
+        """실행 때 고정한 이 노드의 스킬 사본(재시작·다시 시도도 이것만 쓴다)."""
+        if definition.spec.skill_stage is None:
+            return ()
+        rows = skills_repo.run_skills_of(self.db, [run_id], node_id)
+        return tuple(skills_repo.frozen_from_run(row) for row in rows)
 
     def _record_processes(self, step_id: str, records: list[ProcessRecord]) -> None:
         repo.update_step(self.db, step_id, processes_json=json.dumps(records) if records else None)

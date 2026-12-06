@@ -14,13 +14,17 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from autoco_agent.api.deps import Services, services_of
 from autoco_agent.api.errors import ApiError, safe_fields
 from autoco_agent.api.serialize import validation_json
+from autoco_agent.api.skill_views import api_error
+from autoco_agent.core.graph import Graph
 from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.core.run_state import TERMINAL_RUN, RunStatus
+from autoco_agent.core.skills import SkillError
 from autoco_agent.core.validation import validate_graph
 from autoco_agent.db import flows as flows_repo
 from autoco_agent.db import runs as repo
-from autoco_agent.db.models import RunRow
+from autoco_agent.db.models import FlowRow, RunRow
 from autoco_agent.runtime.executor import RunFinished, StepNotWaiting
+from autoco_agent.runtime.skill_apply import SkillUnavailable, freeze_skills
 from autoco_agent.runtime.views import event_json, run_detail_json, run_summary_json, step_json
 
 router = APIRouter()
@@ -67,21 +71,35 @@ def _trigger_inputs(registry: NodeRegistry, graph_nodes: list[Any], raw: dict[st
     return {}
 
 
+def create_run_from(
+    services: Services, flow: FlowRow, graph: Graph, raw_inputs: dict[str, Any]
+) -> dict[str, Any]:
+    """검증 → 트리거 입력 → 스킬 사본 고정 → 실행 만들기(흐름 실행·새 설계가 같이 쓴다)."""
+    issues = validate_graph(graph, services.registry)
+    if issues:
+        raise ApiError(422, "FLOW_INVALID", issues=validation_json(issues)["issues"])
+    inputs = _trigger_inputs(services.registry, graph.nodes, raw_inputs)
+    try:
+        skills = freeze_skills(services.db, services.registry, graph)
+    except SkillUnavailable as missing:
+        raise ApiError(
+            422, "SKILL_UNAVAILABLE", nodeId=missing.node_id, index=missing.index, reason=missing.reason
+        ) from None
+    except SkillError as error:
+        raise api_error(error) from None
+    run, steps = repo.create_run(services.db, flow.id, flow.name, flow.version, graph, inputs, skills)
+    repo.add_event(services.db, run.id, None, "run", {"run": run_summary_json(run)})
+    services.executor.wake()
+    return run_detail_json(run, steps)
+
+
 @router.post("/api/flows/{flow_id}/runs", status_code=201)
 async def start_run(flow_id: str, body: RunCreate, request: Request) -> dict[str, Any]:
     services = services_of(request)
     flow = flows_repo.get_flow(services.db, flow_id)
     if flow is None:
         raise ApiError(404, "FLOW_NOT_FOUND")
-    graph = flows_repo.graph_of(flow)
-    issues = validate_graph(graph, services.registry)
-    if issues:
-        raise ApiError(422, "FLOW_INVALID", issues=validation_json(issues)["issues"])
-    inputs = _trigger_inputs(services.registry, graph.nodes, body.inputs)
-    run, steps = repo.create_run(services.db, flow.id, flow.name, flow.version, graph, inputs)
-    repo.add_event(services.db, run.id, None, "run", {"run": run_summary_json(run)})
-    services.executor.wake()
-    return run_detail_json(run, steps)
+    return create_run_from(services, flow, flows_repo.graph_of(flow), body.inputs)
 
 
 @router.get("/api/runs")

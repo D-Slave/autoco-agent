@@ -7,6 +7,8 @@ from typing import Any
 from pydantic import BaseModel
 
 ALLOWED_PROPERTY_TYPES = frozenset({"string", "integer", "number", "boolean"})
+# 목록 칸은 스킬 고르기(`x-widget: "skill-picker"`, 글 id 목록)만 허용한다
+LIST_WIDGETS = frozenset({"skill-picker"})
 
 
 class UnsupportedSchema(Exception):
@@ -20,7 +22,7 @@ def form_schema(model: type[BaseModel]) -> dict[str, Any]:
         raise UnsupportedSchema("nested models are not supported in node params")
     properties: dict[str, Any] = schema.get("properties", {})
     for name, prop in properties.items():
-        if prop.get("type") not in ALLOWED_PROPERTY_TYPES:
+        if prop.get("type") not in ALLOWED_PROPERTY_TYPES and not _string_list_widget(prop):
             raise UnsupportedSchema(f"property {name} must be a plain scalar")
     return {
         "type": "object",
@@ -29,3 +31,13 @@ def form_schema(model: type[BaseModel]) -> dict[str, Any]:
         "required": list(schema.get("required", [])),
         "additionalProperties": False,
     }
+
+
+def _string_list_widget(prop: dict[str, Any]) -> bool:
+    items = prop.get("items")
+    return (
+        prop.get("type") == "array"
+        and prop.get("x-widget") in LIST_WIDGETS
+        and isinstance(items, dict)
+        and items.get("type") == "string"
+    )
