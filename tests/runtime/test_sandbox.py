@@ -38,6 +38,10 @@ def test_macos_profile_escapes_and_limits(tmp_path: Path) -> None:
     assert "(allow network-outbound" not in macos_profile(SandboxPolicy(write_paths=(odd,)))
     with pytest.raises(SandboxUnavailable):
         macos_profile(SandboxPolicy(write_paths=(Path("/tmp/x\ny"),)))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    locked = macos_profile(SandboxPolicy(write_paths=(plain,), deny_write=(plain / ".git",)))
+    assert f'(deny file-write* (subpath "{os.path.realpath(plain)}/.git"))' in locked
 
 
 def test_bwrap_args(tmp_path: Path) -> None:
@@ -47,7 +51,12 @@ def test_bwrap_args(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()
     args = bwrap_args(
-        SandboxPolicy(write_paths=(work,), deny_read=(secret_dir, secret_file, tmp_path / "gone")), "bwrap"
+        SandboxPolicy(
+            write_paths=(work,),
+            deny_read=(secret_dir, secret_file, tmp_path / "gone"),
+            deny_write=(secret_dir, tmp_path / "missing"),
+        ),
+        "bwrap",
     )
     joined = " ".join(args)
     real = os.path.realpath
@@ -55,7 +64,8 @@ def test_bwrap_args(tmp_path: Path) -> None:
     assert f"--bind {real(work)} {real(work)}" in joined
     assert f"--tmpfs {real(secret_dir)}" in joined
     assert f"--ro-bind /dev/null {real(secret_file)}" in joined
-    assert "gone" not in joined
+    assert "gone" not in joined and "missing" not in joined
+    assert f"--ro-bind {real(secret_dir)} {real(secret_dir)}" in joined
 
 
 def test_default_deny_read_keeps_work_folder_readable(tmp_path: Path) -> None:

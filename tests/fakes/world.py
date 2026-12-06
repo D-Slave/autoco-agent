@@ -95,5 +95,7 @@ def make_world(tmp: Path, base: Settings) -> World:
         child_path=f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
         github_url=f"file://{remotes}",
         kill_grace_seconds=1.0,
+        # 가짜 CLI는 호출 기록을 bin 폴더에 남긴다(샌드박스 안에서 도는 노드도)
+        sandbox_extra_write=(bin_dir,),
     )
     return World(root=tmp, bin=bin_dir, remote=remote, settings=settings)

@@ -109,7 +109,7 @@ def test_design_run_with_two_skills_end_to_end(api: TestClient, world: World) ->
     assert created.status_code == 201, created.text
     run = created.json()
     design_node = next(n for n in run["graph"]["nodes"] if n["id"] == "design")
-    assert design_node["typeVersion"] == 2 and design_node["params"]["skills"] == [second["id"], first["id"]]
+    assert design_node["typeVersion"] == 3 and design_node["params"]["skills"] == [second["id"], first["id"]]
     pr_node = next(n for n in run["graph"]["nodes"] if n["id"] == "pr")
     assert pr_node["params"]["docPath"] == "docs/specs/{date}-issue-{number}.md"
 
@@ -190,8 +190,11 @@ def test_v1_flow_still_runs(api: TestClient, world: World) -> None:
 
 def test_node_types_expose_skill_picker_and_versions(api: TestClient) -> None:
     types = {(n["type"], n["typeVersion"]): n for n in api.get("/api/node-types").json()["nodeTypes"]}
-    design = types[("ai.design", 2)]
+    design = types[("ai.design", 3)]
     assert (design["skillStage"], design["deprecated"]) == ("design", False)
+    assert [p["name"] for p in design["inputs"]] == ["issue", "repo", "feedback"]
+    assert types[("ai.design", 2)]["deprecated"] is True
+    assert [p["name"] for p in types[("ai.design", 2)]["inputs"]] == ["issue", "repo"]
     skills = design["paramsSchema"]["properties"]["skills"]
     assert (skills["type"], skills["x-widget"], skills["x-skill-stage"], skills["maxItems"]) == (
         "array",

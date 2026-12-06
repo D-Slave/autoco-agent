@@ -264,7 +264,16 @@ def test_missing_gh_login(api: TestClient, world: World) -> None:
 def test_node_types_for_real_nodes(api: TestClient) -> None:
     body = api.get("/api/node-types").json()
     types = {n["type"]: n for n in body["nodeTypes"]}
-    assert set(types) == {"trigger.manual", "github.clone", "ai.design", "human.approval", "github.pr"}
+    assert set(types) == {
+        "trigger.manual",
+        "github.clone",
+        "ai.design",
+        "human.approval",
+        "ai.implement",
+        "ai.review",
+        "check.run",
+        "github.pr",
+    }
     design = types["ai.design"]["paramsSchema"]
     assert design["properties"]["runner"]["enum"] == ["claude", "codex"]
     assert design["properties"]["extraInstructions"]["x-widget"] == "textarea"

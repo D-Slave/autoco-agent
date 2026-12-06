@@ -56,6 +56,8 @@ class Settings:
     seed_example_flow: bool = True
     # run.sh가 실행마다 만드는 값(`GET /api/health` 확인용, autoco_agent.health). 비어 있으면 확인 불가
     instance_nonce: str = ""
+    # 테스트 전용: 샌드박스에서 더 쓰게 할 폴더(가짜 CLI가 호출 기록을 남기는 곳). 환경변수로는 바꿀 수 없다
+    sandbox_extra_write: tuple[Path, ...] = ()
 
     @property
     def host(self) -> str:

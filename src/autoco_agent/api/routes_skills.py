@@ -55,7 +55,7 @@ from autoco_agent.runtime.skill_import import (
 
 router = APIRouter()
 
-Stage = Literal["design", "implement", "test"]
+Stage = Literal["design", "implement", "review", "test"]
 DIFF_LIMIT = 200_000
 MARKETPLACE_KEYS = ("sourceId", "marketplace", "plugin")
 T = TypeVar("T")
