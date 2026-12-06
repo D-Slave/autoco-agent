@@ -31,6 +31,35 @@ jobs:
       - name: Pytest
         run: .venv/bin/pytest -q
 
+  backend-linux:
+    # 같은 백엔드 검사를 Linux(bubblewrap 샌드박스)에서. 샌드박스 시험·구현·검사 노드 테스트가 실제 bwrap으로 돈다
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install bubblewrap (with the AppArmor profile from README "Linux 샌드박스")
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' \
+              "profile bwrap $(command -v bwrap) flags=(unconfined) {" '  userns,' '' '  include if exists <local/bwrap>' '}' |
+              sudo tee /etc/apparmor.d/bwrap >/dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          bwrap --version
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net --unshare-pid --die-with-parent true
+      - name: Install (locked)
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r requirements-dev.lock
+          .venv/bin/python -m pip install --disable-pip-version-check --no-deps -e .
+      - name: Pytest
+        run: .venv/bin/pytest -q
+
   web:
     runs-on: macos-latest
     timeout-minutes: 15
@@ -91,6 +120,53 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+
+  e2e-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install bubblewrap (with the AppArmor profile from README "Linux 샌드박스")
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' \
+              "profile bwrap $(command -v bwrap) flags=(unconfined) {" '  userns,' '' '  include if exists <local/bwrap>' '}' |
+              sudo tee /etc/apparmor.d/bwrap >/dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          bwrap --version
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net --unshare-pid --die-with-parent true
+      - name: Enable pnpm
+        run: corepack enable pnpm
+      - name: Install web deps (locked)
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Install E2E deps (locked)
+        working-directory: e2e
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        working-directory: e2e
+        run: pnpm exec playwright install --with-deps chromium
+      - name: E2E
+        working-directory: e2e
+        run: pnpm test:e2e
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-linux
           path: |
             e2e/playwright-report
             e2e/test-results

@@ -260,14 +260,27 @@ print(" ".join(f"{k}={'1' if v else '0'}" for k, v in results.items()))
 PROBE_NAMES = ("workWrite", "secretRead", "outsideWrite", "network")
 
 
+APPARMOR_USERNS = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+
+
+def apparmor_restricts_userns(flag: Path = APPARMOR_USERNS) -> bool:
+    """Ubuntu 23.10+의 AppArmor가 비특권 사용자 네임스페이스를 막는지(막으면 bwrap에 프로필이 있어야 한다)."""
+    try:
+        return flag.read_text().strip() == "1"
+    except OSError:
+        return False
+
+
 def _hint(kind: str | None) -> str:
     if platform.system() == "Linux" and kind is None:
         return "명령을 실행하는 노드에는 bubblewrap이 필요합니다(예: `sudo apt install bubblewrap`)"
-    if platform.system() == "Linux":
+    if platform.system() == "Linux" and apparmor_restricts_userns():
         return (
-            "bubblewrap이 사용자 네임스페이스를 만들지 못했습니다. Ubuntu 24.04 이상이면 "
-            "README의 'Linux 샌드박스' 안내(AppArmor 설정)를 보세요"
+            "AppArmor가 bubblewrap의 사용자 네임스페이스를 막고 있습니다. "
+            "README의 'Linux 샌드박스'대로 bwrap용 AppArmor 프로필을 더하세요"
         )
+    if platform.system() == "Linux":
+        return "bubblewrap 시험이 실패했습니다(사용자 네임스페이스를 쓸 수 없는 환경일 수 있습니다). 서버 로그를 보세요"
     if platform.system() == "Darwin":
         return "sandbox-exec 시험이 실패했습니다. 서버 로그를 보세요"
     return "이 OS에서는 명령을 실행하는 노드를 쓸 수 없습니다"

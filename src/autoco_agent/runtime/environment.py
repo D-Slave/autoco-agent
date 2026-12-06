@@ -78,6 +78,34 @@ def _claude_logged_in(output: str) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def os_info() -> dict[str, Any]:
+    """OS 이름·버전·지원 여부. Linux는 배포판 이름(`/etc/os-release`)을 버전으로 보인다."""
+    if sys.platform == "darwin":
+        return {"name": "macOS", "version": platform.mac_ver()[0] or None, "supported": True}
+    if sys.platform.startswith("linux"):
+        try:
+            release = platform.freedesktop_os_release()
+        except OSError:
+            release = {}
+        version = release.get("PRETTY_NAME") or platform.release() or None
+        return {"name": "Linux", "version": version[:100] if version else None, "supported": True}
+    return {"name": platform.system() or sys.platform, "version": None, "supported": False}
+
+
+def install_hint(tool: str) -> str:
+    """설치 안내(OS마다 다른 명령)."""
+    linux = sys.platform.startswith("linux")
+    if tool == "gh":
+        if linux:
+            return "gh CLI를 설치하세요: 배포판 패키지(예: `sudo apt install gh`) 또는 cli.github.com의 안내"
+        return "gh CLI를 설치하세요: brew install gh"
+    if tool == "git":
+        return (
+            "git을 설치하세요: sudo apt install git" if linux else "git을 설치하세요: xcode-select --install"
+        )
+    raise ValueError(tool)
+
+
 class EnvironmentProbe:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -112,13 +140,13 @@ class EnvironmentProbe:
                 s.gh_command,
                 True,
                 ["auth", "status"],
-                "gh CLI를 설치하세요: brew install gh",
+                install_hint("gh"),
                 "터미널에서 `gh auth login`을 실행하세요",
                 ("GH_CONFIG_DIR",),
                 # GitHub 호스트는 AUTOCO_AGENT_GITHUB_URL 하나가 기준(runtime.github와 같다)
                 (("GH_HOST", s.github_host),) if s.github_host else (),
             ),
-            ToolCheck("git", s.git_command, True, None, "git을 설치하세요: xcode-select --install", None),
+            ToolCheck("git", s.git_command, True, None, install_hint("git"), None),
         ]
 
     async def snapshot(self, refresh: bool = False) -> dict[str, Any]:
@@ -136,13 +164,8 @@ class EnvironmentProbe:
     async def _collect(self) -> dict[str, Any]:
         tools = await asyncio.gather(*(self._check(t) for t in self.tools()))
         sandbox = await current_status(self.settings.child_path)
-        mac = platform.mac_ver()[0]
         return {
-            "os": {
-                "name": "macOS" if sys.platform == "darwin" else platform.system(),
-                "version": mac or None,
-                "supported": sys.platform == "darwin",
-            },
+            "os": os_info(),
             "python": {"version": platform.python_version()},
             "app": {
                 "version": __version__,

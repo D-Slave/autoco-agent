@@ -136,3 +136,19 @@ def test_wrap_without_sandbox_refuses(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setattr(sandbox, "sandbox_kind", lambda: None)
     with pytest.raises(SandboxUnavailable):
         sandbox.wrap(["true"], SandboxPolicy(write_paths=(tmp_path,)), tmp_path)
+
+
+def test_hints_name_the_linux_fix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    flag = tmp_path / "flag"
+    assert sandbox.apparmor_restricts_userns(flag) is False
+    flag.write_text("1\n")
+    assert sandbox.apparmor_restricts_userns(flag) is True
+    flag.write_text("0\n")
+    assert sandbox.apparmor_restricts_userns(flag) is False
+
+    monkeypatch.setattr(sandbox.platform, "system", lambda: "Linux")
+    assert "sudo apt install bubblewrap" in sandbox._hint(None)
+    monkeypatch.setattr(sandbox, "apparmor_restricts_userns", lambda: True)
+    assert "AppArmor" in sandbox._hint("bubblewrap")
+    monkeypatch.setattr(sandbox, "apparmor_restricts_userns", lambda: False)
+    assert "AppArmor" not in sandbox._hint("bubblewrap")
