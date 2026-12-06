@@ -93,8 +93,9 @@ class SkillRow(SQLModel, table=True):
     # BUILTIN·UPLOAD·LOCAL_CLAUDE·GITHUB·MARKETPLACE
     source_kind: str = Field(index=True, max_length=20)
     source_json: str = Field(sa_column=Column(Text, nullable=False))
-    # 같은 출처를 다시 들여오면 업데이트로 보내기 위한 열쇠(예: GITHUB:owner/repo:path). 없으면 None
-    source_key: str | None = Field(default=None, index=True, max_length=400)
+    # 같은 출처를 다시 들여오면 업데이트로 보내기 위한 열쇠(예: GITHUB:owner/repo:path). 없으면 None.
+    # 고유(0004): 동시에 두 번 들여와도 한 줄만 남는다
+    source_key: str | None = Field(default=None, index=True, unique=True, max_length=400)
     license: str | None = Field(default=None, max_length=100)
     stages_json: str = Field(sa_column=Column(Text, nullable=False))
     trusted_stages_json: str = Field(sa_column=Column(Text, nullable=False))

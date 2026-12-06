@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from autoco_agent.api.app import create_app
 from autoco_agent.config import Settings
 from autoco_agent.core.skills import BUILTIN_DESIGN_ID
+from autoco_agent.db import skills as skills_repo
 from tests.conftest import BASE_URL, login
 from tests.fakes import github as gh
 from tests.fakes.world import TOKEN, World, args_of, make_world
@@ -205,6 +206,33 @@ def test_local_skills_list_and_import(api: TestClient, claude_dir: Path) -> None
         response = api.post("/api/skills/local/import", json={"name": name})
         assert (response.status_code, error(response)["code"]) == (404, "SKILL_NOT_FOUND")
     assert api.post("/api/skills/local/import", json={"name": "../outside"}).status_code == 422
+
+
+def _lose_first_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """설치 요청의 "이미 있나" 확인만 한 번 비어 있다고 답하게 한다(다른 요청이 그새 같은 스킬을 넣은 경우)."""
+    real = skills_repo.find_by_source_key
+    calls = {"n": 0}
+
+    def find(db: Any, key: str) -> Any:
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real(db, key)
+
+    monkeypatch.setattr(skills_repo, "find_by_source_key", find)
+
+
+def test_concurrent_local_import_updates_instead_of_duplicating(
+    api: TestClient, claude_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = api.post("/api/skills/local/import", json={"name": "good"}).json()["skill"]
+    _lose_first_lookup(monkeypatch)
+    again = api.post("/api/skills/local/import", json={"name": "good"})
+    assert (again.status_code, again.json()["updated"], again.json()["skill"]["id"]) == (
+        200,
+        True,
+        first["id"],
+    )
+    local = [s for s in api.get("/api/skills").json()["skills"] if s["sourceKind"] == "LOCAL_CLAUDE"]
+    assert [s["id"] for s in local] == [first["id"]]
 
 
 def test_local_skills_missing_folder(
@@ -582,3 +610,28 @@ def test_new_write_routes_need_csrf_and_origin(api: TestClient) -> None:
         assert (bad_origin.status_code, error(bad_origin)["code"]) == (403, "FORBIDDEN_ORIGIN"), path
     api.cookies.clear()
     assert api.get("/api/skills").status_code == 401
+
+
+def test_concurrent_github_install_updates_instead_of_duplicating(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve_skill(world)
+    preview = api.get(
+        "/api/skills/github/preview", params={"repo": "octo/skills", "path": "skills/api-check/SKILL.md"}
+    )
+    install = {
+        "repo": "octo/skills",
+        "path": "skills/api-check/SKILL.md",
+        "commitSha": SHA1,
+        "contentHash": preview.json()["contentHash"],
+    }
+    first = api.post("/api/skills/github/install", json=install).json()["skill"]
+    _lose_first_lookup(monkeypatch)
+    again = api.post("/api/skills/github/install", json=install)
+    assert (again.status_code, again.json()["updated"], again.json()["skill"]["id"]) == (
+        200,
+        True,
+        first["id"],
+    )
+    github = [s for s in api.get("/api/skills").json()["skills"] if s["sourceKind"] == "GITHUB"]
+    assert [s["id"] for s in github] == [first["id"]]

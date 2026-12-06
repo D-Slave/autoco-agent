@@ -250,21 +250,28 @@ async def import_local(body: LocalImport, request: Request, response: Response) 
     except SkillError as error:
         raise api_error(error) from None
     source = {"name": body.name, "importedAt": iso(utcnow())}
-    existing = repo.find_by_source_key(services.db, _local_key(body.name))
-    if existing is not None:
-        row = repo.replace_content(services.db, existing.id, parsed, source, None) or existing
-        return _saved(services, row, parsed.skipped, updated=True)
-    row = repo.create_skill(
-        services.db,
-        parsed,
-        source_kind="LOCAL_CLAUDE",
-        source=source,
-        source_key=_local_key(body.name),
-        license=None,
-        stages=body.stages,
-    )
-    response.status_code = 201
-    return _saved(services, row, parsed.skipped, updated=False)
+    key = _local_key(body.name)
+    existing = repo.find_by_source_key(services.db, key)
+    if existing is None:
+        try:
+            row = repo.create_skill(
+                services.db,
+                parsed,
+                source_kind="LOCAL_CLAUDE",
+                source=source,
+                source_key=key,
+                license=None,
+                stages=body.stages,
+            )
+        except repo.SourceKeyTaken:
+            existing = repo.find_by_source_key(services.db, key)
+        else:
+            response.status_code = 201
+            return _saved(services, row, parsed.skipped, updated=False)
+    if existing is None:  # 먼저 들어간 줄이 그새 지워졌다
+        raise ApiError(409, "SKILL_VERSION_CONFLICT")
+    row = repo.replace_content(services.db, existing.id, parsed, source, None) or existing
+    return _saved(services, row, parsed.skipped, updated=True)
 
 
 # GitHub ---------------------------------------------------------------------------------------
@@ -365,29 +372,36 @@ async def github_install(body: GithubInstall, request: Request, response: Respon
         raise ApiError(409, "SKILL_CONTENT_CHANGED")
     key = github_key(fetched.repo, body.path)
     existing = repo.find_by_source_key(services.db, key)
-    if existing is not None:
-        old = repo.source_of(existing)
-        kept = {k: v for k, v in old.items() if k in MARKETPLACE_KEYS}
-        ref = pin if kind == "MARKETPLACE" else old.get("ref")
-        merged = kept | extra
-        source = _github_source(fetched, ref, merged)
-        # 검색으로 넣었던 스킬을 마켓플레이스에서 다시 설치하면 출처 종류도 마켓플레이스가 된다
-        new_kind = "MARKETPLACE" if merged.get("sourceId") else existing.source_kind
-        row = repo.replace_content(
-            services.db, existing.id, fetched.parsed, source, fetched.info.license, source_kind=new_kind
-        )
-        return _saved(services, row or existing, fetched.parsed.skipped, updated=True)
-    row = repo.create_skill(
-        services.db,
-        fetched.parsed,
-        source_kind=kind,
-        source=_github_source(fetched, pin, extra),
-        source_key=key,
-        license=fetched.info.license,
-        stages=body.stages,
+    if existing is None:
+        try:
+            row = repo.create_skill(
+                services.db,
+                fetched.parsed,
+                source_kind=kind,
+                source=_github_source(fetched, pin, extra),
+                source_key=key,
+                license=fetched.info.license,
+                stages=body.stages,
+            )
+        except repo.SourceKeyTaken:
+            # 같은 스킬을 동시에 두 번 설치했다: 먼저 들어간 줄을 업데이트한다
+            existing = repo.find_by_source_key(services.db, key)
+        else:
+            response.status_code = 201
+            return _saved(services, row, fetched.parsed.skipped, updated=False)
+    if existing is None:  # 먼저 들어간 줄이 그새 지워졌다
+        raise ApiError(409, "SKILL_VERSION_CONFLICT")
+    old = repo.source_of(existing)
+    kept = {k: v for k, v in old.items() if k in MARKETPLACE_KEYS}
+    ref = pin if kind == "MARKETPLACE" else old.get("ref")
+    merged = kept | extra
+    source = _github_source(fetched, ref, merged)
+    # 검색으로 넣었던 스킬을 마켓플레이스에서 다시 설치하면 출처 종류도 마켓플레이스가 된다
+    new_kind = "MARKETPLACE" if merged.get("sourceId") else existing.source_kind
+    updated = repo.replace_content(
+        services.db, existing.id, fetched.parsed, source, fetched.info.license, source_kind=new_kind
     )
-    response.status_code = 201
-    return _saved(services, row, fetched.parsed.skipped, updated=False)
+    return _saved(services, updated or existing, fetched.parsed.skipped, updated=True)
 
 
 # 상세·고치기·지우기 --------------------------------------------------------------------------------

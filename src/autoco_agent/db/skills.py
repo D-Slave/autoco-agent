@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import Engine, delete, func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select, update
 
 from autoco_agent.core.skills import FrozenSkill, ParsedSkill, SkillFile
@@ -20,7 +21,11 @@ from autoco_agent.db.models import (
     utcnow,
 )
 
-__all__ = ["VersionConflict"]
+__all__ = ["SourceKeyTaken", "VersionConflict"]
+
+
+class SourceKeyTaken(Exception):
+    """같은 출처 열쇠의 스킬이 그새 생겼다(동시에 두 번 들여오기). 부른 쪽이 그 줄을 업데이트한다."""
 
 
 def loads_list(raw: str) -> list[str]:
@@ -104,7 +109,13 @@ def create_skill(
     )
     with Session(db, expire_on_commit=False) as session:
         session.add(row)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            if source_key is not None and find_by_source_key(db, source_key) is not None:
+                raise SourceKeyTaken(source_key) from None
+            raise
         session.add_all(_file_rows(row.id, parsed.files))
         session.commit()
     return row
