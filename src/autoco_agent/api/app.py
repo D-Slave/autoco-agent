@@ -28,7 +28,7 @@ from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
 from autoco_agent.runtime.environment import EnvironmentProbe
 from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.executor import Executor
-from autoco_agent.seed import seed_example
+from autoco_agent.seed import seed_example, sync_builtin_skills
 
 
 def build_services(settings: Settings, registry: NodeRegistry | None = None) -> Services:
@@ -37,6 +37,7 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
     db = create_db_engine(settings.db_path)
     migrate(db)
     settings.db_path.chmod(0o600)
+    sync_builtin_skills(db)
     if settings.seed_example_flow:
         seed_example(db)
     registry = registry or build_registry()
