@@ -83,6 +83,8 @@ class SandboxPolicy:
     write_paths: tuple[Path, ...]
     deny_read: tuple[Path, ...] = ()
     proxy: ProxyRoute | None = None
+    # 쓰기 허용 경로 안에서도 쓰기를 막을 곳(예: 레포의 .git — 훅·설정을 심으면 샌드박스 밖 git이 실행한다)
+    deny_write: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,9 @@ def macos_profile(policy: SandboxPolicy) -> str:
         + ' (require-not (literal "/dev/dtracehelper"))'
         + ' (require-not (regex #"^/dev/tty")) (require-not (regex #"^/dev/fd/"))))',
     ]
+    locked = sorted({_real(p) for p in policy.deny_write})
+    if locked:
+        lines.append("(deny file-write* " + " ".join(f"(subpath {_sbpl_string(p)})" for p in locked) + ")")
     secrets = sorted({_real(p) for p in policy.deny_read} | {str(p) for p in policy.deny_read})
     if secrets:
         lines.append("(deny file-read* " + " ".join(f"(subpath {_sbpl_string(p)})" for p in secrets) + ")")
@@ -171,6 +176,10 @@ def bwrap_args(policy: SandboxPolicy, bwrap: str) -> list[str]:
     for path in policy.write_paths:
         real = _real(path)
         args += ["--bind", real, real]
+    for path in policy.deny_write:
+        real = _real(path)
+        if Path(real).exists():
+            args += ["--ro-bind", real, real]
     for path in policy.deny_read:
         real = _real(path)
         if Path(real).is_dir():
@@ -380,6 +389,8 @@ async def sandbox_session(
     data_dir: Path,
     allowed_hosts: Iterable[str] = (),
     on_event: Callable[[str, str], None] | None = None,
+    deny_write: Iterable[Path] = (),
+    extra_write: Iterable[Path] = (),
 ) -> AsyncIterator[SandboxSession]:
     """단계 하나의 샌드박스: 임시 폴더, (허용 호스트가 있으면) 프록시, 정책, 자식에 더할 환경변수.
 
@@ -399,9 +410,10 @@ async def sandbox_session(
         route = ProxyRoute(proxy.port, unix)
     try:
         policy = SandboxPolicy(
-            write_paths=write_paths((work_dir, tmp)),
+            write_paths=write_paths((work_dir, tmp, *extra_write)),
             deny_read=(*default_deny_read(home, data_dir), private),
             proxy=route,
+            deny_write=write_paths(deny_write),
         )
         env = {
             **proxy_env(route),

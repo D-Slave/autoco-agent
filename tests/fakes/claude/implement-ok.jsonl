@@ -1,0 +1,6 @@
+# 구현: README에 한 줄을 더하고 새 파일을 만든다
+{"type":"system","subtype":"init","cwd":"__CWD__","session_id":"s-fake","tools":["Bash","Edit","Glob","Grep","Read","StructuredOutput","Write"],"mcp_servers":[],"model":"fake-model","permissionMode":"dontAsk","claude_code_version":"0.0.0-fake"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"__CWD__/USAGE.md"}}]}}
+#write USAGE.md add(1, 2) == 3
+#write README.md # hello (사용법은 USAGE.md)
+{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":1200,"total_cost_usd":0.01,"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"result":"done","structured_output":{"summary":"USAGE.md에 add 사용법을 적었습니다.","commitMessage":"docs: add 사용법"}}

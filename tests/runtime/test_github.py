@@ -112,3 +112,14 @@ async def test_gh_host_mismatch_is_refused(
     assert github._gh_env({})["GH_HOST"] == "github.com"
     monkeypatch.delenv("GH_HOST")
     assert github._gh_env({})["GH_HOST"] == "github.com"
+
+
+def test_test_sandbox_write_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("AUTOCO_AGENT_TEST_SANDBOX_WRITE", raising=False)
+    assert load_settings().sandbox_extra_write == ()
+    monkeypatch.setenv("AUTOCO_AGENT_TEST_SANDBOX_WRITE", str(tmp_path))
+    assert load_settings().sandbox_extra_write == (tmp_path,)
+    for bad in ("relative/dir", "/", str(Path.home()), str(tmp_path / "missing")):
+        monkeypatch.setenv("AUTOCO_AGENT_TEST_SANDBOX_WRITE", bad)
+        with pytest.raises(ValueError, match="AUTOCO_AGENT_TEST_SANDBOX_WRITE"):
+            load_settings()

@@ -31,11 +31,18 @@ from autoco_agent.runtime.process import (
     run_process,
     run_until_stopped,
 )
+from autoco_agent.runtime.sandbox import SandboxSession, SandboxUnavailable
 
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
+# 구현 노드: 파일 고치기·명령(샌드박스 안). WebFetch·WebSearch·Task 등은 켜지 않는다
+WRITE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash")
 STRUCTURED_OUTPUT = "StructuredOutput"
 ALLOWED_INIT_TOOLS = frozenset((*READ_ONLY_TOOLS, STRUCTURED_OUTPUT))
 PERMISSION_MODE = "default"
+# 쓰기 노드는 허용 목록 밖 도구를 묻지 않고 거부한다(사람이 없는 실행)
+WRITE_PERMISSION_MODE = "dontAsk"
+# 모델 API만 프록시로 허용한다(설계 P1 15.1)
+CLAUDE_HOSTS = ("api.anthropic.com",)
 CLAUDE_PASS_ENV = ("CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 CLAUDE_FIXED_ENV = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 DETAIL_BYTES = 500
@@ -81,11 +88,24 @@ class StreamState:
     violation: str | None = None
     malformed: int = 0
     oversize: int = 0
+    allowed: frozenset[str] = ALLOWED_INIT_TOOLS
+    permission_mode: str = PERMISSION_MODE
 
 
-def claude_arguments(model: str, schema: dict[str, Any], skill: Path) -> list[str]:
-    tools = ",".join(READ_ONLY_TOOLS)
-    head = ["-p"] + (["--model", model] if model else [])
+def claude_arguments(
+    model: str,
+    schema: dict[str, Any],
+    skill: Path,
+    tools_list: tuple[str, ...] = READ_ONLY_TOOLS,
+    permission_mode: str = PERMISSION_MODE,
+    max_turns: int | None = None,
+) -> list[str]:
+    tools = ",".join(tools_list)
+    head = (
+        ["-p"]
+        + (["--model", model] if model else [])
+        + (["--max-turns", str(max_turns)] if max_turns else [])
+    )
     return [
         *head,
         "--output-format",
@@ -97,7 +117,7 @@ def claude_arguments(model: str, schema: dict[str, Any], skill: Path) -> list[st
         "--allowedTools",
         tools,
         "--permission-mode",
-        PERMISSION_MODE,
+        permission_mode,
         "--strict-mcp-config",
         "--no-session-persistence",
         "--json-schema",
@@ -115,9 +135,9 @@ def check_tools(message: dict[str, Any], state: StreamState) -> str | None:
         tools = message.get("tools")
         if not isinstance(tools, list):
             return "도구 목록을 확인할 수 없습니다"
-        if any(not isinstance(t, str) or t not in ALLOWED_INIT_TOOLS for t in tools):
-            return "읽기 전용 밖의 도구가 켜져 있습니다"
-        if message.get("permissionMode") != PERMISSION_MODE:
+        if any(not isinstance(t, str) or t not in state.allowed for t in tools):
+            return "허용 밖의 도구가 켜져 있습니다"
+        if message.get("permissionMode") != state.permission_mode:
             return "권한 모드가 기대와 다릅니다"
         return None
     if kind != "assistant":
@@ -125,8 +145,8 @@ def check_tools(message: dict[str, Any], state: StreamState) -> str | None:
     if not state.init_seen:
         return "도구 목록을 확인하기 전에 모델이 움직였습니다"
     for block in _content(message):
-        if block.get("type") == "tool_use" and block.get("name") not in ALLOWED_INIT_TOOLS:
-            return "읽기 전용 밖의 도구를 부르려 했습니다"
+        if block.get("type") == "tool_use" and block.get("name") not in state.allowed:
+            return "허용 밖의 도구를 부르려 했습니다"
     return None
 
 
@@ -168,6 +188,8 @@ def _log_assistant(ctx: StepContext, message: dict[str, Any], state: StreamState
 def _tool_target(name: str, raw: Any) -> str:
     if name == STRUCTURED_OUTPUT or not isinstance(raw, dict):
         return "결과 제출" if name == STRUCTURED_OUTPUT else ""
+    if name == "Bash" and isinstance(raw.get("command"), str):
+        return str(raw["command"])[:300]
     for key in ("file_path", "pattern", "path"):
         if isinstance(raw.get(key), str):
             return str(raw[key])
@@ -191,7 +213,7 @@ def _log_system(ctx: StepContext, message: dict[str, Any]) -> None:
     elif subtype == "api_retry":
         ctx.log("system", f"API 재시도 {message.get('attempt', 0)}/{message.get('max_retries', 0)}")
     elif subtype == "init":
-        ctx.log("worker", "모델 실행을 시작했습니다(읽기 전용 도구만)")
+        ctx.log("worker", "모델 실행을 시작했습니다")
 
 
 def usage_of(result: dict[str, Any]) -> dict[str, Any]:
@@ -250,8 +272,17 @@ def _detail(result: dict[str, Any] | None, stderr: str, ctx: StepContext) -> str
 
 
 async def run_claude(
-    ctx: StepContext, prompt: str, schema: dict[str, Any], skill: Path, model: str
+    ctx: StepContext,
+    prompt: str,
+    schema: dict[str, Any],
+    skill: Path,
+    model: str,
+    *,
+    tools: tuple[str, ...] = READ_ONLY_TOOLS,
+    sandbox: SandboxSession | None = None,
+    max_turns: int | None = None,
 ) -> ModelRun:
+    """읽기 전용(기본) 또는 `tools`로 고른 도구로 claude를 돌린다. `sandbox`가 있으면 그 안에서(설계 P1 4.2)."""
     executable = shutil.which(ctx.settings.claude_command, path=ctx.settings.child_path)
     if executable is None:
         return ModelRun(
@@ -264,7 +295,9 @@ async def run_claude(
             error=StepErrorCode.CLAUDE_TOO_OLD,
             detail=f"지금 {version_text(version)}, 필요 {version_text(MIN_CLAUDE_VERSION)} 이상",
         )
-    state = StreamState()
+    writes = tools != READ_ONLY_TOOLS
+    mode = WRITE_PERMISSION_MODE if writes else PERMISSION_MODE
+    state = StreamState(allowed=frozenset((*tools, STRUCTURED_OUTPUT)), permission_mode=mode)
     violated = asyncio.Event()
 
     def on_line(line: bytes | Oversize) -> None:
@@ -284,11 +317,13 @@ async def run_claude(
         log_message(ctx, message, state)
 
     try:
+        argv = [executable, *claude_arguments(model, schema, skill, tools, mode, max_turns)]
+        fixed = {**CLAUDE_FIXED_ENV, **(sandbox.env if sandbox is not None else {})}
         finished = await run_until_stopped(
             run_process(
-                [executable, *claude_arguments(model, schema, skill)],
+                sandbox.wrap(argv) if sandbox is not None else argv,
                 cwd=ctx.work_dir / "repo",
-                env=child_env(ctx.settings.child_path, CLAUDE_PASS_ENV, CLAUDE_FIXED_ENV),
+                env=child_env(ctx.settings.child_path, CLAUDE_PASS_ENV, fixed),
                 stdin=prompt.encode("utf-8"),
                 on_line=on_line,
                 group=ctx.processes,
@@ -296,7 +331,7 @@ async def run_claude(
             ),
             violated,
         )
-    except ProcessStartError:
+    except (ProcessStartError, SandboxUnavailable):
         return ModelRun(error=StepErrorCode.MODEL_NOT_CONFIGURED, detail="claude를 시작할 수 없습니다")
     if finished is None:
         ctx.log("worker", "허용되지 않은 도구 때문에 모델 실행을 멈췄습니다", is_error=True)

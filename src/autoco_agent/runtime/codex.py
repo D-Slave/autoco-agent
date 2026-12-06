@@ -29,8 +29,11 @@ from autoco_agent.runtime.process import (
     run_process,
     run_until_stopped,
 )
+from autoco_agent.runtime.sandbox import SandboxSession, SandboxUnavailable
 
 CODEX_PASS_ENV = ("CODEX_HOME", "OPENAI_API_KEY")
+# 구현 노드가 프록시로 허용하는 호스트(API 키·ChatGPT 로그인). 실제 Codex로 아직 확인하지 못했다(설계 P1 15.1)
+CODEX_HOSTS = ("api.openai.com", "chatgpt.com", "auth.openai.com")
 RESULT_LIMIT = 1024 * 1024
 
 
@@ -44,12 +47,14 @@ class CodexState:
     turns: int = 0
 
 
-def codex_arguments(repo: Path, schema_file: Path, result_file: Path, model: str) -> list[str]:
+def codex_arguments(
+    repo: Path, schema_file: Path, result_file: Path, model: str, write: bool = False
+) -> list[str]:
     args = [
         "exec",
         "--json",
         "--sandbox",
-        "read-only",
+        "workspace-write" if write else "read-only",
         "--skip-git-repo-check",
         "--ephemeral",
         "--output-schema",
@@ -122,8 +127,16 @@ def _read_result(path: Path) -> dict[str, Any] | None:
 
 
 async def run_codex(
-    ctx: StepContext, prompt: str, schema: dict[str, Any], skill: Path, model: str
+    ctx: StepContext,
+    prompt: str,
+    schema: dict[str, Any],
+    skill: Path,
+    model: str,
+    *,
+    write: bool = False,
+    sandbox: SandboxSession | None = None,
 ) -> ModelRun:
+    """읽기 전용(기본) 또는 `write`(작업 폴더 쓰기, Codex 자체 샌드박스 workspace-write). `sandbox`가 있으면 그 안에서."""
     executable = shutil.which(ctx.settings.codex_command, path=ctx.settings.child_path)
     if executable is None:
         return ModelRun(error=StepErrorCode.MODEL_NOT_CONFIGURED, detail="codex 실행 파일을 찾을 수 없습니다")
@@ -142,17 +155,17 @@ async def run_codex(
             event = json.loads(line)
             if isinstance(event, dict):
                 handle_event(ctx, event, state)
-        if state.changed_files:
+        if state.changed_files and not write:
             changed.set()
 
     full_prompt = skill.read_text(encoding="utf-8") + "\n\n---\n\n" + prompt
-    argv = [executable, *codex_arguments(ctx.work_dir / "repo", schema_file, result_file, model)]
+    argv = [executable, *codex_arguments(ctx.work_dir / "repo", schema_file, result_file, model, write)]
     try:
         finished = await run_until_stopped(
             run_process(
-                argv,
+                sandbox.wrap(argv) if sandbox is not None else argv,
                 cwd=ctx.work_dir / "repo",
-                env=child_env(ctx.settings.child_path, CODEX_PASS_ENV),
+                env=child_env(ctx.settings.child_path, CODEX_PASS_ENV, sandbox.env if sandbox else None),
                 stdin=full_prompt.encode("utf-8"),
                 on_line=on_line,
                 group=ctx.processes,
@@ -160,7 +173,7 @@ async def run_codex(
             ),
             changed,
         )
-    except ProcessStartError:
+    except (ProcessStartError, SandboxUnavailable):
         return ModelRun(error=StepErrorCode.MODEL_NOT_CONFIGURED, detail="codex를 시작할 수 없습니다")
     if finished is None:
         return ModelRun(

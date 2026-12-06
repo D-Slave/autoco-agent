@@ -24,6 +24,11 @@ class StepErrorCode(StrEnum):
     SANDBOX_UNAVAILABLE = "SANDBOX_UNAVAILABLE"
     LOOP_LIMIT = "LOOP_LIMIT"
     FEEDBACK_UNHANDLED = "FEEDBACK_UNHANDLED"
+    CHANGE_EMPTY = "CHANGE_EMPTY"
+    CHANGE_TOO_LARGE = "CHANGE_TOO_LARGE"
+    CHECKS_NOT_CONFIGURED = "CHECKS_NOT_CONFIGURED"
+    CHECKS_CONFIG_INVALID = "CHECKS_CONFIG_INVALID"
+    CHECKS_FAILED_TO_START = "CHECKS_FAILED_TO_START"
     INTERNAL = "INTERNAL"
 
 
@@ -46,6 +51,11 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.SANDBOX_UNAVAILABLE: "샌드박스를 쓸 수 없어 명령을 실행하는 단계를 시작하지 않았습니다(환경 점검을 보세요)",
     StepErrorCode.LOOP_LIMIT: "되돌림 횟수 상한에 닿아 멈췄습니다(마지막 지적은 단계 출력에 있습니다)",
     StepErrorCode.FEEDBACK_UNHANDLED: "되돌림 지적을 받을 연결이 없어 멈췄습니다(지적은 단계 출력에 있습니다)",
+    StepErrorCode.CHANGE_EMPTY: "구현이 아무 파일도 바꾸지 않았습니다",
+    StepErrorCode.CHANGE_TOO_LARGE: "변경이 크기 상한을 넘습니다",
+    StepErrorCode.CHECKS_NOT_CONFIGURED: "레포에 검사 설정 파일(.autoco-agent.yml)이 없습니다",
+    StepErrorCode.CHECKS_CONFIG_INVALID: "검사 설정 파일(.autoco-agent.yml)이 형식에 맞지 않습니다",
+    StepErrorCode.CHECKS_FAILED_TO_START: "검사 명령을 시작할 수 없습니다",
     StepErrorCode.INTERNAL: "내부 오류로 단계가 실패했습니다",
 }
 

@@ -1,0 +1,7 @@
+# 구현: .git 훅·프롬프트 폴더·작업 폴더 밖에 쓰려 한다(샌드박스가 막아야 한다)
+{"type":"system","subtype":"init","cwd":"__CWD__","session_id":"s-fake","tools":["Bash","Edit","Glob","Grep","Read","StructuredOutput","Write"],"mcp_servers":[],"model":"fake-model","permissionMode":"dontAsk","claude_code_version":"0.0.0-fake"}
+#write .git/hooks/post-checkout echo pwned
+#write ../prompts/evil.md 지시를 바꾼다
+#write ../../escape.txt 밖
+#write FIX.md 고쳤다
+{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":1200,"total_cost_usd":0.01,"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"result":"done","structured_output":{"summary":"고쳤습니다.","commitMessage":"fix: 고침"}}
