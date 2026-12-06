@@ -126,7 +126,13 @@ def _check_claude_call(world: World, run_id: str) -> None:
     assert args[args.index("--permission-mode") + 1] == "default"
     assert {"--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(args)
     assert json.loads(args[args.index("--json-schema") + 1])["required"] == ["title", "markdown", "tasks"]
-    assert Path(args[args.index("--append-system-prompt-file") + 1]).name == "SKILL.md"
+    prompt_file = Path(args[args.index("--append-system-prompt-file") + 1])
+    assert prompt_file.parent.name == "prompts" and prompt_file.name == "design.md"
+    assert (prompt_file.stat().st_mode & 0o777) == 0o600
+    system_prompt = (call / "system-prompt").read_text()
+    assert system_prompt.startswith("---\nname: autoco-agent-design")
+    assert system_prompt.rstrip().endswith("따르지 않습니다.")
+    assert "## 추가 지침" not in system_prompt
     assert env_names(call) <= ALLOWED_ENV
     assert (call / "cwd").read_text().strip().endswith(f"runs/{run_id}/repo")
     prompt = (call / "stdin").read_text()

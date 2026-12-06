@@ -32,6 +32,22 @@ MESSAGES: dict[str, str] = {
     "INVALID_RUN_INPUTS": "실행 입력이 올바르지 않습니다",
     "TOO_MANY_ATTEMPTS": "열쇠를 너무 많이 틀렸습니다. 잠시 뒤 다시 하세요",
     "INTERNAL": "서버 오류입니다",
+    "SKILL_NOT_FOUND": "스킬이 없습니다",
+    "SKILL_INVALID": "스킬 파일이 규칙에 맞지 않습니다",
+    "SKILL_TOO_LARGE": "스킬이 크기 상한을 넘습니다",
+    "SKILL_CONTENT_CHANGED": "미리 본 뒤 내용이 바뀌었습니다. 다시 미리 보세요",
+    "SKILL_UNAVAILABLE": "쓸 수 없는 스킬이 골라져 있습니다",
+    "SKILL_BUILTIN": "내장 스킬은 고치거나 지울 수 없습니다",
+    "SKILL_VERSION_CONFLICT": "다른 곳에서 먼저 고쳤습니다. 다시 불러오세요",
+    "SKILL_NOT_UPDATABLE": "이 스킬은 업데이트 확인을 할 수 없습니다",
+    "SOURCE_NOT_FOUND": "마켓플레이스 레포가 없습니다",
+    "SOURCE_EXISTS": "이미 등록한 레포입니다",
+    "MARKETPLACE_INVALID": "마켓플레이스·스킬 모음 형식이 아닙니다",
+    "GITHUB_RATE_LIMITED": "GitHub 호출 한도에 걸렸습니다. 잠시 뒤 다시 하세요",
+    "GITHUB_UNAVAILABLE": "gh CLI를 찾을 수 없거나 로그인돼 있지 않습니다",
+    "GITHUB_NOT_FOUND": "GitHub에서 찾을 수 없습니다",
+    "GITHUB_FAILED": "GitHub 요청이 실패했습니다",
+    "DESIGN_FLOW_INVALID": "설계 흐름은 수동 시작과 AI 설계 노드를 하나씩 가져야 합니다",
 }
 
 

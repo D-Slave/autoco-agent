@@ -27,10 +27,12 @@ pydantic_core==2.50.5
 Pygments==2.21.0
 pytest==9.2.0
 pytest-asyncio==1.5.0
+PyYAML==6.0.3
 ruff==0.17.6
 SQLAlchemy==2.1.9
 sqlmodel==0.0.50
 starlette==1.10.0
+types-PyYAML==6.0.12.20261113
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.54.0

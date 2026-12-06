@@ -1,0 +1,258 @@
+{
+ "portTypes": [],
+ "nodeTypes": [
+  {
+   "type": "ai.design",
+   "typeVersion": 1,
+   "title": "AI 설계",
+   "description": "이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true
+    },
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true
+    }
+   ],
+   "outputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 설계",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "description": "설계를 맡길 CLI(이 컴퓨터에 로그인된 것). Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있어 기본은 Claude",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string"
+     },
+     "extraInstructions": {
+      "default": "",
+      "description": "흐름 작성자의 추가 지시(설계 범위·문서 언어 등)",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": null,
+   "deprecated": true
+  },
+  {
+   "type": "ai.design",
+   "typeVersion": 2,
+   "title": "AI 설계",
+   "description": "이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true
+    },
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true
+    }
+   ],
+   "outputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 설계",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "description": "설계를 맡길 CLI(이 컴퓨터에 로그인된 것). Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있어 기본은 Claude",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string"
+     },
+     "skills": {
+      "default": [],
+      "description": "내장 기본 설계 뒤에 붙일 스킬(순서대로, 최대 8개). 외부 스킬은 모델 지시문이 된다",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "design",
+      "x-widget": "skill-picker"
+     },
+     "language": {
+      "default": "auto",
+      "description": "추가 지시 앞에 붙는 한 줄",
+      "enum": [
+       "auto",
+       "ko",
+       "en"
+      ],
+      "title": "문서 언어",
+      "type": "string",
+      "x-enum-titles": [
+       "자동",
+       "한국어",
+       "영어"
+      ],
+      "x-widget": "select"
+     },
+     "extraInstructions": {
+      "default": "",
+      "description": "흐름 작성자의 추가 지시(설계 범위·문서 언어 등)",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "design",
+   "deprecated": false
+  },
+  {
+   "type": "trigger.manual",
+   "typeVersion": 1,
+   "title": "수동 시작",
+   "description": "실행할 때 레포와 이슈 번호를 받아 이슈 제목·본문을 읽는다",
+   "category": "trigger",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true
+    }
+   ],
+   "permissions": [
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 120,
+   "retrySafe": true,
+   "trigger": true,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "수동 시작",
+    "properties": {
+     "defaultRepo": {
+      "default": "",
+      "description": "실행할 때 레포를 비워 두면 쓰는 owner/name",
+      "maxLength": 140,
+      "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$",
+      "title": "기본 레포",
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": {
+    "type": "object",
+    "title": "실행 입력",
+    "properties": {
+     "repo": {
+      "default": "",
+      "description": "owner/name (비우면 기본 레포)",
+      "maxLength": 140,
+      "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$",
+      "title": "레포",
+      "type": "string"
+     },
+     "issue": {
+      "maximum": 1000000000,
+      "minimum": 1,
+      "title": "이슈 번호",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "issue"
+    ],
+    "additionalProperties": false
+   },
+   "skillStage": null,
+   "deprecated": false
+  }
+ ]
+}

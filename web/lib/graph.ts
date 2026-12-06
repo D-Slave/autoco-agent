@@ -194,15 +194,15 @@ export function groupByCategory(types: NodeTypeSpec[]): { category: string; titl
 export const EXAMPLE_FLOW_NAME = "이슈 → 설계 → 승인 → 설계 PR";
 
 export function exampleGraph(): Graph {
-  const node = (id: string, type: string, x: number): GraphNode => ({ id, type, typeVersion: 1, params: {}, position: { x, y: 0 } });
+  const node = (id: string, type: string, x: number, typeVersion = 1): GraphNode => ({ id, type, typeVersion, params: {}, position: { x, y: 0 } });
   const edge = (a: string, ap: string, b: string, bp: string): GraphEdge => ({ from: { node: a, port: ap }, to: { node: b, port: bp } });
   return {
     nodes: [
       node("trigger", "trigger.manual", 0),
       node("clone", "github.clone", 260),
-      node("design", "ai.design", 520),
+      node("design", "ai.design", 520, 2),
       node("approve", "human.approval", 780),
-      node("pr", "github.pr", 1040),
+      node("pr", "github.pr", 1040, 2),
     ],
     edges: [
       edge("trigger", "issue", "clone", "issue"),

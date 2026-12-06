@@ -1,6 +1,6 @@
 # 설계 페이지와 스킬 라이브러리 설계 (2026-12-06)
 
-> 상태: **승인(2026-12-06), 구현 중**. 방향은 `docs/vision.md`, 바탕은 `docs/specs/2026-12-06-p0.md`(P0 구현 완료).
+> 상태: **승인(2026-12-06), 구현 완료(2026-12-07)**(태스크 1~5, API 계약은 `docs/specs/2026-12-06-design-page-api.md`, 구현 중 바뀐 점은 12·13장). 방향은 `docs/vision.md`, 바탕은 `docs/specs/2026-12-06-p0.md`(P0 구현 완료).
 > 끝나는 기준: **상단 "설계" 메뉴에서 이슈를 넣고, 스킬(내장·내 파일·내 Claude 스킬·GitHub·마켓플레이스 레포에서 들여온 것)을 골라 설계를 돌리고, 결과를 설계 기록에서 본다.** 스킬은 이번엔 설계 단계에만 쓰지만, 구현·테스트 단계에도 같은 화면과 데이터로 넓힐 수 있게 만든다.
 
 ## 1. 결정 요약
@@ -144,7 +144,7 @@ autoco-agent   흐름  실행  설계  환경 점검
 | `GET /api/design/runs` | 설계 기록(실행 + 설계 제목 + 쓴 스킬 이름) |
 
 - 오류 코드 추가: `SKILL_NOT_FOUND`, `SKILL_INVALID`(고정 문구 + 규칙 이름), `SKILL_TOO_LARGE`, `SKILL_CONTENT_CHANGED`, `SKILL_UNAVAILABLE`, `SKILL_BUILTIN`, `SKILL_VERSION_CONFLICT`, `GITHUB_RATE_LIMITED`, `GITHUB_UNAVAILABLE`(gh 없음·로그인 안 됨), `MARKETPLACE_INVALID`, `DESIGN_FLOW_INVALID`(트리거·설계 노드가 하나씩이 아님).
-- 쓰기 요청은 P0와 같이 세션 + CSRF + Origin. 자세한 계약은 구현 때 `docs/specs/2026-12-06-p0-api.md`에 장을 더한다.
+- 쓰기 요청은 P0와 같이 세션 + CSRF + Origin. 자세한 계약(요청·응답 JSON 모양)은 `docs/specs/2026-12-06-design-page-api.md`.
 
 ## 7. 구현·테스트 단계로 넓힐 때(이번엔 구조만)
 - 노드 선언에 `skill_stage`(`design`·`implement`·`test`, 없으면 스킬 칸 없음)를 둔다. 스킬 칸·선택 UI·고정·합치기는 노드 종류와 상관없이 같은 코드.
@@ -178,6 +178,43 @@ autoco-agent   흐름  실행  설계  환경 점검
 3. **적용**: `ai.design` v2(`skills`), 실행 때 고정(`run_skills`), 프롬프트 합치기, `POST/GET /api/design/runs`, 설계 기본값, `github.pr` 문서 경로 틀.
 4. **화면**: 상단 "설계" 메뉴와 하위 4개, 스킬 목록·상세·추가 창(탭 4개), 새 설계, 설계 기록, 기본값, 흐름 편집의 스킬 선택 칸.
 5. **E2E·문서**: E2E 시나리오, API 계약 장 추가, README·`SECURITY.md`(외부 스킬 위협) 갱신.
+
+## 12. 구현 중 바뀐 점(2026-12-06, 백엔드 태스크 1~3)
+- **API 계약 문서**: P0 계약에 장을 더하는 대신 새 문서 `docs/specs/2026-12-06-design-page-api.md`로 냈다(P0 계약에서 링크).
+- **문서 언어는 `ai.design` 속성**: 2.5의 "추가 지시 앞에 붙는 한 줄"을 화면이 글로 붙이지 않고 `ai.design` v2 속성 `language`(`auto`·`ko`·`en`)로 두었다.
+  서버가 프롬프트의 추가 지시 앞에 한 줄을 넣는다. "같은 설정으로 다시"가 추가 지시를 겹쳐 붙이지 않게 하려는 것.
+- **옛 버전 노드**: `ai.design`·`github.pr` v1을 지우지 않고 `deprecated` 정의로 남겼다(지난 흐름·실행이 그대로 돈다, `GET /api/node-types`의 `deprecated: true`).
+  저장된 흐름을 자동으로 고치지는 않는다. 새 설계는 실행 사본에서 두 노드를 v2로 올린다. 예제 흐름은 처음부터 v2로 넣는다.
+- **`github.pr` v2**: 문서 경로 틀 `docPath`를 속성으로 더했다(2.5 규칙 그대로, 날짜는 UTC).
+- **데이터**: `skills.source_key`(같은 출처 찾기: `GITHUB:<소문자 레포>:<경로>`·`LOCAL_CLAUDE:<이름>`)를 더했다. `run_skills`의 순서 칸 이름은 `order` 대신
+  `position`(예약어 피함), 출처 종류는 `source_json` 안의 `kind`로 둔다.
+- **오류 코드 추가**: `SKILL_NOT_UPDATABLE`(409), `SOURCE_NOT_FOUND`(404), `SOURCE_EXISTS`(409), `GITHUB_NOT_FOUND`(404), `GITHUB_FAILED`(502).
+  기본값 저장 충돌은 P0 `VERSION_CONFLICT`. `SKILL_UNAVAILABLE`의 이유는 `MISSING`·`DISABLED`·`STAGE`·`UNTRUSTED`.
+- **들여오기 세부**: 미리 보기에 선택 `ref`(40자 SHA)를 더해 마켓플레이스 목록의 커밋으로 고정한다. 설치에 선택 `sourceId`·`plugin`을 주면 `MARKETPLACE` 스킬이 된다.
+  같은 레포·경로를 다시 설치하면 새 스킬 대신 기존 스킬을 바꾼다(200, `updated: true`, 신뢰 다시 끔). 레포 안 `SKILL.md` 경로는 숨김 폴더(`.claude/skills/...`)를 허용한다
+  (4.1의 숨김 금지는 스킬 폴더 안 파일에만). 폴더 안 하위 폴더는 경로 4단계·목록 호출 10번까지 받는다. 64KB를 넘는 `.md`는 건너뛰지 않고 `SKILL_TOO_LARGE`.
+- **올리기**: 모든 경로가 같은 첫 폴더 아래면 그 폴더를 떼고 이름 후보로 쓴다. `.md`가 아닌 파일은 `skipped`로만 돌려준다.
+- **마켓플레이스**: `metadata.pluginRoot`를 지원한다. 플러그인 항목의 사용자 지정 스킬 경로(`skills` 칸)는 읽지 않고 표준 배치만 찾는다. 다른 레포를 가리키는 플러그인은
+  한 번에 10개 레포까지(읽으려고 시도한 레포를 세며, 못 읽은 레포도 센다. 넘으면 `LIMIT`). 같은 레포를 가리키는 `github` 소스도 `ref`·`sha` 고정을 따른다.
+  업데이트 확인은 저장한 `ref`(없으면 기본 브랜치) 머리 기준이다. 마켓플레이스에서 설치하면 그 플러그인의 고정값(`sha`, 없으면 `ref`)을 스킬의 `ref`로 저장하므로
+  `sha`로 고정한 플러그인은 그 커밋에 머문다(마켓플레이스 목록을 새로 읽고 다시 설치해야 바뀐다). 검색으로 넣은 스킬을 마켓플레이스에서 다시 설치하면 출처 종류가 `MARKETPLACE`로 바뀐다.
+  마켓플레이스 레포는 대소문자만 다른 이름으로 두 번 등록하지 않는다.
+- **설계 PR**: `docPath`가 레포의 파일·폴더와 겹치면(중간 조각이 파일이거나 끝이 폴더) 설계 PR 단계는 `INVALID_INPUT`으로 실패한다.
+- **GitHub 호출**: `gh api --include --method GET`으로 상태·헤더를 읽어 한도(`x-ratelimit-*`·`retry-after`)를 `retryAt`으로 알린다. 호출마다 30초 제한. 검색은 10쪽까지.
+- **적용**: 내장 스킬 id가 `skills`에 있어도 고정 때 건너뛴다(늘 맨 앞). "실행 한 번에 붙는 추가 스킬 합계 256KB"는 실행의 모든 노드를 합쳐 센다(`SKILL_TOO_LARGE`, `rule: RUN_SIZE`).
+  고정 규칙은 추가 스킬이 없어도 늘 맨 끝에 붙는다(v1 노드 포함). 프롬프트 파일은 실행 작업 폴더 `prompts/<노드 id>.md`(600).
+- **신뢰**: `trustedStages`는 `implement`·`test`만, `stages`의 부분집합. `stages`에서 빠진 단계의 신뢰는 함께 꺼진다. 노드 선언에 `executes_commands`(명령 실행 노드) 칸을 두었다(지금은 없음).
+- **의존성**: 머리말 읽기에 `PyYAML==6.0.3`(실행), 타입 검사에 `types-PyYAML`(개발)을 더했다.
+
+## 13. 구현 중 바뀐 점(2026-12-07, 화면·E2E 태스크 4~5)
+- **"같은 설정으로 다시"**: 화면 주소 `/design/new/?rerun=<실행 id>`. 설계 기록 응답 대신 `GET /api/runs/{id}`의 실행 사본 그래프에서 `ai.design` 속성·실행 입력을 읽어 채운다.
+  지금 쓸 수 없는 스킬(지워짐·꺼짐·설계 단계 아님)은 빼고 그 수를 알린다.
+- **설계 흐름 목록**: 흐름 목록 API에 그래프가 없어 화면이 흐름을 하나씩(최대 100개) 받아 `trigger.manual`·`ai.design`이 하나씩인 것만 고른다.
+- **문서 언어**: 새 설계·기본값 모두 `ai.design` v2 속성 스키마(실행기·모델·문서 언어·추가 지시)로 칸을 그린다. 추가 지시의 처음 값은 고른 흐름 노드의 값.
+- **흐름 편집**: 속성 스키마의 `x-widget: "skill-picker"` 목록 칸을 스킬 칸으로 그린다(다른 칸을 고쳐도 스킬 값이 지워지지 않게 함께 저장). 팔레트는 `deprecated` 노드를 뺀다.
+- **단계·신뢰**: 7장대로 화면은 "설계" 단계만 보인다. `trustedStages` 신뢰 켜기 화면은 구현·테스트 노드가 생길 때 만든다(API는 있음).
+- **파일 올리기**: 화면은 `.md`만 글(FileReader, UTF-8)로 읽어 보내고, 그 밖의 파일·숨김 파일은 읽지 않고 "받지 않음"으로만 보인다(서버의 `skipped`와 합쳐 보임). "폴더째 고르기"는 `webkitdirectory`.
+- **E2E**: `e2e/make_world.py`가 가짜 `gh api` 응답(검색·레포 정보·머리 커밋·폴더 내용)을 두고, `e2e/tests/design.spec.ts`가 9장 시나리오를 돈다.
 
 ## 참고
 - Claude Code 플러그인 마켓플레이스 형식: https://code.claude.com/docs/en/plugin-marketplaces

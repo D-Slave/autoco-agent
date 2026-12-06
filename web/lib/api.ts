@@ -1,8 +1,8 @@
-// 같은 출처 API 호출. 쓰기 요청(POST·PUT·DELETE)은 X-CSRF-Token을 붙인다(계약 0.2).
+// 같은 출처 API 호출. 쓰기 요청(POST·PUT·PATCH·DELETE)은 X-CSRF-Token을 붙인다(계약 0.2).
 
 export const CSRF_HEADER = "X-CSRF-Token";
 
-export type Method = "GET" | "POST" | "PUT" | "DELETE";
+export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /** 서버 오류 응답(계약 0.1). `extra`에는 코드별로 더 붙는 칸(currentVersion·fields·issues)이 있다. */
 export class ApiError extends Error {
@@ -110,6 +110,10 @@ export class ApiClient {
 
   put<T>(path: string, body: unknown): Promise<T> {
     return this.request<T>("PUT", path, body);
+  }
+
+  patch<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>("PATCH", path, body);
   }
 
   delete(path: string): Promise<void> {

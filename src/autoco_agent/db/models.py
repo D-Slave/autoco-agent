@@ -82,3 +82,70 @@ class MetaRow(SQLModel, table=True):
 
     key: str = Field(primary_key=True, max_length=64)
     value: str = Field(max_length=200)
+
+
+class SkillRow(SQLModel, table=True):
+    __tablename__ = "skills"
+
+    id: str = Field(primary_key=True, max_length=32)
+    name: str = Field(max_length=64)
+    description: str = Field(default="", max_length=500)
+    # BUILTIN·UPLOAD·LOCAL_CLAUDE·GITHUB·MARKETPLACE
+    source_kind: str = Field(index=True, max_length=20)
+    source_json: str = Field(sa_column=Column(Text, nullable=False))
+    # 같은 출처를 다시 들여오면 업데이트로 보내기 위한 열쇠(예: GITHUB:owner/repo:path). 없으면 None
+    source_key: str | None = Field(default=None, index=True, max_length=400)
+    license: str | None = Field(default=None, max_length=100)
+    stages_json: str = Field(sa_column=Column(Text, nullable=False))
+    trusted_stages_json: str = Field(sa_column=Column(Text, nullable=False))
+    content_hash: str = Field(max_length=64)
+    enabled: bool = True
+    version: int = 1
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class SkillFileRow(SQLModel, table=True):
+    __tablename__ = "skill_files"
+
+    skill_id: str = Field(primary_key=True, max_length=32, foreign_key="skills.id", ondelete="CASCADE")
+    path: str = Field(primary_key=True, max_length=200)
+    content: str = Field(sa_column=Column(Text, nullable=False))
+    size: int
+
+
+class SkillSourceRow(SQLModel, table=True):
+    __tablename__ = "skill_sources"
+
+    id: str = Field(primary_key=True, max_length=32)
+    repo: str = Field(max_length=140, unique=True)
+    name: str = Field(default="", max_length=100)
+    index_json: str = Field(sa_column=Column(Text, nullable=False))
+    fetched_at: datetime | None = None
+    fetched_commit: str | None = Field(default=None, max_length=40)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class SettingRow(SQLModel, table=True):
+    __tablename__ = "settings"
+
+    key: str = Field(primary_key=True, max_length=64)
+    value_json: str = Field(sa_column=Column(Text, nullable=False))
+    version: int = 1
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class RunSkillRow(SQLModel, table=True):
+    """실행 때 고정한 스킬 사본. 스킬을 지워도 남도록 skills에 FK를 두지 않는다."""
+
+    __tablename__ = "run_skills"
+
+    run_id: str = Field(primary_key=True, max_length=32)
+    node_id: str = Field(primary_key=True, max_length=64)
+    position: int = Field(primary_key=True)
+    skill_id: str = Field(max_length=32)
+    name: str = Field(max_length=64)
+    # 출처 종류(kind)와 레포·경로·커밋 등
+    source_json: str = Field(sa_column=Column(Text, nullable=False))
+    content_hash: str = Field(max_length=64)
+    files_json: str = Field(sa_column=Column(Text, nullable=False))

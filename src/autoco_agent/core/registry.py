@@ -60,6 +60,12 @@ class NodeSpec:
     human: bool = False
     # 트리거만: 실행 시작 때 받는 입력의 모델
     run_inputs_model: ParamsModel | None = None
+    # 스킬을 붙이는 단계(design·implement·test). None이면 스킬 칸 없음
+    skill_stage: str | None = None
+    # 명령을 실행하는 노드(외부 스킬은 단계별 신뢰가 있어야 고를 수 있다, WRITE_REPO와 같게)
+    executes_commands: bool = False
+    # 옛 버전(지난 흐름·실행을 읽으려고 남김). 팔레트에는 보이지 않는다
+    deprecated: bool = False
 
     def input(self, name: str) -> Port | None:
         return next((p for p in self.inputs if p.name == name), None)

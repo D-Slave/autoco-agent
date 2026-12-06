@@ -1,6 +1,8 @@
 #!/bin/sh
 # 가짜 gh(테스트 전용, 실제 GitHub를 부르지 않는다). DIR = 이 스크립트 폴더.
 # auth token: DIR/token 내용(없으면 실패), issue view: DIR/issue.json, pr create: PR 주소 출력.
+# api --include ... <경로>: DIR/api/<경로에서 ?뒤를 떼고 /를 __로 바꾼 이름> 파일(상태 줄·헤더·본문 그대로)을 출력한다.
+#   첫 줄이 HTTP 2xx가 아니면 종료 코드 1. 파일이 없으면 404 응답.
 # GH_TOKEN이 필요한 명령은 환경변수로 받았는지 확인한다. 호출 기록: DIR/calls/<n>/{args,env-names,stdin}
 set -u
 dir=$(cd "$(dirname "$0")" && pwd -P)
@@ -19,6 +21,18 @@ expected=$(cat "$dir/token" 2>/dev/null)
 [ -n "${GH_TOKEN:-}" ] && [ "${GH_TOKEN}" = "$expected" ] || { echo "fake-gh: missing GH_TOKEN" >&2; exit 4; }
 case "${1:-} ${2:-}" in
   "issue view") cat "$dir/issue.json" ;;
+  "api "*)
+    path=
+    for a in "$@"; do path=$a; done
+    name=$(printf '%s' "${path%%\?*}" | sed 's|/|__|g')
+    file="$dir/api/$name"
+    if [ -f "$file" ]; then
+      cat "$file"
+      head -n 1 "$file" | grep -q '^HTTP/[0-9.]* 2' && exit 0
+      exit 1
+    fi
+    printf 'HTTP/2.0 404 Not Found\nContent-Type: application/json\n\n{"message": "Not Found"}\n'
+    exit 1 ;;
   "pr create")
     cat > "$call/stdin"
     repo=

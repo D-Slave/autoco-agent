@@ -8,14 +8,25 @@ from pydantic import ValidationError
 from autoco_agent.core.validation import validate_graph
 from autoco_agent.nodes import build_registry
 from autoco_agent.nodes.common import SpecValue, tag, valid_repo
+from autoco_agent.nodes.github_pr import DocPathConflict, design_document, safe_target, write_doc
 from autoco_agent.nodes.github_pr import Params as PrParams
-from autoco_agent.nodes.github_pr import design_document, safe_target
 from autoco_agent.nodes.trigger_manual import RunInputs
 from autoco_agent.seed import example_graph
 
 
 def test_example_graph_is_valid() -> None:
     assert validate_graph(example_graph(), build_registry()) == []
+
+
+def test_write_doc_reports_path_conflicts(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text("x")
+    (tmp_path / "folder.md").mkdir()
+    with pytest.raises(DocPathConflict):
+        write_doc(tmp_path / "README.md" / "12.md", "doc")
+    with pytest.raises(DocPathConflict):
+        write_doc(tmp_path / "folder.md", "doc")
+    write_doc(tmp_path / "docs" / "specs" / "12.md", "doc")
+    assert (tmp_path / "docs" / "specs" / "12.md").read_text() == "doc"
 
 
 @pytest.mark.parametrize("repo", ["octo/hello", "a-b/c.d_e", "o/x.y"])

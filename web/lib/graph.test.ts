@@ -51,15 +51,23 @@ const TYPES = [
     paramsSchema: { type: "object", properties: { defaultRepo: { type: "string", default: "" } }, required: [] },
   }),
   spec("github.clone", "github", [port("issue", "issue")], [port("repo", "repo")]),
-  spec("ai.design", "ai", [port("issue", "issue"), port("repo", "repo")], [port("spec", "spec")]),
+  spec("ai.design", "ai", [port("issue", "issue"), port("repo", "repo")], [port("spec", "spec")], { typeVersion: 2 }),
   spec("human.approval", "human", [port("spec", "spec")], [port("approval", "approval")], { human: true }),
-  spec("github.pr", "github", [port("repo", "repo"), port("spec", "spec"), port("approval", "approval")], [port("pr", "pr")]),
+  spec("github.pr", "github", [port("repo", "repo"), port("spec", "spec"), port("approval", "approval")], [port("pr", "pr")], {
+    typeVersion: 2,
+  }),
 ];
 const INDEX = indexNodeTypes(TYPES);
 
 function graphOf(...nodes: [string, string][]): Graph {
   return {
-    nodes: nodes.map(([id, type]) => ({ id, type, typeVersion: 1, params: {}, position: { x: 0, y: 0 } })),
+    nodes: nodes.map(([id, type]) => ({
+      id,
+      type,
+      typeVersion: TYPES.find((t) => t.type === type)?.typeVersion ?? 1,
+      params: {},
+      position: { x: 0, y: 0 },
+    })),
     edges: [],
   };
 }
@@ -151,5 +159,16 @@ describe("graph edits", () => {
       const without: Graph = { ...graph, edges: graph.edges.filter((e) => e !== edge) };
       expect(connect(without, edge.from.node, edge.from.port, edge.to.node, edge.to.port).ok).toBe(true);
     }
+  });
+
+  it("example graph uses the same node versions as the server seed (design and PR at v2)", () => {
+    const versions = Object.fromEntries(exampleGraph().nodes.map((n) => [n.type, n.typeVersion]));
+    expect(versions).toEqual({
+      "trigger.manual": 1,
+      "github.clone": 1,
+      "ai.design": 2,
+      "human.approval": 1,
+      "github.pr": 2,
+    });
   });
 });

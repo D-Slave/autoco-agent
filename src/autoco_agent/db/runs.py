@@ -11,15 +11,24 @@ from sqlmodel import Session, col, select
 
 from autoco_agent.core.graph import Graph
 from autoco_agent.core.run_state import TERMINAL_RUN, RunStatus, StepStatus
+from autoco_agent.core.skills import FrozenSkill
 from autoco_agent.db.flows import new_id
 from autoco_agent.db.models import RunEventRow, RunRow, StepRow
+from autoco_agent.db.skills import run_skill_rows
 
 ACTIVE_RUN = (RunStatus.QUEUED.value, RunStatus.RUNNING.value, RunStatus.WAITING_HUMAN.value)
 
 
 def create_run(
-    db: Engine, flow_id: str, flow_name: str, flow_version: int, graph: Graph, inputs: dict[str, Any]
+    db: Engine,
+    flow_id: str,
+    flow_name: str,
+    flow_version: int,
+    graph: Graph,
+    inputs: dict[str, Any],
+    skills: dict[str, list[FrozenSkill]] | None = None,
 ) -> tuple[RunRow, list[StepRow]]:
+    """실행·단계와 (있으면) 고정한 스킬 사본을 한 트랜잭션으로 넣는다."""
     run = RunRow(
         id=new_id(),
         flow_id=flow_id,
@@ -41,9 +50,13 @@ def create_run(
         )
         for index, node in enumerate(graph.nodes)
     ]
+    frozen = [
+        row for node_id, items in (skills or {}).items() for row in run_skill_rows(run.id, node_id, items)
+    ]
     with Session(db, expire_on_commit=False) as session:
         session.add(run)
         session.add_all(steps)
+        session.add_all(frozen)
         session.commit()
     return run, steps
 
@@ -143,3 +156,24 @@ def finished_before(db: Engine, cutoff: datetime) -> list[RunRow]:
     )
     with Session(db) as session:
         return list(session.exec(statement))
+
+
+def runs_with_node_type(db: Engine, node_type: str, limit: int) -> list[RunRow]:
+    """그 종류의 단계가 있는 실행(만든 시각 최근 순)."""
+    having = select(StepRow.run_id).where(col(StepRow.node_type) == node_type)
+    statement = (
+        select(RunRow).where(col(RunRow.id).in_(having)).order_by(col(RunRow.created_at).desc()).limit(limit)
+    )
+    with Session(db) as session:
+        return list(session.exec(statement))
+
+
+def steps_of_runs(db: Engine, run_ids: list[str]) -> dict[str, list[StepRow]]:
+    if not run_ids:
+        return {}
+    statement = select(StepRow).where(col(StepRow.run_id).in_(run_ids)).order_by(col(StepRow.position))
+    grouped: dict[str, list[StepRow]] = {run_id: [] for run_id in run_ids}
+    with Session(db) as session:
+        for step in session.exec(statement):
+            grouped[step.run_id].append(step)
+    return grouped

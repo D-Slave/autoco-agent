@@ -9,6 +9,7 @@ from typing import Any
 
 from autoco_agent.config import Settings
 from autoco_agent.core.permissions import Permission
+from autoco_agent.core.skills import FrozenSkill
 from autoco_agent.runtime.process import ProcessGroup
 from autoco_agent.runtime.scrub import Scrubber
 
@@ -26,6 +27,8 @@ class StepContext:
     permissions: frozenset[Permission]
     _sink: LogSink
     processes: ProcessGroup = field(default_factory=ProcessGroup)
+    # 실행 때 고정한 이 노드의 추가 스킬(run_skills 사본, 순서대로)
+    skills: tuple[FrozenSkill, ...] = ()
     scrubber: Scrubber = field(init=False)
 
     def __post_init__(self) -> None:
