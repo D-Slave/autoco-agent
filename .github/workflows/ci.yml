@@ -159,6 +159,14 @@ jobs:
       - name: Install Playwright Chromium
         working-directory: e2e
         run: pnpm exec playwright install --with-deps chromium
+      - name: Hide the runner's real gh
+        # E2E는 시스템 폴더에 진짜 gh·claude·codex가 있으면 시작하지 않는다(가짜 CLI만 쓰는지 확인). Ubuntu 러너엔 /usr/bin/gh가 있다
+        run: |
+          for tool in gh claude codex; do
+            for dir in /usr/bin /bin /usr/sbin /sbin; do
+              if [ -e "$dir/$tool" ]; then sudo mv "$dir/$tool" "$dir/$tool.hidden-for-e2e"; fi
+            done
+          done
       - name: E2E
         working-directory: e2e
         run: pnpm test:e2e

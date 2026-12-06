@@ -152,3 +152,23 @@ def test_hints_name_the_linux_fix(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     assert "AppArmor" in sandbox._hint("bubblewrap")
     monkeypatch.setattr(sandbox, "apparmor_restricts_userns", lambda: False)
     assert "AppArmor" not in sandbox._hint("bubblewrap")
+
+
+async def test_linux_proxy_socket_stays_short_under_deep_work_dirs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 실제 작업 폴더(runs/<실행 id>/steps/<단계 id>/sandbox/)는 유닉스 소켓 경로 상한(108바이트)을 넘기 쉽다
+    monkeypatch.setattr(sandbox, "sandbox_kind", lambda: "bubblewrap")
+    deep = tmp_path / ("r" * 32) / "steps" / ("s" * 32)
+    work = tmp_path / "work"
+    work.mkdir()
+    async with sandbox_session(
+        work_dir=work, step_tmp=deep, home=tmp_path, data_dir=tmp_path, allowed_hosts=["example.com"]
+    ) as session:
+        route = session.policy.proxy
+        assert route is not None and route.unix_path is not None
+        assert route.unix_path.exists()
+        assert len(os.fsencode(route.unix_path)) <= sandbox.UNIX_PATH_MAX
+        assert (route.unix_path.parent.stat().st_mode & 0o777) == 0o700
+        folder = route.unix_path.parent
+    assert not folder.exists()
