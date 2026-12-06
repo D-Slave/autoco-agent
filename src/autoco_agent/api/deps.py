@@ -13,6 +13,7 @@ from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.runtime.environment import EnvironmentProbe
 from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.executor import Executor
+from autoco_agent.runtime.github_api import RepoInfoCache
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Services:
     executor: Executor
     environment: EnvironmentProbe
     limiter: AttemptLimiter = field(default_factory=AttemptLimiter)
+    repo_cache: RepoInfoCache = field(default_factory=RepoInfoCache)
 
 
 def services_of(request: Request) -> Services:

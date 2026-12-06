@@ -139,6 +139,35 @@ class GitHub:
             raise GitHubError("github", self.ctx.scrubber.head(out.stderr.strip() or out.text, 500))
         return out
 
+    async def gh_capture(self, args: list[str], max_bytes: int) -> CommandOutput:
+        """종료 코드와 상관없이 stdout 줄을 모두(합계 max_bytes까지) 돌려준다. 넘으면 GitHubError("github")."""
+        gh = self._executable(self.ctx.settings.gh_command, "github")
+        env = self._gh_env({"GH_TOKEN": await self.token()})
+        lines: list[str] = []
+        state = {"bytes": 0, "over": False}
+
+        def on_line(line: bytes | Oversize) -> None:
+            if isinstance(line, Oversize) or state["bytes"] + len(line) > max_bytes:
+                state["over"] = True
+                return
+            state["bytes"] += len(line) + 1
+            lines.append(line.decode("utf-8", "replace"))
+
+        try:
+            result = await run_process(
+                [gh, *args],
+                cwd=self.ctx.work_dir,
+                env=env,
+                on_line=on_line,
+                group=self.ctx.processes,
+                kill_grace=self.ctx.settings.kill_grace_seconds,
+            )
+        except ProcessStartError:
+            raise GitHubError("not_configured", "gh를 시작할 수 없습니다") from None
+        if state["over"]:
+            raise GitHubError("github", "gh 출력이 너무 큽니다")
+        return CommandOutput(result.exit_code, lines, result.stderr)
+
     async def gh_json(self, args: list[str]) -> Any:
         out = await self.gh(args)
         try:

@@ -15,6 +15,8 @@ from autoco_agent.api import (
     routes_node_types,
     routes_runs,
     routes_session,
+    routes_skill_sources,
+    routes_skills,
 )
 from autoco_agent.api.deps import Services
 from autoco_agent.api.errors import ApiError, install_error_handlers
@@ -94,6 +96,8 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
         routes_flows.router,
         routes_runs.router,
         routes_environment.router,
+        routes_skills.router,
+        routes_skill_sources.router,
         _api_not_found(),
         static_router(),
     ):
