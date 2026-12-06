@@ -161,6 +161,8 @@ class GitHub:
                 on_line=on_line,
                 group=self.ctx.processes,
                 kill_grace=self.ctx.settings.kill_grace_seconds,
+                # gh api는 TTY가 아니면 JSON을 한 줄로 내므로 한 줄 상한도 합계 상한과 같게 둔다
+                max_line=max_bytes,
             )
         except ProcessStartError:
             raise GitHubError("not_configured", "gh를 시작할 수 없습니다") from None

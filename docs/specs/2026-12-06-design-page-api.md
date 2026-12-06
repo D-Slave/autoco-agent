@@ -178,12 +178,14 @@ GitHub는 서버가 사용자의 `gh` 로그인으로 `api.github.com`(또는 �
 ### `POST /api/skills/github/install`
 - 요청: `{ "repo": "octo/skills", "path": "skills/api-check/SKILL.md", "commitSha": "<미리 보기의 값>", "contentHash": "<미리 보기의 값>", "stages": ["design"], "sourceId": null, "plugin": null }`
   - 마켓플레이스에서 고른 스킬이면 `sourceId`(마켓플레이스 id)와 `plugin`(플러그인 이름)을 넣는다 → `sourceKind: "MARKETPLACE"`.
+    그 플러그인이 `marketplace.json`에서 고정한 값(`sha`, 없으면 `ref`)을 `source.ref`로 저장한다(업데이트 확인이 따른다).
+    이미 검색으로 설치한 같은 레포·경로를 마켓플레이스에서 설치하면 출처 종류가 `MARKETPLACE`로 바뀐다.
 - 서버가 그 커밋으로 다시 받아 해시가 다르면 409 `SKILL_CONTENT_CHANGED`(아무것도 저장하지 않는다). 늘 **미리 보기에서 본 그 내용**만 저장한다.
 - 201: `SaveResult`(새 스킬) · 200: `SaveResult`(`updated: true`, 같은 레포·경로가 이미 있어 내용을 바꿈, 신뢰는 꺼진다)
 - 오류: 404 `SOURCE_NOT_FOUND`, 409 `SKILL_CONTENT_CHANGED`, 422 `INVALID_REQUEST`·`SKILL_INVALID`·`SKILL_TOO_LARGE`, 404 `GITHUB_NOT_FOUND`, 429·503·502
 
 ### `POST /api/skills/{id}/check-update`
-GitHub·마켓플레이스 스킬만. 저장한 `ref`(없으면 기본 브랜치)의 지금 머리 커밋으로 받아 비교한다. 본문 없음.
+GitHub·마켓플레이스 스킬만. 저장한 `ref`(없으면 기본 브랜치)의 지금 머리 커밋으로 받아 비교한다(`ref`가 커밋 SHA면 그 커밋이라 바뀌지 않는다). 본문 없음.
 - 200:
 ```json
 {

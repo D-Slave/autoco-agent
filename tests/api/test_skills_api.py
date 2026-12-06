@@ -482,6 +482,88 @@ def test_collection_repo_and_invalid_marketplace(api: TestClient, world: World) 
     assert api.post("/api/skill-sources", json={"repo": "not a repo"}).status_code == 422
 
 
+SHA3 = "3" * 40
+
+
+def serve_pinned_market(world: World) -> None:
+    market = {
+        "name": "pins",
+        "plugins": [
+            {"name": "pinned", "source": {"source": "github", "repo": "octo/skills", "sha": SHA2}},
+            {"name": "self", "source": {"source": "github", "repo": "octo/market", "ref": "v1"}},
+        ],
+    }
+    gh.repo_info(world.bin, "octo/market")
+    gh.head(world.bin, "octo/market", "main", SHA1)
+    gh.head(world.bin, "octo/market", "v1", SHA3)
+    gh.file_json(world.bin, "octo/market", ".claude-plugin/marketplace.json", json.dumps(market))
+    gh.tree(world.bin, "octo/market", SHA3, ["skills/self-skill/SKILL.md"])
+    gh.repo_info(world.bin, "octo/skills")
+    gh.head(world.bin, "octo/skills", "main", SHA1)  # 기본 브랜치는 고정과 다른 커밋
+    gh.head(world.bin, "octo/skills", SHA2, SHA2)
+    gh.tree(world.bin, "octo/skills", SHA2, ["skills/api-check/SKILL.md"])
+    gh.skill_folder(world.bin, "octo/skills", "skills/api-check", {"SKILL.md": SKILL_MD})
+
+
+def test_marketplace_pins_follow_plugin_and_reinstall_changes_kind(api: TestClient, world: World) -> None:
+    serve_pinned_market(world)
+    source = api.post("/api/skill-sources", json={"repo": "octo/market"}).json()
+    # 대소문자만 다른 같은 레포는 다시 등록하지 않는다
+    again = api.post("/api/skill-sources", json={"repo": "OCTO/Market"})
+    assert (again.status_code, error(again)["code"]) == (409, "SOURCE_EXISTS")
+    listed = api.get(f"/api/skill-sources/{source['id']}/skills").json()
+    # 같은 레포를 가리키는 플러그인도 ref 고정을 따른다
+    assert {s["plugin"]: s["commitSha"] for s in listed["skills"]} == {"pinned": SHA2, "self": SHA3}
+
+    # 검색으로 먼저 넣은 스킬(GITHUB)을 마켓플레이스에서 다시 설치하면 출처 종류·고정값이 바뀐다
+    preview = api.get(
+        "/api/skills/github/preview",
+        params={"repo": "octo/skills", "path": "skills/api-check/SKILL.md", "ref": SHA2},
+    ).json()
+    body = {
+        "repo": "octo/skills",
+        "path": "skills/api-check/SKILL.md",
+        "commitSha": SHA2,
+        "contentHash": preview["contentHash"],
+    }
+    first = api.post("/api/skills/github/install", json=body).json()["skill"]
+    assert (first["sourceKind"], first["source"]["ref"]) == ("GITHUB", None)
+    marketplace = {**body, "sourceId": source["id"], "plugin": "pinned"}
+    second = api.post("/api/skills/github/install", json=marketplace).json()["skill"]
+    assert second["id"] == first["id"]
+    assert (second["sourceKind"], second["source"]["ref"]) == ("MARKETPLACE", SHA2)
+
+    # 업데이트 확인은 기본 브랜치가 아니라 마켓플레이스가 고정한 커밋을 본다
+    check = api.post(f"/api/skills/{first['id']}/check-update").json()
+    assert (check["latest"]["commitSha"], check["changed"]) == (SHA2, False)
+
+
+def test_marketplace_counts_unreachable_external_repos(api: TestClient, world: World) -> None:
+    plugins = [{"name": f"p{i}", "source": {"source": "github", "repo": f"ghost/r{i}"}} for i in range(13)]
+    gh.repo_info(world.bin, "octo/market")
+    gh.head(world.bin, "octo/market", "main", SHA1)
+    market = json.dumps({"name": "m", "plugins": plugins})
+    gh.file_json(world.bin, "octo/market", ".claude-plugin/marketplace.json", market)
+    gh.tree(world.bin, "octo/market", SHA1, [])
+    created = api.post("/api/skill-sources", json={"repo": "octo/market"})
+    assert created.status_code == 201, created.text
+    listed = api.get(f"/api/skill-sources/{created.json()['id']}/skills").json()
+    assert [p["reason"] for p in listed["plugins"]] == ["UNREACHABLE"] * 10 + ["LIMIT"] * 3
+    assert len([c for c in world.calls("gh") if "ghost" in args_of(c)[-1]]) == 10
+
+
+def test_large_single_line_github_response(api: TestClient, world: World) -> None:
+    gh.repo_info(world.bin, "octo/pack")
+    gh.head(world.bin, "octo/pack", "main", SHA1)
+    filler = [f"docs/file-{i:06d}-{'x' * 60}.txt" for i in range(20000)]
+    entries = [{"path": p, "type": "blob"} for p in ["skills/a/SKILL.md", *filler]]
+    gh.put(world.bin, f"repos/octo/pack/git/trees/{SHA1}", {"sha": SHA1, "tree": entries}, pretty=False)
+    assert (world.bin / "api" / f"repos__octo__pack__git__trees__{SHA1}").stat().st_size > 1024 * 1024
+    created = api.post("/api/skill-sources", json={"repo": "octo/pack"})
+    assert created.status_code == 201, created.text
+    assert created.json()["skillCount"] == 1
+
+
 def test_new_write_routes_need_csrf_and_origin(api: TestClient) -> None:
     writes = [
         ("POST", "/api/skills/upload"),

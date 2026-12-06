@@ -114,10 +114,18 @@ def safe_target(repo_dir: Path, relative: str) -> Path | None:
     return current
 
 
-def _write(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
-    fd = os.open(path, flags, 0o644)
+class DocPathConflict(Exception):
+    """설계 문서 경로가 레포의 파일·폴더와 겹쳐 쓸 수 없음(경로 틀은 사용자가 정한다)."""
+
+
+def write_doc(path: Path, content: str) -> None:
+    """설계 문서를 쓴다. 경로의 중간이 파일이거나 끝이 폴더면 DocPathConflict."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+        fd = os.open(path, flags, 0o644)
+    except (NotADirectoryError, IsADirectoryError, FileExistsError) as error:
+        raise DocPathConflict() from error
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(content)
 
@@ -144,6 +152,8 @@ async def execute(ctx: StepContext, params: Params | ParamsV1, inputs: dict[str,
         url = await _commit_push_open(ctx, repo, spec, number, branch, params.draft, relative)
     except GitHubError as error:
         return github_failure(error)
+    except DocPathConflict:
+        return Failed(StepErrorCode.INVALID_INPUT, "설계 문서 경로가 레포의 파일·폴더와 겹쳐 쓸 수 없습니다")
     match = PR_URL.search(url)
     pr_number = int(match.group(1)) if match else 0
     ctx.log("worker", f"PR을 열었습니다: {url}")
@@ -167,7 +177,7 @@ async def _commit_push_open(
         raise GitHubError("git", "레포의 docs 경로가 링크라 설계 문서를 쓰지 않았습니다")
     await github.git(["checkout", "-B", branch], repo_dir)
     issue_url = f"https://github.com/{repo.repo}/issues/{number}"
-    _write(target, design_document(number, issue_url, spec))
+    write_doc(target, design_document(number, issue_url, spec))
     await github.git(["add", "--", relative], repo_dir)
     await _commit(github, repo_dir, number, spec)
     await github.git(["push", "origin", f"HEAD:refs/heads/{branch}"], repo_dir, with_token=True)

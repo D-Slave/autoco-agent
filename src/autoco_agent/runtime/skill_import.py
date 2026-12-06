@@ -80,6 +80,8 @@ class TreeCache:
     """마켓플레이스 새로 읽기 한 번 안의 (레포, SHA) → 트리 blob 경로."""
 
     items: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    # 읽으려고 시도한 다른 레포(소문자). 못 읽은 레포도 세어 호출 수를 막는다
+    tried: set[str] = field(default_factory=set)
 
 
 def skill_dir(path: str) -> str | None:
@@ -345,14 +347,20 @@ async def _plugin_json(
     if not plugin.supported:
         return {**base, "supported": False, "reason": plugin.reason, "repo": None, "commitSha": None}
     repo, sha = home
-    if plugin.repo is not None and plugin.repo.lower() != home[0].lower():
-        external = {k for k in trees.items if k[0] != home[0].lower()}
-        if len(external) >= MAX_EXTERNAL_REPOS:
+    target = plugin.repo if plugin.repo is not None else home[0]
+    external = target.lower() != home[0].lower()
+    if external:
+        if target.lower() not in trees.tried and len(trees.tried) >= MAX_EXTERNAL_REPOS:
             return {**base, "supported": False, "reason": "LIMIT", "repo": plugin.repo, "commitSha": None}
+        trees.tried.add(target.lower())
+    if external or plugin.sha or plugin.ref:
         try:
-            info = await repo_info(api, cache, plugin.repo)
-            repo = info.repo
-            sha = plugin.sha or await head_sha(api, repo, plugin.ref or info.default_branch)
+            branch = plugin.ref
+            if external:
+                info = await repo_info(api, cache, target)
+                repo = info.repo
+                branch = branch or info.default_branch
+            sha = plugin.sha or await head_sha(api, repo, branch or sha)
         except GitHubApiError as error:
             if error.kind in ("rate_limited", "unavailable"):
                 raise
@@ -370,6 +378,8 @@ async def _plugin_json(
         "reason": None,
         "repo": repo,
         "commitSha": sha,
+        # 설치한 스킬의 업데이트 확인이 따를 고정값(sha가 있으면 그 커밋, 없으면 ref, 둘 다 없으면 기본 브랜치)
+        "pin": plugin.sha or plugin.ref,
         "skills": _skills_json(repo, sha, paths),
     }
 

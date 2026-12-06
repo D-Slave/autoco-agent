@@ -324,21 +324,40 @@ def _github_source(fetched: FetchedSkill, branch: str | None, extra: dict[str, A
     }
 
 
-def _marketplace_extra(services: Services, body: GithubInstall) -> tuple[str, dict[str, Any]]:
+def _plugin_pin(index_json: str, plugin: str, repo_name: str) -> str | None:
+    """마켓플레이스 목록에서 그 플러그인이 고정한 sha·ref(업데이트 확인이 따른다). 없으면 None(기본 브랜치)."""
+    try:
+        index = json.loads(index_json)
+    except ValueError:
+        return None
+    plugins = index.get("plugins") if isinstance(index, dict) else None
+    for item in plugins if isinstance(plugins, list) else []:
+        if not isinstance(item, dict) or item.get("name") != plugin:
+            continue
+        if str(item.get("repo", "")).lower() != repo_name.lower():
+            continue
+        pin = item.get("pin")
+        return pin if isinstance(pin, str) and pin else None
+    return None
+
+
+def _marketplace_extra(services: Services, body: GithubInstall) -> tuple[str, dict[str, Any], str | None]:
+    """(출처 종류, 마켓플레이스 칸, 업데이트 확인이 따를 ref)."""
     if body.sourceId is None:
-        return "GITHUB", {}
+        return "GITHUB", {}, None
     source = repo.get_source(services.db, body.sourceId)
     if source is None:
         raise ApiError(404, "SOURCE_NOT_FOUND")
     plugin = " ".join((body.plugin or "").split())[:100]
-    return "MARKETPLACE", {"sourceId": source.id, "marketplace": source.repo, "plugin": plugin or None}
+    pin = _plugin_pin(source.index_json, plugin, body.repo) if plugin else None
+    return "MARKETPLACE", {"sourceId": source.id, "marketplace": source.repo, "plugin": plugin or None}, pin
 
 
 @router.post("/api/skills/github/install")
 async def github_install(body: GithubInstall, request: Request, response: Response) -> dict[str, Any]:
     services = services_of(request)
     _check_repo_path(body.repo, body.path)
-    kind, extra = _marketplace_extra(services, body)
+    kind, extra, pin = _marketplace_extra(services, body)
     fetched = await guarded(
         preview(GitHubApi(services.settings), services.repo_cache, body.repo, body.path, body.commitSha)
     )
@@ -349,14 +368,20 @@ async def github_install(body: GithubInstall, request: Request, response: Respon
     if existing is not None:
         old = repo.source_of(existing)
         kept = {k: v for k, v in old.items() if k in MARKETPLACE_KEYS}
-        source = _github_source(fetched, old.get("ref"), kept | extra)
-        row = repo.replace_content(services.db, existing.id, fetched.parsed, source, fetched.info.license)
+        ref = pin if kind == "MARKETPLACE" else old.get("ref")
+        merged = kept | extra
+        source = _github_source(fetched, ref, merged)
+        # 검색으로 넣었던 스킬을 마켓플레이스에서 다시 설치하면 출처 종류도 마켓플레이스가 된다
+        new_kind = "MARKETPLACE" if merged.get("sourceId") else existing.source_kind
+        row = repo.replace_content(
+            services.db, existing.id, fetched.parsed, source, fetched.info.license, source_kind=new_kind
+        )
         return _saved(services, row or existing, fetched.parsed.skipped, updated=True)
     row = repo.create_skill(
         services.db,
         fetched.parsed,
         source_kind=kind,
-        source=_github_source(fetched, None, extra),
+        source=_github_source(fetched, pin, extra),
         source_key=key,
         license=fetched.info.license,
         stages=body.stages,

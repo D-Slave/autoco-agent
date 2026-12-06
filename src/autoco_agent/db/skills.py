@@ -6,7 +6,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import Engine, delete
+from sqlalchemy import Engine, delete, func
 from sqlmodel import Session, col, select, update
 
 from autoco_agent.core.skills import FrozenSkill, ParsedSkill, SkillFile
@@ -111,7 +111,12 @@ def create_skill(
 
 
 def replace_content(
-    db: Engine, skill_id: str, parsed: ParsedSkill, source: dict[str, Any], license: str | None
+    db: Engine,
+    skill_id: str,
+    parsed: ParsedSkill,
+    source: dict[str, Any],
+    license: str | None,
+    source_kind: str | None = None,
 ) -> SkillRow | None:
     """내용을 바꾼다(업데이트·다시 가져오기). 내용이 바뀌었으니 쓰기 단계 신뢰는 다시 끈다(설계 7장)."""
     with Session(db, expire_on_commit=False) as session:
@@ -121,6 +126,8 @@ def replace_content(
         row.name = parsed.name
         row.description = parsed.description
         row.source_json = json.dumps(source, ensure_ascii=False)
+        if source_kind is not None:
+            row.source_kind = source_kind
         row.license = license
         row.content_hash = parsed.content_hash
         row.trusted_stages_json = "[]"
@@ -186,7 +193,9 @@ def get_source(db: Engine, source_id: str) -> SkillSourceRow | None:
 
 def source_by_repo(db: Engine, repo: str) -> SkillSourceRow | None:
     with Session(db) as session:
-        return session.exec(select(SkillSourceRow).where(col(SkillSourceRow.repo) == repo)).first()
+        # GitHub 레포 이름은 대소문자를 가리지 않는다
+        statement = select(SkillSourceRow).where(func.lower(col(SkillSourceRow.repo)) == repo.lower())
+        return session.exec(statement).first()
 
 
 def save_source(
