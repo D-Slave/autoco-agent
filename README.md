@@ -6,8 +6,17 @@
 A local, node-based development automation agent. Clone it, run `./run.sh`, and build flows in your browser
 that run on your machine with your existing `claude`/`codex` and `gh` logins.
 
-> 상태: P0(뼈대) 개발 중. 방향은 [`docs/vision.md`](docs/vision.md), 설계는 [`docs/specs/2026-12-06-p0.md`](docs/specs/2026-12-06-p0.md),
-> API 계약은 [`docs/specs/2026-12-06-p0-api.md`](docs/specs/2026-12-06-p0-api.md).
+> 상태: P0(뼈대) 구현 완료(2026-12-06). 실제 Claude·GitHub로 끝까지 돌려 보는 확인은 남았다(테스트는 가짜 CLI로만 돈다).
+> 방향은 [`docs/vision.md`](docs/vision.md), 설계는 [`docs/specs/2026-12-06-p0.md`](docs/specs/2026-12-06-p0.md),
+> API 계약은 [`docs/specs/2026-12-06-p0-api.md`](docs/specs/2026-12-06-p0-api.md), 보안은 [`SECURITY.md`](SECURITY.md), 기여는 [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## 무엇을 하나
+
+- 브라우저 캔버스에서 노드를 이어 흐름을 만든다. 포트에는 타입(`이슈`·`레포`·`설계`·`승인`·`PR`)이 있어 맞는 것끼리만 이어진다.
+- P0 노드 5개: **수동 시작**(레포·이슈 번호 → `gh`로 이슈 읽기) → **레포 복제** → **AI 설계**(Claude 또는 Codex, 읽기 전용) →
+  **사람 승인**(화면에서 승인·반려) → **설계 PR**(`docs/agent/issue-<번호>.md`를 새 브랜치에 커밋하고 PR).
+- 실행은 단계별로 화면에 실시간(SSE)으로 보이고, 승인 단계에서 멈춰 기다린다. 서버를 다시 켜도 기다리던 실행은 그대로다.
+- 처음 켜면 예제 흐름 **이슈 → 설계 → 승인 → 설계 PR**이 들어 있다.
 
 ## 필요한 것 (P0는 macOS만)
 
@@ -15,13 +24,15 @@ that run on your machine with your existing `claude`/`codex` and `gh` logins.
 |---|---|---|
 | 파이썬 3.11+ **또는** [uv](https://docs.astral.sh/uv/) | 서버 | `brew install uv` 또는 `brew install python@3.12` |
 | Node 20+ · pnpm | 화면 빌드(처음·화면 소스가 바뀔 때만) | `brew install node` 후 `corepack enable pnpm` |
-| `claude` CLI(로그인) | AI 설계 노드 | Claude Code 설치 후 터미널에서 로그인 |
+| `claude` CLI **2.1.248 이상**(로그인) | AI 설계 노드. 읽기 전용 실행 옵션 `--restricted`가 이 버전부터 있다 | Claude Code 설치 후 터미널에서 로그인, 오래됐으면 `claude update` |
 | `gh` CLI(로그인) | 이슈 읽기·복제·PR | `brew install gh` 후 `gh auth login` |
+| `git` | 복제·커밋·push | macOS 기본(Xcode Command Line Tools) |
 | `codex` CLI(선택) | AI 설계 노드를 Codex로 | 설치 후 `codex login` |
 
 토큰을 따로 넣지 않는다. 이미 로그인된 `claude`·`gh`·`codex`를 그대로 쓰고, GitHub 토큰은 쓸 때마다 `gh auth token`으로 받아 메모리에서만 쓴다.
+`claude`가 2.1.248보다 낮으면 설계 단계는 시작하지 않고 `CLAUDE_TOO_OLD`로 실패한다(환경 점검 화면에 빨간 표시).
 
-## 실행
+## 설치·실행
 
 ```sh
 git clone https://github.com/D-Slave/autoco-agent.git
@@ -32,29 +43,90 @@ cd autoco-agent
 `run.sh`가 하는 일:
 1. macOS·파이썬(또는 uv)·Node·pnpm을 점검하고, 없으면 설치 방법을 보여 주고 끝낸다. `claude`·`gh` 로그인이 없으면 경고만 한다.
 2. 처음이거나 잠금 파일이 바뀌었으면 파이썬 의존성을 `.venv`에 설치하고, 화면 소스가 바뀌었으면 `web/`을 빌드해 `src/autoco_agent/static`에 복사한다.
-3. 데이터 폴더(`~/.autoco-agent`, 권한 700)와 브라우저 열쇠(`key`, 600)를 만든다(없을 때만).
+3. 데이터 폴더(`~/.autoco-agent`, 권한 700)와 브라우저 열쇠(`key`, 600)를 만든다(없을 때만). 여기부터 umask 077이라 데이터 폴더 안의 파일은 모두 600·700이다(서버도 시작 때 077로 둔다).
 4. 포트를 이미 다른 프로그램이 쓰고 있으면 시작하지 않는다.
 5. 서버를 `http://127.0.0.1:7357`에 띄우고, 실행마다 만든 임의 값으로 `GET /api/health`에 물어 **이번에 띄운 그 서버**가 답하는지 확인한다(아니면 끝낸다).
 6. `http://127.0.0.1:7357/#key=<열쇠>`를 터미널에 출력하고 브라우저를 연다. 열쇠는 `open` 명령 인자에 넣지 않는다(데이터 폴더의 600 HTML을 열고 몇 초 뒤 지운다).
    **터미널에 찍힌 주소는 열쇠가 들어 있는 민감한 값이다.** 화면 공유·채팅·이슈에 붙이지 말고, 새었으면 `./run.sh --reset-key`.
 
-옵션: `--no-browser`(브라우저 안 열기), `--port 8000`, `--reset-key`(열쇠 바꾸기. 열린 세션은 끊긴다).
-환경변수: `AUTOCO_AGENT_HOME`(데이터 폴더), `AUTOCO_AGENT_PORT`, `AUTOCO_AGENT_NO_BROWSER=1`, `AUTOCO_AGENT_CONCURRENCY`(동시에 도는 단계 수, 기본 1),
-`AUTOCO_AGENT_RETENTION_DAYS`(끝난 실행의 작업 폴더 보관 일수, 기본 7).
+옵션: `--no-browser`(브라우저 안 열기), `--port 8000`, `--reset-key`(열쇠 바꾸기. 열린 세션은 끊긴다). 끝내려면 터미널에서 Ctrl+C.
+
+| 환경변수 | 기본 | 뜻 |
+|---|---|---|
+| `AUTOCO_AGENT_HOME` | `~/.autoco-agent` | 데이터 폴더 |
+| `AUTOCO_AGENT_PORT` | `7357` | 포트 |
+| `AUTOCO_AGENT_NO_BROWSER` | | `1`이면 브라우저를 열지 않는다 |
+| `AUTOCO_AGENT_CONCURRENCY` | `1` | 동시에 도는 단계 수(1~16) |
+| `AUTOCO_AGENT_RETENTION_DAYS` | `7` | 끝난 실행의 작업 폴더 보관 일수 |
+| `AUTOCO_AGENT_GITHUB_URL` | `https://github.com` | GitHub 주소(GitHub Enterprise면 그 주소). `GH_HOST`를 쓴다면 같은 호스트여야 한다 |
+
+## 첫 흐름 돌려 보기
+
+1. `./run.sh`가 연 브라우저(또는 터미널에 찍힌 주소)로 들어간다. 주소의 `#key=…`는 화면이 바로 지운다.
+2. **흐름** 목록에서 예제 흐름 **이슈 → 설계 → 승인 → 설계 PR**을 연다. 캔버스에 노드 5개가 이어져 있다.
+   - 왼쪽 팔레트에서 노드를 끌어 놓거나 눌러서 더하고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 끌어 잇는다. 타입이 다르면 이유를 보여 주고 막는다.
+   - 노드를 누르면 오른쪽에 속성 칸이 나온다(예: AI 설계의 실행기 `claude`/`codex`, 추가 지시). **저장**하면 버전이 하나 오른다.
+     검증에 실패한 흐름도 초안으로 저장되지만 실행은 막힌다. 저장하지 않은 변경은 새로 고치면 버려진다.
+3. **실행**을 누르고 레포(`owner/name`)와 이슈 번호를 넣는다. 내 레포의 작은 이슈로 시작하자.
+4. 실행 상세 화면에서 단계가 차례로 바뀌는 것을 본다(수동 시작 → 레포 복제 → AI 설계). 단계를 누르면 그 단계의 결과와 로그만 본다.
+5. **사람 승인** 단계에서 멈추면 설계 단계 결과(설계 문서·태스크)를 읽고 메모와 함께 **승인** 또는 **반려**한다.
+   - 승인: 설계 PR 단계가 `autoco-agent/issue-<번호>-<실행 id 앞 8자>` 브랜치에 `docs/agent/issue-<번호>.md`를 커밋·push하고 PR을 연다. 실행은 **성공**.
+   - 반려: 실행은 **반려됨**으로 끝나고 남은 단계는 **건너뜀**.
+6. 돌고 있는 실행은 **취소**로 멈출 수 있다(돌던 CLI 프로세스 트리를 끝낸다).
+7. **환경 점검** 화면에서 macOS·파이썬·`claude`·`codex`·`gh`·`git`의 설치·로그인·버전 상태와 데이터 폴더 크기를 본다.
+   빨간 줄은 필수 도구가 없거나, 로그인이 안 됐거나, 버전이 너무 낮은 것이다.
+
+## 데이터 폴더
+
+`~/.autoco-agent/`(또는 `AUTOCO_AGENT_HOME`). 폴더는 700, 파일은 600.
+
+| 경로 | 내용 |
+|---|---|
+| `data.db`(+ `-wal`·`-shm`) | SQLite(흐름·실행·단계·로그). 시작 때 마이그레이션을 자동으로 적용한다 |
+| `key` | 브라우저 열쇠 |
+| `runs/<실행 id>/` | 실행 작업 폴더(복제한 레포 등). 실행이 끝나고 보관 기간(기본 7일) 뒤 지운다 |
+| `logs/` | 로그 |
+
+비밀값(GitHub·Claude 토큰)은 저장하지 않는다. 로그·단계 결과는 저장 전에 토큰 모양을 가린다.
+처음부터 다시 시작하려면 서버를 끄고 데이터 폴더를 지운다(`rm -rf ~/.autoco-agent`). 흐름·실행 기록도 함께 사라진다.
+
+## 열쇠 바꾸기
+
+```sh
+./run.sh --reset-key
+```
+
+새 열쇠를 만들고 새 주소를 출력한다. 옛 주소와 열려 있던 브라우저 세션은 모두 끊긴다(화면에 "run.sh가 출력한 주소로 다시 여세요").
+서버가 떠 있으면 먼저 끄고(Ctrl+C) 실행한다.
+
+## 문제 해결
+
+| 증상 | 할 일 |
+|---|---|
+| `포트 7357를 이미 다른 프로그램이 쓰고 있습니다` | 그 프로그램을 끄거나 `./run.sh --port 8000` |
+| `포트 …에서 다른 프로그램이 답합니다` | 다른 프로그램이 포트에서 답해 열쇠 주소를 열지 않고 끝낸 것이다. 그 프로그램을 확인하고 다른 포트를 고른다 |
+| 화면에 "run.sh가 출력한 주소로 다시 여세요" | 세션이 없거나 열쇠가 바뀌었다. 터미널에 찍힌 `#key=` 주소를 다시 연다 |
+| "주소의 열쇠가 지금 열쇠와 다릅니다" | `--reset-key` 전의 옛 주소다. 새 주소를 연다 |
+| 틀린 열쇠를 여러 번 넣어 429 | 1분 기다린다(틀린 열쇠는 1분에 10번까지) |
+| 설계 단계 `CLAUDE_TOO_OLD` | `claude update`로 2.1.248 이상으로 올린다 |
+| 설계 단계 `MODEL_NOT_CONFIGURED`·`MODEL_AUTH_FAILED` | `claude`(또는 `codex`)를 설치하고 터미널에서 로그인한다 |
+| `GITHUB_NOT_CONFIGURED` | `gh auth login`. `GH_HOST`를 쓴다면 `AUTOCO_AGENT_GITHUB_URL`과 같은 호스트로 맞춘다 |
+| `GIT_FAILED`·`GITHUB_FAILED` | 단계 결과의 덧붙임(가린 글)을 본다. 레포 권한(push·PR)과 브랜치 보호 규칙을 확인한다 |
+| `INTERNAL` | 서버 내부 오류. 자세한 내용은 `run.sh`를 띄운 터미널의 서버 로그에만 있다. 되풀이되면 이슈로 알려 준다(비밀값은 지우고) |
+| 화면 빌드 실패 | Node 20+·pnpm을 확인하고 `cd web && pnpm install --frozen-lockfile && pnpm build`로 오류를 본다 |
+| 파이썬 의존성 설치가 꼬임 | `.venv`를 지우고 `./run.sh`를 다시 실행한다 |
 
 ## 로컬 보안
 
-- 서버는 `127.0.0.1`에만 열린다.
-- `Host` 헤더가 `127.0.0.1:<포트>`·`localhost:<포트>`가 아니면 거절한다(DNS 리바인딩 차단).
+- 서버는 `127.0.0.1`에만 열린다. `Host`가 `127.0.0.1:<포트>`·`localhost:<포트>`가 아니면 403(DNS 리바인딩 차단).
 - 로그인 대신 열쇠: 화면이 주소의 `#key`를 한 번 보내면 HttpOnly·SameSite=Strict 세션 쿠키를 받는다. 쓰기 요청은 세션 + CSRF 헤더 + `Origin` 검사.
 - 이슈·레포·모델 글은 신뢰하지 않는 데이터로 다룬다(프롬프트에서는 태그로 감싸고, 화면에는 텍스트로만).
-- AI 설계 노드는 읽기 전용 도구(Read·Grep·Glob)만 쓴다. 자식 프로세스에는 허용 목록의 환경변수만 넘긴다. `claude` CLI는 2.1.248 이상이 필요하다(`--restricted`).
-- 설계 노드의 기본 실행기는 Claude다. **Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있다**(쓰기는 막힘). 민감한 파일이 홈에 있으면 Claude를 쓴다.
-- git에 넘기는 GitHub 토큰은 `https` + 설정한 GitHub 호스트(`AUTOCO_AGENT_GITHUB_URL`, 기본 `https://github.com`)에만 준다. `GH_HOST`가 그 호스트와 다르면 거절한다.
-- 로그·화면·단계 출력(설계 문서 포함)은 저장 전에 토큰 모양(GitHub·Anthropic·OpenAI·AWS·Slack·npm·JWT·`Bearer …`)을 가린다.
+- AI 설계 노드는 읽기 전용 도구(Read·Grep·Glob)만 쓰고 `claude --restricted`로 돈다. 자식 프로세스에는 허용 목록의 환경변수만 넘긴다.
+- **Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있다**(쓰기는 막힘). 그래서 기본 실행기는 Claude이고, 민감한 파일이 홈에 있으면 Codex를 고르지 않는다.
+- git에 넘기는 GitHub 토큰은 `https` + 설정한 GitHub 호스트에만 준다. 로그·화면·단계 결과는 저장 전에 토큰 모양을 가린다.
 - 위협 모델과 알려진 한계: [`SECURITY.md`](SECURITY.md).
 
-## 개발
+## 개발·테스트
 
 ```sh
 python3 -m venv .venv
@@ -62,13 +134,30 @@ python3 -m venv .venv
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/mypy
 .venv/bin/pytest -q
-(cd web && pnpm install --frozen-lockfile && pnpm build)
+(cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build)
 ```
 
-테스트는 실제 Claude·GitHub를 부르지 않는다(가짜 `claude`·`gh` 실행 파일과 로컬 bare 레포, `tests/fakes/`).
+E2E(Playwright, 헤드리스 Chromium):
+
+```sh
+cd e2e
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium   # Playwright 공식 브라우저(처음 한 번)
+pnpm test:e2e
+```
+
+E2E는 `run.sh`로 앱을 띄운다(임시 데이터 폴더, 빈 포트, `--no-browser`).
+먼저 `gh`·`claude`·`codex`가 PATH에 아예 없는 채로 한 번 띄웠다 꺼서 설치·화면 빌드를 끝내고,
+본 실행은 PATH 맨 앞에 가짜 `claude`·`gh`·`codex`(`tests/fakes/`)를 두고 GitHub 원격은 로컬 bare 레포(`file://`)로 둔다.
+PATH의 다른 폴더에 진짜 `gh`·`claude`·`codex`가 있으면 시작하지 않고, 환경변수는 새로 만들며(사용자의 `GH_HOST`·토큰을 물려받지 않음) 프록시는 닫힌 로컬 포트로 둔다.
+시나리오: 열쇠 주소 → 흐름 편집(끌어 놓기·연결·거절 이유·속성·저장·새로 고침) → 실행·승인 → 설계 PR, 반려, 설계 중 취소, 환경 점검, 틀린 Host·CSRF 없는 쓰기 403.
+`AUTOCO_E2E_KEEP=1`이면 끝난 뒤 임시 폴더(서버 로그 `run.log` 포함)를 남긴다.
+
+**테스트(pytest·vitest·E2E)는 실제 Claude·GitHub를 부르지 않는다.**
 
 구조: `src/autoco_agent/core`(그래프·검증·노드 등록부·상태 규칙, 순수 파이썬), `nodes`(노드 하나 = 모듈 하나),
-`runtime`(실행기·프로세스 실행·작업 폴더), `db`(SQLModel·Alembic, 시작 때 자동 마이그레이션), `api`(FastAPI·SSE·로컬 보안·정적 화면), `web`(Next.js 정적 내보내기).
+`runtime`(실행기·프로세스 실행·작업 폴더), `db`(SQLModel·Alembic, 시작 때 자동 마이그레이션), `api`(FastAPI·SSE·로컬 보안·정적 화면),
+`web`(Next.js 정적 내보내기), `e2e`(Playwright). 노드를 더하는 방법은 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ### 잠금 파일
 
@@ -82,7 +171,7 @@ python3 -m venv .venv
 - 없으면 파이썬 `venv` + `pip install -r requirements.lock`
 
 `uv`가 있는 환경에서 `uv lock`으로 `uv.lock`을 만들어 커밋하면 그때부터 `uv` 사용자는 그것을 쓴다(두 잠금은 같은 버전으로 맞춘다).
-화면 의존성은 `web/pnpm-lock.yaml`로 고정한다.
+화면 의존성은 `web/pnpm-lock.yaml`, E2E 의존성은 `e2e/pnpm-lock.yaml`로 고정한다.
 
 ## 라이선스
 
