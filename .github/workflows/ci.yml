@@ -46,7 +46,52 @@ jobs:
         run: corepack enable pnpm
       - name: Install (locked)
         run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Vitest
+        run: pnpm test
       - name: Build
         run: pnpm build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+
+  e2e:
+    # run.sh로 앱을 띄우고(가짜 claude·gh·codex, 로컬 bare 원격) Playwright로 끝까지. 실제 Claude·GitHub는 부르지 않는다
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Enable pnpm
+        run: corepack enable pnpm
+      - name: Install web deps (locked)
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Install E2E deps (locked)
+        working-directory: e2e
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        working-directory: e2e
+        run: pnpm exec playwright install chromium
+      - name: Typecheck E2E
+        working-directory: e2e
+        run: pnpm typecheck
+      - name: E2E
+        working-directory: e2e
+        run: pnpm test:e2e
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
