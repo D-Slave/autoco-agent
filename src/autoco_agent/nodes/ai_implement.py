@@ -5,6 +5,7 @@
 - 도구: Claude는 Read·Grep·Glob·Edit·Write·Bash(그 밖 도구가 켜지거나 불리면 즉시 멈춤), Codex는 `workspace-write`.
 - 첫 회차는 기본 브랜치 커밋에서 작업 브랜치를 만들고, 되돌림 회차는 그 브랜치에 이어서 고친다.
 - 모델이 끝나면 작업자가 샌드박스 밖에서 커밋한다(훅 끈 git, 고정 작성자). 바뀐 것이 없으면 `CHANGE_EMPTY`.
+- 선택 입력 `approval`: 연결하면 사람 승인이 끝난 뒤에 시작하고, 반려 값이면 시작하지 않는다(승인 → 구현 순서를 잇는 칸).
 - 다시 해도 되는 노드가 아니다(작업 폴더를 고친다): 서버가 멈추면 `INTERRUPTED`.
 """
 
@@ -31,7 +32,7 @@ from autoco_agent.nodes.change import (
     feedback_prompt,
     sensitive_paths,
 )
-from autoco_agent.nodes.common import RepoValue, SpecValue, github_failure, parse_input, tag
+from autoco_agent.nodes.common import ApprovalValue, RepoValue, SpecValue, github_failure, parse_input, tag
 from autoco_agent.runtime.claude import CLAUDE_HOSTS, WRITE_TOOLS, ModelRun, run_claude
 from autoco_agent.runtime.codex import CODEX_HOSTS, run_codex
 from autoco_agent.runtime.context import StepContext
@@ -124,9 +125,13 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     spec = parse_input(SpecValue, inputs.get("spec"))
     raw_feedback = inputs.get("feedback")
     feedback = parse_input(FeedbackValue, raw_feedback) if raw_feedback is not None else None
+    raw_approval = inputs.get("approval")
+    approval = parse_input(ApprovalValue, raw_approval) if raw_approval is not None else None
     repo_dir = ctx.work_dir / "repo"
     if repo is None or spec is None or (raw_feedback is not None and feedback is None):
         return Failed(StepErrorCode.INVALID_INPUT, "레포·설계·지적 입력이 올바르지 않습니다")
+    if raw_approval is not None and (approval is None or not approval.approved):
+        return Failed(StepErrorCode.INVALID_INPUT, "승인되지 않은 설계는 구현하지 않습니다")
     if not repo_dir.is_dir() or not (repo_dir / ".git").is_dir():
         return Failed(StepErrorCode.INVALID_INPUT, "복제한 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.WRITE_REPO)
@@ -235,6 +240,7 @@ DEFINITION = NodeDefinition(
             Port("repo", PortType.REPO, "레포"),
             Port("spec", PortType.SPEC, "설계"),
             Port("feedback", PortType.FEEDBACK, "되돌림", required=False, loop_target=True),
+            Port("approval", PortType.APPROVAL, "승인", required=False),
         ),
         outputs=(Port("change", PortType.CHANGE, "변경"),),
         params_model=Params,

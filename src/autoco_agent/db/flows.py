@@ -36,8 +36,10 @@ def get_flow(db: Engine, flow_id: str) -> FlowRow | None:
         return session.get(FlowRow, flow_id)
 
 
-def create_flow(db: Engine, name: str, graph: Graph) -> FlowRow:
-    row = FlowRow(id=new_id(), name=name, version=1, graph_json=json.dumps(graph.to_json()))
+def create_flow(db: Engine, name: str, graph: Graph, imported: bool = False) -> FlowRow:
+    row = FlowRow(
+        id=new_id(), name=name, version=1, graph_json=json.dumps(graph.to_json()), imported=imported
+    )
     with Session(db) as session:
         session.add(row)
         session.commit()
@@ -55,6 +57,8 @@ def update_flow(db: Engine, flow_id: str, name: str, graph: Graph, version: int)
             graph_json=json.dumps(graph.to_json()),
             version=FlowRow.version + 1,
             updated_at=utcnow(),
+            # 가져온 흐름도 한 번 저장하면 사람이 읽어 본 것으로 본다
+            imported=False,
         )
     )
     with Session(db) as session:
