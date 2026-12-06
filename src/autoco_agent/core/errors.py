@@ -21,6 +21,7 @@ class StepErrorCode(StrEnum):
     GITHUB_NOT_CONFIGURED = "GITHUB_NOT_CONFIGURED"
     GITHUB_FAILED = "GITHUB_FAILED"
     GIT_FAILED = "GIT_FAILED"
+    SANDBOX_UNAVAILABLE = "SANDBOX_UNAVAILABLE"
     INTERNAL = "INTERNAL"
 
 
@@ -40,6 +41,7 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.GITHUB_NOT_CONFIGURED: "gh CLI를 찾을 수 없거나 로그인돼 있지 않습니다",
     StepErrorCode.GITHUB_FAILED: "GitHub 요청이 실패했습니다",
     StepErrorCode.GIT_FAILED: "git 명령이 실패했습니다",
+    StepErrorCode.SANDBOX_UNAVAILABLE: "샌드박스를 쓸 수 없어 명령을 실행하는 단계를 시작하지 않았습니다(환경 점검을 보세요)",
     StepErrorCode.INTERNAL: "내부 오류로 단계가 실패했습니다",
 }
 

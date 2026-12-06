@@ -20,6 +20,7 @@ from autoco_agent import __version__
 from autoco_agent.config import Settings
 from autoco_agent.runtime.claude import MIN_CLAUDE_VERSION, claude_too_old, parse_version, version_text
 from autoco_agent.runtime.process import ProcessStartError, child_env, run_process
+from autoco_agent.runtime.sandbox import SandboxStatus, current_status
 
 PROBE_TIMEOUT = 10.0
 CACHE_SECONDS = 30.0
@@ -128,6 +129,7 @@ class EnvironmentProbe:
 
     async def _collect(self) -> dict[str, Any]:
         tools = await asyncio.gather(*(self._check(t) for t in self.tools()))
+        sandbox = await current_status(self.settings.child_path)
         mac = platform.mac_ver()[0]
         return {
             "os": {
@@ -147,6 +149,7 @@ class EnvironmentProbe:
                 "sizeBytes": await asyncio.to_thread(self._size),
             },
             "tools": list(tools),
+            "sandbox": _sandbox_json(sandbox),
         }
 
     async def _check(self, tool: ToolCheck) -> dict[str, Any]:
@@ -203,3 +206,14 @@ class EnvironmentProbe:
                 except OSError:
                     continue
         return total
+
+
+def _sandbox_json(status: SandboxStatus) -> dict[str, Any]:
+    return {
+        "kind": status.kind,
+        "available": status.available,
+        "version": status.version,
+        "checkedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(status.checked_at)),
+        "checks": [{"name": c.name, "passed": c.passed} for c in status.checks],
+        "hint": status.hint,
+    }
