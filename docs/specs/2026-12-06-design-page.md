@@ -186,7 +186,7 @@ autoco-agent   흐름  실행  설계  환경 점검
 - **옛 버전 노드**: `ai.design`·`github.pr` v1을 지우지 않고 `deprecated` 정의로 남겼다(지난 흐름·실행이 그대로 돈다, `GET /api/node-types`의 `deprecated: true`).
   저장된 흐름을 자동으로 고치지는 않는다. 새 설계는 실행 사본에서 두 노드를 v2로 올린다. 예제 흐름은 처음부터 v2로 넣는다.
 - **`github.pr` v2**: 문서 경로 틀 `docPath`를 속성으로 더했다(2.5 규칙 그대로, 날짜는 UTC).
-- **데이터**: `skills.source_key`(같은 출처 찾기: `GITHUB:<소문자 레포>:<경로>`·`LOCAL_CLAUDE:<이름>`)를 더했다. `run_skills`의 순서 칸 이름은 `order` 대신
+- **데이터**: `skills.source_key`(같은 출처 찾기: `GITHUB:<소문자 레포>:<경로>`·`LOCAL_CLAUDE:<이름>`)를 더했다. 0004부터 고유 색인이라 같은 스킬을 동시에 두 번 들여와도 한 줄만 남고, 늦은 쪽은 업데이트로 처리한다(열쇠 없는 올린 스킬은 여럿 가능). `run_skills`의 순서 칸 이름은 `order` 대신
   `position`(예약어 피함), 출처 종류는 `source_json` 안의 `kind`로 둔다.
 - **오류 코드 추가**: `SKILL_NOT_UPDATABLE`(409), `SOURCE_NOT_FOUND`(404), `SOURCE_EXISTS`(409), `GITHUB_NOT_FOUND`(404), `GITHUB_FAILED`(502).
   기본값 저장 충돌은 P0 `VERSION_CONFLICT`. `SKILL_UNAVAILABLE`의 이유는 `MISSING`·`DISABLED`·`STAGE`·`UNTRUSTED`.
