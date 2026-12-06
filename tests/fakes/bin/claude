@@ -15,7 +15,11 @@ fi
 if [ "${1:-}" = "auth" ]; then printf '{"loggedIn": true}\n'; exit 0; fi
 mkdir -p "$dir/calls"
 n=$(( $(ls "$dir/calls" | wc -l) + 1 ))
-while ! mkdir "$dir/calls/$n" 2>/dev/null; do n=$((n + 1)); done
+tries=0
+while ! mkdir "$dir/calls/$n" 2>/dev/null; do
+  n=$((n + 1)); tries=$((tries + 1))
+  [ "$tries" -lt 100 ] || { echo "fake-claude: cannot record call" >&2; exit 70; }
+done
 call="$dir/calls/$n"
 for a in "$@"; do printf '%s\0' "$a"; done > "$call/args"
 prev=
@@ -30,7 +34,11 @@ scenario=design-ok
 # 시나리오 파일이 여러 줄이면 claude의 k번째 호출은 k번째 줄(모자라면 마지막 줄). gh도 calls에 남으므로 따로 센다
 mkdir -p "$dir/claude-turns"
 k=$(( $(ls "$dir/claude-turns" | wc -l) + 1 ))
-while ! mkdir "$dir/claude-turns/$k" 2>/dev/null; do k=$((k + 1)); done
+tries=0
+while ! mkdir "$dir/claude-turns/$k" 2>/dev/null; do
+  k=$((k + 1)); tries=$((tries + 1))
+  [ "$tries" -lt 100 ] || { echo "fake-claude: cannot count calls" >&2; exit 70; }
+done
 if [ -f "$dir/scenario" ]; then
   scenario=$(sed -n "${k}p" "$dir/scenario" | tr -d ' ')
   [ -n "$scenario" ] || scenario=$(sed '/^ *$/d' "$dir/scenario" | tail -n 1 | tr -d ' ')

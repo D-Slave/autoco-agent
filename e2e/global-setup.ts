@@ -200,6 +200,8 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
   const env: NodeJS.ProcessEnv = {
     ...baseEnv(pathDirs, home),
     AUTOCO_AGENT_GITHUB_URL: `file://${world.remotes}`,
+    // 샌드박스 안에서 도는 노드(설계 v3 등)의 가짜 claude도 호출 기록을 남기게(시험 전용 설정)
+    AUTOCO_AGENT_TEST_SANDBOX_WRITE: world.bin,
     GH_CONFIG_DIR: join(root, "gh-config"),
     CLAUDE_CONFIG_DIR: join(root, "claude-config"),
     CODEX_HOME: join(root, "codex-home"),
