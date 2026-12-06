@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 from pathlib import Path
 
@@ -56,6 +57,9 @@ async def test_missing_executable(tmp_path: Path) -> None:
 
 
 async def test_cancel_kills_group(tmp_path: Path) -> None:
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
     pid_file = tmp_path / "pid"
     task = asyncio.create_task(
         run_process(
@@ -77,9 +81,16 @@ async def test_cancel_kills_group(tmp_path: Path) -> None:
         try:
             os.kill(child, 0)
         except ProcessLookupError:
-            return
+            break
         await asyncio.sleep(0.02)
-    raise AssertionError("grandchild survived")
+    else:
+        raise AssertionError("grandchild survived")
+    # 버린 읽기 작업이 "exception was never retrieved"를 남기지 않는다
+    await asyncio.sleep(0.05)
+    gc.collect()
+    await asyncio.sleep(0)
+    loop.set_exception_handler(None)
+    assert [c.get("message") for c in unhandled] == []
 
 
 def test_scrubber_masks_secrets_and_paths(tmp_path: Path) -> None:

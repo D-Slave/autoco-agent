@@ -236,7 +236,7 @@ async def run_process(
         exit_code = await proc.wait()
         stderr = await _finish_readers(readers)
     except BaseException:
-        readers.cancel()
+        _drop(readers)
         await kill_tree(proc.pid, kill_grace)
         with contextlib.suppress(BaseException):
             await proc.wait()
@@ -254,9 +254,20 @@ async def _finish_readers(readers: asyncio.Future[tuple[None, bytes, None]]) -> 
     try:
         _, stderr, _ = await asyncio.wait_for(asyncio.shield(readers), EXIT_GRACE)
     except TimeoutError:
-        readers.cancel()
+        _drop(readers)
         return b""
     return stderr
+
+
+def _drop(readers: asyncio.Future[tuple[None, bytes, None]]) -> None:
+    """읽기 작업을 버린다. 결과(취소 오류)를 꺼내 두어 asyncio가 "exception was never retrieved"를 남기지 않게 한다."""
+    readers.cancel()
+    readers.add_done_callback(_retrieve)
+
+
+def _retrieve(future: asyncio.Future[tuple[None, bytes, None]]) -> None:
+    if not future.cancelled():
+        future.exception()
 
 
 async def run_until_stopped(
