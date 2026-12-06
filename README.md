@@ -33,7 +33,10 @@ cd autoco-agent
 1. macOS·파이썬(또는 uv)·Node·pnpm을 점검하고, 없으면 설치 방법을 보여 주고 끝낸다. `claude`·`gh` 로그인이 없으면 경고만 한다.
 2. 처음이거나 잠금 파일이 바뀌었으면 파이썬 의존성을 `.venv`에 설치하고, 화면 소스가 바뀌었으면 `web/`을 빌드해 `src/autoco_agent/static`에 복사한다.
 3. 데이터 폴더(`~/.autoco-agent`, 권한 700)와 브라우저 열쇠(`key`, 600)를 만든다(없을 때만).
-4. 서버를 `http://127.0.0.1:7357`에 띄우고 `http://127.0.0.1:7357/#key=<열쇠>`를 브라우저로 연다(터미널에도 출력).
+4. 포트를 이미 다른 프로그램이 쓰고 있으면 시작하지 않는다.
+5. 서버를 `http://127.0.0.1:7357`에 띄우고, 실행마다 만든 임의 값으로 `GET /api/health`에 물어 **이번에 띄운 그 서버**가 답하는지 확인한다(아니면 끝낸다).
+6. `http://127.0.0.1:7357/#key=<열쇠>`를 터미널에 출력하고 브라우저를 연다. 열쇠는 `open` 명령 인자에 넣지 않는다(데이터 폴더의 600 HTML을 열고 몇 초 뒤 지운다).
+   **터미널에 찍힌 주소는 열쇠가 들어 있는 민감한 값이다.** 화면 공유·채팅·이슈에 붙이지 말고, 새었으면 `./run.sh --reset-key`.
 
 옵션: `--no-browser`(브라우저 안 열기), `--port 8000`, `--reset-key`(열쇠 바꾸기. 열린 세션은 끊긴다).
 환경변수: `AUTOCO_AGENT_HOME`(데이터 폴더), `AUTOCO_AGENT_PORT`, `AUTOCO_AGENT_NO_BROWSER=1`, `AUTOCO_AGENT_CONCURRENCY`(동시에 도는 단계 수, 기본 1),
@@ -45,7 +48,11 @@ cd autoco-agent
 - `Host` 헤더가 `127.0.0.1:<포트>`·`localhost:<포트>`가 아니면 거절한다(DNS 리바인딩 차단).
 - 로그인 대신 열쇠: 화면이 주소의 `#key`를 한 번 보내면 HttpOnly·SameSite=Strict 세션 쿠키를 받는다. 쓰기 요청은 세션 + CSRF 헤더 + `Origin` 검사.
 - 이슈·레포·모델 글은 신뢰하지 않는 데이터로 다룬다(프롬프트에서는 태그로 감싸고, 화면에는 텍스트로만).
-- AI 설계 노드는 읽기 전용 도구(Read·Grep·Glob)만 쓴다. 자식 프로세스에는 허용 목록의 환경변수만 넘긴다.
+- AI 설계 노드는 읽기 전용 도구(Read·Grep·Glob)만 쓴다. 자식 프로세스에는 허용 목록의 환경변수만 넘긴다. `claude` CLI는 2.1.248 이상이 필요하다(`--restricted`).
+- 설계 노드의 기본 실행기는 Claude다. **Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있다**(쓰기는 막힘). 민감한 파일이 홈에 있으면 Claude를 쓴다.
+- git에 넘기는 GitHub 토큰은 `https` + 설정한 GitHub 호스트(`AUTOCO_AGENT_GITHUB_URL`, 기본 `https://github.com`)에만 준다. `GH_HOST`가 그 호스트와 다르면 거절한다.
+- 로그·화면·단계 출력(설계 문서 포함)은 저장 전에 토큰 모양(GitHub·Anthropic·OpenAI·AWS·Slack·npm·JWT·`Bearer …`)을 가린다.
+- 위협 모델과 알려진 한계: [`SECURITY.md`](SECURITY.md).
 
 ## 개발
 
