@@ -6,6 +6,8 @@
   --permission-mode default --strict-mcp-config --no-session-persistence --json-schema <스키마> --append-system-prompt-file <스킬>`.
   프롬프트는 stdin. `--restricted`는 사용자·프로젝트 설정 파일(훅 포함)을 읽지 않는다.
 - 실행 중 도구 목록 강제: `system/init`의 도구·권한 모드, `assistant`의 `tool_use`가 읽기 전용 밖이면 즉시 프로세스 트리를 멈춘다.
+- 시작 전 `claude --version`을 본다. `--restricted`를 지원하는 최소 버전(MIN_CLAUDE_VERSION)보다 낮으면 실행하지 않고
+  CLAUDE_TOO_OLD로 바로 실패한다(버전을 읽을 수 없으면 그대로 진행).
 - 결과 판별: 인증 실패 → MODEL_AUTH_FAILED, 한도 → MODEL_RATE_LIMITED, 결과 없음·오류 → MODEL_FAILED,
   `structured_output` 없음 → INVALID_OUTPUT.
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +39,27 @@ PERMISSION_MODE = "default"
 CLAUDE_PASS_ENV = ("CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 CLAUDE_FIXED_ENV = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 DETAIL_BYTES = 500
+# `--restricted`를 지원하는 가장 낮은 claude CLI 버전
+MIN_CLAUDE_VERSION = (2, 1, 248)
+VERSION_TIMEOUT = 10.0
+_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+def parse_version(text: str) -> tuple[int, int, int] | None:
+    """`2.1.250 (Claude Code)` 같은 글에서 첫 x.y.z. 없으면 None."""
+    match = _VERSION.search(text)
+    if match is None:
+        return None
+    major, minor, patch = (int(part) for part in match.groups())
+    return major, minor, patch
+
+
+def version_text(version: tuple[int, int, int]) -> str:
+    return ".".join(str(part) for part in version)
+
+
+def claude_too_old(version: tuple[int, int, int] | None) -> bool | None:
+    return None if version is None else version < MIN_CLAUDE_VERSION
 
 
 @dataclass
@@ -233,6 +257,13 @@ async def run_claude(
         return ModelRun(
             error=StepErrorCode.MODEL_NOT_CONFIGURED, detail="claude 실행 파일을 찾을 수 없습니다"
         )
+    version = await _claude_version(ctx, executable)
+    if version is not None and claude_too_old(version):
+        ctx.log("worker", f"claude CLI {version_text(version)}는 너무 오래됐습니다", is_error=True)
+        return ModelRun(
+            error=StepErrorCode.CLAUDE_TOO_OLD,
+            detail=f"지금 {version_text(version)}, 필요 {version_text(MIN_CLAUDE_VERSION)} 이상",
+        )
     state = StreamState()
     violated = asyncio.Event()
 
@@ -271,6 +302,30 @@ async def run_claude(
         ctx.log("worker", "허용되지 않은 도구 때문에 모델 실행을 멈췄습니다", is_error=True)
         return ModelRun(error=StepErrorCode.MODEL_TOOL_VIOLATION, detail=state.violation)
     return classify(state, finished.exit_code, finished.stderr, ctx)
+
+
+async def _claude_version(ctx: StepContext, executable: str) -> tuple[int, int, int] | None:
+    lines: list[str] = []
+
+    def on_line(line: bytes | Oversize) -> None:
+        if isinstance(line, bytes) and len(lines) < 5:
+            lines.append(line.decode("utf-8", "replace"))
+
+    try:
+        result = await asyncio.wait_for(
+            run_process(
+                [executable, "--version"],
+                cwd=ctx.work_dir,
+                env=child_env(ctx.settings.child_path, CLAUDE_PASS_ENV, CLAUDE_FIXED_ENV),
+                on_line=on_line,
+                group=ctx.processes,
+                kill_grace=ctx.settings.kill_grace_seconds,
+            ),
+            VERSION_TIMEOUT,
+        )
+    except (TimeoutError, ProcessStartError):
+        return None
+    return parse_version("\n".join(lines)) if result.exit_code == 0 else None
 
 
 def _parse(line: bytes) -> dict[str, Any] | None:

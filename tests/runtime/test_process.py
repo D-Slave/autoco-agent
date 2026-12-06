@@ -96,3 +96,27 @@ def test_scrubber_masks_secrets_and_paths(tmp_path: Path) -> None:
     assert "~/notes" in cleaned
     assert cleaned.count(MASK) == 3
     assert scrubber.head("가" * 2000, limit=10).endswith("…")
+
+
+@pytest.mark.parametrize(
+    ("secret", "kept"),
+    [
+        ("AKIAIOSFODNN7EXAMPLE", ""),
+        ("ASIAY34FZKBOKMUTVV7A", ""),
+        ("xoxb-1234567890-abcdefghijkl", ""),
+        ("xoxp-12345-67890-abcdefabcdef", ""),
+        ("xapp-1-A0123456789-abcdef", ""),
+        ("npm_" + "a1B2" * 9, ""),
+        ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", ""),
+        ("Bearer abcdefghij0123456789", "Bearer "),
+        ("bearer  tok.en-value_1234", "bearer  "),
+    ],
+)
+def test_scrubber_masks_more_token_shapes(secret: str, kept: str) -> None:
+    cleaned = Scrubber(home=Path("/nonexistent-home")).clean(f"값: {secret} 끝")
+    assert cleaned == f"값: {kept}{MASK} 끝"
+
+
+def test_scrubber_leaves_ordinary_text() -> None:
+    text = "AKIA는 접두어일 뿐이고 bearer 토큰 설명, commit 0123456789abcdef0123456789abcdef01234567"
+    assert Scrubber(home=Path("/nonexistent-home")).clean(text) == text

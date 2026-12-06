@@ -15,5 +15,18 @@ def test_migrations_create_tables_in_wal_mode(tmp_path: Path) -> None:
     assert {"flows", "runs", "steps", "run_events", "meta", "alembic_version"} <= tables
     with engine.connect() as connection:
         assert connection.execute(text("PRAGMA journal_mode")).scalar() == "wal"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0001"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+    engine.dispose()
+
+
+def test_step_log_count_uses_index(tmp_path: Path) -> None:
+    engine = create_db_engine(tmp_path / "data.db")
+    migrate(engine)
+    assert "ix_run_events_step_id_kind" in {i["name"] for i in inspect(engine).get_indexes("run_events")}
+    assert "processes_json" in {c["name"] for c in inspect(engine).get_columns("steps")}
+    with engine.connect() as connection:
+        plan = connection.execute(
+            text("EXPLAIN QUERY PLAN SELECT count(*) FROM run_events WHERE step_id = 'x' AND kind = 'log'")
+        ).fetchall()
+    assert any("ix_run_events_step_id_kind" in str(row) for row in plan), plan
     engine.dispose()

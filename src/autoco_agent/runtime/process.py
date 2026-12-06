@@ -5,22 +5,32 @@
 - 새 세션(프로세스 그룹)으로 시작해 취소·시간 초과 때 그룹 전체에 SIGTERM → 유예 → SIGKILL을 보낸다.
   자식이 스스로 setsid로 빠져나가면 잡지 못한다(P0 노드는 읽기 전용 모델·git·gh만 실행한다).
 - stdout은 줄 단위로 넘기고, 한 줄이 상한을 넘으면 내용 없이 길이만 알린다. stderr는 앞부분만 보관한다.
+- 단계의 프로세스 그룹 목록이 바뀌면 `ProcessGroup.on_change`로 알린다(실행기가 DB에 적는다). 서버가 갑자기 죽은 뒤
+  다시 켜지면 `kill_orphan`이 그 기록으로 남은 그룹을 찾아 멈춘다(그룹 리더가 살아 있고, 명령·시작 시각이 기록과 맞을 때만).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import signal
+import subprocess
+import time
 from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
 
 DEFAULT_MAX_LINE = 1024 * 1024
 STDERR_LIMIT = 4 * 1024
 CHUNK = 64 * 1024
 EXIT_GRACE = 5.0
+# 기록한 시작 시각과 실제 프로세스 시작 시각의 허용 차이(ps lstart는 초 단위)
+ORPHAN_START_TOLERANCE = 5.0
 
 # 모든 자식에 넘기는 이름(값은 서버를 띄운 셸에서). PATH는 설정값으로 따로 넣는다
 BASE_ENV_NAMES = (
@@ -60,23 +70,40 @@ class ProcessStartError(Exception):
     """실행 파일이 없거나 시작하지 못했다(경로는 메시지에 넣지 않는다)."""
 
 
+ProcessRecord = dict[str, Any]  # {"pgid": int, "exe": str, "startedAt": float(유닉스 초)}
+
+
 @dataclass
 class ProcessGroup:
-    """한 단계가 띄운 프로세스들. 취소 때 남은 것을 모두 멈춘다."""
+    """한 단계가 띄운 프로세스들. 취소 때 남은 것을 모두 멈춘다. 목록이 바뀌면 on_change(기록 목록)."""
 
     grace: float = 5.0
-    _pids: set[int] = field(default_factory=set)
+    on_change: Callable[[list[ProcessRecord]], None] | None = None
+    _pids: dict[int, ProcessRecord] = field(default_factory=dict)
 
-    def add(self, pid: int) -> None:
-        self._pids.add(pid)
+    def add(self, pid: int, exe: str = "") -> None:
+        self._pids[pid] = {"pgid": pid, "exe": exe, "startedAt": time.time()}
+        self._notify()
 
     def discard(self, pid: int) -> None:
-        self._pids.discard(pid)
+        if self._pids.pop(pid, None) is not None:
+            self._notify()
+
+    def records(self) -> list[ProcessRecord]:
+        return list(self._pids.values())
+
+    def _notify(self) -> None:
+        if self.on_change is None:
+            return
+        try:
+            self.on_change(self.records())
+        except Exception:
+            log.exception("could not record child processes")
 
     async def kill_all(self) -> None:
         for pid in list(self._pids):
             await kill_tree(pid, self.grace)
-            self._pids.discard(pid)
+            self.discard(pid)
 
 
 def child_env(
@@ -199,7 +226,7 @@ async def run_process(
     except OSError as exc:
         raise ProcessStartError(f"could not start process (errno {exc.errno})") from None
     if group is not None:
-        group.add(proc.pid)
+        group.add(proc.pid, argv[0])
     readers = asyncio.gather(
         _read_lines(proc.stdout, on_line, max_line),
         _read_head(proc.stderr, stderr_limit),
@@ -255,3 +282,65 @@ async def _cancel(task: asyncio.Task[ProcessResult]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError, ProcessStartError):
         await task
+
+
+# 갑자기 죽은 서버가 남긴 프로세스 그룹 -------------------------------------------------------
+def _ps(pid: int, column: str) -> str:
+    try:
+        out = subprocess.run(
+            ["/bin/ps", "-ww", "-o", f"{column}=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def _started_at(pid: int) -> float | None:
+    raw = _ps(pid, "lstart")
+    try:
+        return time.mktime(time.strptime(" ".join(raw.split()), "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        return None
+
+
+def owned_orphan(record: ProcessRecord) -> bool:
+    """기록한 그룹이 아직 있고 우리가 띄운 그것으로 보이면 True(최선의 확인).
+
+    그룹 리더(pid = pgid)가 살아 있고, 명령줄 앞부분에 기록한 실행 파일 이름이 있고, 시작 시각이 기록과
+    ORPHAN_START_TOLERANCE 안일 때만. pid가 다른 프로그램에 다시 쓰였으면 시작 시각이 달라 건드리지 않는다.
+    리더가 이미 끝났고 자손만 남은 그룹은 확인할 수 없어 건드리지 않는다.
+    """
+    pgid, exe, started = record.get("pgid"), record.get("exe"), record.get("startedAt")
+    if not isinstance(pgid, int) or pgid <= 1 or pgid == os.getpgrp():
+        return False
+    if not isinstance(exe, str) or not exe or not isinstance(started, int | float):
+        return False
+    if not _group_alive(pgid):
+        return False
+    actual = _started_at(pgid)
+    if actual is None or abs(actual - float(started)) > ORPHAN_START_TOLERANCE:
+        return False
+    name = os.path.basename(exe)
+    words = _ps(pgid, "command").split()[:3]
+    return any(os.path.basename(word) == name for word in words)
+
+
+def kill_orphan(record: ProcessRecord, grace: float) -> bool:
+    """owned_orphan이면 그룹 전체에 SIGTERM → grace → SIGKILL(동기, 시작 때 한 번). 멈췄으면 True."""
+    if not owned_orphan(record):
+        return False
+    pgid = int(record["pgid"])
+    if not _signal_group(pgid, signal.SIGTERM):
+        return False
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        if not _group_alive(pgid):
+            return True
+        time.sleep(0.05)
+    _signal_group(pgid, signal.SIGKILL)
+    return True

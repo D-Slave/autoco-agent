@@ -37,7 +37,7 @@ class WorkParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     label: str = Field(default="", max_length=20)
-    mode: str = Field(default="ok", pattern=r"^(ok|fail|sleep|crash)$")
+    mode: str = Field(default="ok", pattern=r"^(ok|fail|sleep|crash|badout|secret|chatty)$")
     seconds: float = Field(default=0.0, ge=0, le=60)
 
 
@@ -59,6 +59,15 @@ async def _work(ctx: Any, params: WorkParams, inputs: dict[str, Any]) -> NodeRes
         raise RuntimeError("boom")
     if params.mode == "sleep":
         await asyncio.sleep(params.seconds)
+    if params.mode == "badout":
+        return Succeeded({"out": {"value": object()}})  # JSON으로 저장할 수 없는 출력
+    if params.mode == "secret":
+        return Succeeded(
+            {"out": {"note": "key AKIAIOSFODNN7EXAMPLE", "list": ["xoxb-1234567890-abcdefghijkl"]}}
+        )
+    if params.mode == "chatty":
+        for index in range(50):
+            ctx.log("worker", f"line {index}")
     return Succeeded({"out": {"label": params.label, "from": inputs.get("in")}})
 
 

@@ -12,6 +12,7 @@ class StepErrorCode(StrEnum):
     INVALID_INPUT = "INVALID_INPUT"
     NODE_FAILED = "NODE_FAILED"
     MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED"
+    CLAUDE_TOO_OLD = "CLAUDE_TOO_OLD"
     MODEL_AUTH_FAILED = "MODEL_AUTH_FAILED"
     MODEL_RATE_LIMITED = "MODEL_RATE_LIMITED"
     MODEL_FAILED = "MODEL_FAILED"
@@ -30,6 +31,7 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.INVALID_INPUT: "단계 입력이 올바르지 않습니다",
     StepErrorCode.NODE_FAILED: "노드가 실패했습니다",
     StepErrorCode.MODEL_NOT_CONFIGURED: "모델 CLI를 찾을 수 없거나 시작할 수 없습니다",
+    StepErrorCode.CLAUDE_TOO_OLD: "claude CLI가 너무 오래됐습니다(2.1.248 이상 필요). 터미널에서 `claude update`를 실행하세요",
     StepErrorCode.MODEL_AUTH_FAILED: "모델 CLI 인증에 실패했습니다(터미널에서 다시 로그인하세요)",
     StepErrorCode.MODEL_RATE_LIMITED: "모델 사용량 한도에 걸렸습니다",
     StepErrorCode.MODEL_FAILED: "모델 실행이 실패했습니다",

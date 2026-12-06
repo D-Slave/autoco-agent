@@ -54,7 +54,7 @@ class Params(BaseModel):
     runner: Literal["claude", "codex"] = Field(
         default="claude",
         title="실행기",
-        description="설계를 맡길 CLI(이 컴퓨터에 로그인된 것)",
+        description="설계를 맡길 CLI(이 컴퓨터에 로그인된 것). Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있어 기본은 Claude",
         json_schema_extra={"x-widget": "select", "x-enum-titles": ["Claude", "Codex"]},
     )
     model: str = Field(

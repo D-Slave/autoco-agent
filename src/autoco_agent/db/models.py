@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, Text
+from sqlalchemy import Column, Index, Text
 from sqlmodel import Field, SQLModel
 
 
@@ -59,12 +59,15 @@ class StepRow(SQLModel, table=True):
     wait_message: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     decision: str | None = Field(default=None, max_length=20)
     decision_note: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    # 지금 돌고 있는 자식 프로세스 그룹 목록(JSON: [{"pgid", "exe", "startedAt"}]). 갑자기 죽은 뒤 복구 때 멈춘다
+    processes_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     started_at: datetime | None = None
     finished_at: datetime | None = None
 
 
 class RunEventRow(SQLModel, table=True):
     __tablename__ = "run_events"
+    __table_args__ = (Index("ix_run_events_step_id_kind", "step_id", "kind"),)
 
     id: int | None = Field(default=None, primary_key=True)
     run_id: str = Field(index=True, max_length=32)

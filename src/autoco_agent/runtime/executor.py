@@ -4,6 +4,11 @@
 - 서버 재시작: RUNNING이던 단계는 다시 해도 되는 노드면 PENDING, 아니면 FAILED(INTERRUPTED). WAITING_HUMAN은 그대로.
 - 취소: 도는 단계의 asyncio 작업을 취소한다(프로세스 실행기가 자식 프로세스 그룹을 멈춘다) → CANCELLED.
 - 서버를 끌 때는 단계를 취소하되 상태를 바꾸지 않는다(다음 시작 때 재시작 규칙).
+- 단계 작업이 어떻게 끝나든(첫 await 전 취소, 노드·결과 저장 중 예외 포함) 작업 완료 콜백이 `_tasks`를 비우고
+  단계를 끝 상태로 바꾼다(RUNNING으로 남지 않게). 예상 못 한 예외는 FAILED(INTERNAL, 고정 문구).
+- 갑자기 죽은 뒤 다시 켜지면, 단계가 기록해 둔 자식 프로세스 그룹이 아직 남아 있고 우리 것으로 보이면 먼저 멈춘다.
+- 단계 출력은 저장하기 전에 가린다(토큰 모양·알려 준 비밀값). 뒤 노드(예: 설계 PR 커밋)도 가린 값을 받는다.
+- 단계별 로그 수는 메모리에서 센다(단계 시작·복구 때 DB에서 한 번 읽는다).
 상태 규칙(전이·도출)은 core.run_state에 있다. 여기는 저장·알림·작업만 한다.
 """
 
@@ -11,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 from datetime import timedelta
@@ -39,6 +45,8 @@ from autoco_agent.db.models import RunRow, StepRow, utcnow
 from autoco_agent.runtime.cleanup import cleanup_work_dirs
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.events import EventHub
+from autoco_agent.runtime.process import ProcessRecord, kill_orphan
+from autoco_agent.runtime.scrub import Scrubber
 from autoco_agent.runtime.views import run_summary_json, step_json
 
 log = logging.getLogger(__name__)
@@ -62,7 +70,8 @@ class Executor:
         self.db = db
         self.registry = registry
         self.hub = hub
-        self._tasks: dict[str, tuple[str, asyncio.Task[None]]] = {}  # step id → (run id, 작업)
+        self._tasks: dict[str, tuple[str, asyncio.Task[NodeResult]]] = {}  # step id → (run id, 작업)
+        self._log_counts: dict[str, int] = {}  # step id → 남긴 로그 수(처음 쓸 때 DB에서 한 번 센다)
         self._wake = asyncio.Event()
         self._loop_task: asyncio.Task[None] | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
@@ -78,13 +87,12 @@ class Executor:
 
     async def stop(self) -> None:
         self._stopping = True
-        for task in (self._loop_task, self._cleanup_task):
-            if task is not None:
-                task.cancel()
-        tasks = [task for _, task in self._tasks.values()]
-        for task in tasks:
+        background = [t for t in (self._loop_task, self._cleanup_task) if t is not None]
+        steps = [task for _, task in self._tasks.values()]
+        pending: list[asyncio.Task[Any]] = [*steps, *background]
+        for task in pending:
             task.cancel()
-        for task in [*tasks, *(t for t in (self._loop_task, self._cleanup_task) if t)]:
+        for task in pending:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
         self._tasks.clear()
@@ -105,8 +113,28 @@ class Executor:
     def recover(self) -> None:
         for run in repo.active_runs(self.db):
             for step in repo.steps_of(self.db, run.id):
+                self._kill_orphans(run, step)
                 self._recover_step(run, step)
             self._settle(run.id)
+        self._log_counts.clear()  # 복구 로그용으로 센 값(다시 도는 단계는 처음 로그 때 DB에서 다시 센다)
+
+    def _kill_orphans(self, run: RunRow, step: StepRow) -> None:
+        """갑자기 죽은 서버가 남긴 이 단계의 자식 프로세스 그룹을 멈춘다(우리 것으로 보일 때만)."""
+        if not step.processes_json:
+            return
+        try:
+            records = json.loads(step.processes_json)
+        except ValueError:
+            records = []
+        killed = 0
+        for record in records if isinstance(records, list) else []:
+            if isinstance(record, dict) and kill_orphan(record, self.settings.kill_grace_seconds):
+                killed += 1
+        repo.update_step(self.db, step.id, processes_json=None)
+        if killed:
+            self._log(
+                run.id, step, "worker", f"서버가 갑자기 멈춰 남은 자식 프로세스 그룹 {killed}개를 멈췄습니다"
+            )
 
     def _recover_step(self, run: RunRow, step: StepRow) -> None:
         definition = self.registry.get(step.node_type, step.type_version)
@@ -162,6 +190,8 @@ class Executor:
         inputs = self._inputs_for(graph, step.node_id, steps)
         task = asyncio.create_task(self._run_step(run, graph, step, inputs), name=f"step-{step.id}")
         self._tasks[step.id] = (run.id, task)
+        # 첫 await 전에 취소돼 코루틴 몸통이 한 줄도 돌지 않아도 완료 콜백은 반드시 불린다
+        task.add_done_callback(functools.partial(self._step_done, run.id, step.id))
 
     def _inputs_for(self, graph: Graph, node_id: str, steps: dict[str, StepRow]) -> dict[str, Any]:
         inputs: dict[str, Any] = {}
@@ -172,21 +202,53 @@ class Executor:
         return inputs
 
     # 단계 실행 ---------------------------------------------------------------------
-    async def _run_step(self, run: RunRow, graph: Graph, step: StepRow, inputs: dict[str, Any]) -> None:
+    async def _run_step(self, run: RunRow, graph: Graph, step: StepRow, inputs: dict[str, Any]) -> NodeResult:
         definition = self.registry.get(step.node_type, step.type_version)
+        return await self._execute(run, graph, step, inputs, definition)
+
+    def _step_done(self, run_id: str, step_id: str, task: asyncio.Task[NodeResult]) -> None:
+        """단계 작업이 끝나면(성공·실패·취소·예외 모두) 불린다. 단계를 RUNNING으로 남기지 않는다."""
+        self._tasks.pop(step_id, None)
+        self._log_counts.pop(step_id, None)
+        if self._stopping:
+            return  # 서버를 끄는 중: 상태는 다음 시작 때 재시작 규칙으로
         try:
-            result = await self._execute(run, graph, step, inputs, definition)
-        except asyncio.CancelledError:
-            self._tasks.pop(step.id, None)
-            if self._stopping:
-                raise
-            self._finish_cancelled(run.id, step.id)
-            return
-        except BaseException:
-            self._tasks.pop(step.id, None)
-            raise
-        self._tasks.pop(step.id, None)
-        self._apply_result(run.id, step.id, result)
+            if task.cancelled():
+                self._finish_cancelled(run_id, step_id)
+                return
+            error = task.exception()
+            if error is not None:
+                log.error("step task failed: %s", type(error).__name__)
+                self._fail_internal(run_id, step_id)
+                return
+            self._apply_result(run_id, step_id, task.result())
+        except Exception as exc:
+            log.error("could not record step result: %s", type(exc).__name__)
+            self._fail_internal(run_id, step_id)
+
+    def _fail_internal(self, run_id: str, step_id: str) -> None:
+        """결과를 저장하다 예외가 나도 단계를 FAILED(INTERNAL, 고정 문구)로 끝내고 실행을 정리한다."""
+        try:
+            step = repo.get_step(self.db, step_id)
+            if step is not None and step.status == StepStatus.RUNNING.value:
+                updated = repo.update_step(
+                    self.db,
+                    step_id,
+                    status=StepStatus.FAILED.value,
+                    error_code=StepErrorCode.INTERNAL.value,
+                    error_detail=None,
+                    outputs_json=None,
+                    usage_json=None,
+                    processes_json=None,
+                    finished_at=utcnow(),
+                )
+                repo.add_event(self.db, run_id, step_id, "step", {"step": step_json(updated)})
+                self.hub.notify(run_id)
+            self._settle(run_id)
+        except Exception as exc:
+            log.error("could not mark step failed: %s", type(exc).__name__)
+        finally:
+            self.wake()
 
     async def _execute(
         self,
@@ -206,7 +268,8 @@ class Executor:
         ctx = self._context(run, step, definition)
         timeout = self.settings.timeout_override_seconds or definition.spec.timeout_seconds
         try:
-            return await asyncio.wait_for(definition.execute(ctx, params, inputs), timeout)
+            result = await asyncio.wait_for(definition.execute(ctx, params, inputs), timeout)
+            return scrub_result(result, ctx.scrubber)
         except TimeoutError:
             return Failed(StepErrorCode.TIMEOUT)
         except asyncio.CancelledError:
@@ -235,7 +298,11 @@ class Executor:
             _sink=sink,
         )
         ctx.processes.grace = self.settings.kill_grace_seconds
+        ctx.processes.on_change = functools.partial(self._record_processes, step.id)
         return ctx
+
+    def _record_processes(self, step_id: str, records: list[ProcessRecord]) -> None:
+        repo.update_step(self.db, step_id, processes_json=json.dumps(records) if records else None)
 
     def _apply_result(self, run_id: str, step_id: str, result: NodeResult) -> None:
         step = repo.get_step(self.db, step_id)
@@ -376,9 +443,12 @@ class Executor:
         tool: str | None = None,
         is_error: bool = False,
     ) -> None:
-        count = repo.count_step_logs(self.db, step.id)
+        count = self._log_counts.get(step.id)
+        if count is None:
+            count = repo.count_step_logs(self.db, step.id)  # 단계마다 한 번(색인 ix_run_events_step_id_kind)
         if count > MAX_LOGS_PER_STEP:
             return
+        self._log_counts[step.id] = count + 1
         if count == MAX_LOGS_PER_STEP:
             kind, text, tool, is_error = (
                 "worker",
@@ -407,3 +477,24 @@ class Executor:
             except Exception:
                 log.exception("work folder cleanup failed")
             await asyncio.sleep(self.settings.cleanup_interval_seconds)
+
+
+def scrub_value(value: Any, scrubber: Scrubber) -> Any:
+    """출력 JSON 안의 모든 글을 가린다(키는 그대로). 길이는 자르지 않는다."""
+    if isinstance(value, str):
+        return scrubber.clean(value)
+    if isinstance(value, list):
+        return [scrub_value(item, scrubber) for item in value]
+    if isinstance(value, dict):
+        return {key: scrub_value(item, scrubber) for key, item in value.items()}
+    return value
+
+
+def scrub_result(result: NodeResult, scrubber: Scrubber) -> NodeResult:
+    if isinstance(result, Succeeded):
+        return Succeeded(scrub_value(result.outputs, scrubber), usage=result.usage)
+    if isinstance(result, WaitHuman):
+        return WaitHuman(scrubber.clean(result.message))
+    if isinstance(result, Failed) and result.detail:
+        return Failed(result.code, scrubber.head(result.detail, 1000))
+    return result

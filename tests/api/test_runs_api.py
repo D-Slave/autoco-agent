@@ -144,5 +144,13 @@ def test_environment_endpoint_shape(api: TestClient) -> None:
     body = api.get("/api/environment").json()
     assert set(body) == {"os", "python", "app", "dataDir", "tools"}
     assert [t["name"] for t in body["tools"]] == ["claude", "codex", "gh", "git"]
-    assert set(body["tools"][0]) == {"name", "required", "installed", "version", "loggedIn", "hint"}
+    assert set(body["tools"][0]) == {
+        "name",
+        "required",
+        "installed",
+        "version",
+        "loggedIn",
+        "outdated",
+        "hint",
+    }
     assert body["app"]["port"] == 7357

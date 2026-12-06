@@ -212,6 +212,42 @@ def test_cancel_kills_hanging_claude(api: TestClient, world: World) -> None:
     raise AssertionError("claude grandchild survived cancel")
 
 
+def test_old_claude_fails_fast(api: TestClient, world: World) -> None:
+    (world.bin / "version").write_text("2.1.100 (Claude Code)\n")
+    run = start_example(api)
+    done = wait_status(api, run["id"], "FAILED", "WAITING_HUMAN")
+    design = step(done, "design")
+    assert (done["status"], design["errorCode"]) == ("FAILED", "CLAUDE_TOO_OLD")
+    assert "2.1.248" in design["errorMessage"]
+    assert world.calls("claude") == []  # 설계 실행(-p)은 시작하지 않았다
+
+
+def test_environment_flags_old_claude(api: TestClient, world: World) -> None:
+    (world.bin / "version").write_text("2.1.100 (Claude Code)\n")
+    tools = {t["name"]: t for t in api.get("/api/environment?refresh=1").json()["tools"]}
+    assert tools["claude"]["outdated"] is True
+    assert "claude update" in tools["claude"]["hint"]
+    assert tools["gh"]["outdated"] is None
+    (world.bin / "version").write_text("2.1.248 (Claude Code)\n")
+    tools = {t["name"]: t for t in api.get("/api/environment?refresh=1").json()["tools"]}
+    assert tools["claude"]["outdated"] is False and tools["claude"]["hint"] is None
+
+
+def test_spec_secrets_are_masked_before_storing_and_commit(api: TestClient, world: World) -> None:
+    world.scenario("design-secret")
+    run = start_example(api)
+    waiting = wait_status(api, run["id"], "WAITING_HUMAN", "FAILED")
+    markdown = step(waiting, "design")["outputs"]["spec"]["markdown"]
+    assert "AKIAABCDEFGHIJKLMNOP" not in markdown and "abcdefghijklmnop123456" not in markdown
+    assert "[가림]" in markdown
+    approve_id = step(waiting, "approve")["id"]
+    api.post(f"/api/runs/{run['id']}/steps/{approve_id}/approve", json={})
+    done = wait_status(api, run["id"], "SUCCEEDED", "FAILED")
+    branch = step(done, "pr")["outputs"]["pr"]["branch"]
+    document = world.git("show", f"{branch}:docs/agent/issue-1.md")
+    assert "AKIAABCDEFGHIJKLMNOP" not in document and "[가림]" in document
+
+
 def test_missing_gh_login(api: TestClient, world: World) -> None:
     (world.bin / "token").write_text("")
     run = start_example(api)

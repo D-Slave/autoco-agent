@@ -18,11 +18,16 @@ from typing import Any
 
 from autoco_agent import __version__
 from autoco_agent.config import Settings
+from autoco_agent.runtime.claude import MIN_CLAUDE_VERSION, claude_too_old, parse_version, version_text
 from autoco_agent.runtime.process import ProcessStartError, child_env, run_process
 
 PROBE_TIMEOUT = 10.0
 CACHE_SECONDS = 30.0
 SIZE_LIMIT_FILES = 200_000
+CLAUDE_OUTDATED_HINT = (
+    f"Claude Code가 너무 오래됐습니다({version_text(MIN_CLAUDE_VERSION)} 이상 필요: 읽기 전용 실행 옵션 --restricted). "
+    "터미널에서 `claude update`를 실행하세요"
+)
 
 
 @dataclass(frozen=True)
@@ -34,11 +39,10 @@ class ToolCheck:
     hint_missing: str
     hint_logged_out: str | None
     pass_env: tuple[str, ...] = ()
+    fixed_env: tuple[tuple[str, str], ...] = ()
 
 
-async def _run(
-    command: str, args: list[str], settings: Settings, pass_env: tuple[str, ...]
-) -> tuple[int, str]:
+async def _run(command: str, args: list[str], settings: Settings, tool: ToolCheck) -> tuple[int, str]:
     executable = shutil.which(command, path=settings.child_path)
     if executable is None:
         return 127, ""
@@ -53,7 +57,7 @@ async def _run(
             run_process(
                 [executable, *args],
                 cwd=Path.home(),
-                env=child_env(settings.child_path, pass_env),
+                env=child_env(settings.child_path, tool.pass_env, dict(tool.fixed_env)),
                 on_line=on_line,
                 kill_grace=1.0,
             ),
@@ -106,7 +110,9 @@ class EnvironmentProbe:
                 ["auth", "status"],
                 "gh CLI를 설치하세요: brew install gh",
                 "터미널에서 `gh auth login`을 실행하세요",
-                ("GH_CONFIG_DIR", "GH_HOST"),
+                ("GH_CONFIG_DIR",),
+                # GitHub 호스트는 AUTOCO_AGENT_GITHUB_URL 하나가 기준(runtime.github와 같다)
+                (("GH_HOST", s.github_host),) if s.github_host else (),
             ),
             ToolCheck("git", s.git_command, True, None, "git을 설치하세요: xcode-select --install", None),
         ]
@@ -144,18 +150,21 @@ class EnvironmentProbe:
         }
 
     async def _check(self, tool: ToolCheck) -> dict[str, Any]:
-        code, output = await _run(tool.command, ["--version"], self.settings, tool.pass_env)
+        code, output = await _run(tool.command, ["--version"], self.settings, tool)
         if code == 127:
-            return self._tool_json(tool, False, None, None, tool.hint_missing)
+            return self._tool_json(tool, False, None, None, None, tool.hint_missing)
         version = output.strip().splitlines()[0][:100] if code == 0 and output.strip() else None
+        outdated = claude_too_old(parse_version(version or "")) if tool.name == "claude" else None
         logged_in = await self._logged_in(tool)
         hint = tool.hint_logged_out if logged_in is False else None
-        return self._tool_json(tool, True, version, logged_in, hint)
+        if outdated:
+            hint = CLAUDE_OUTDATED_HINT
+        return self._tool_json(tool, True, version, logged_in, outdated, hint)
 
     async def _logged_in(self, tool: ToolCheck) -> bool | None:
         if tool.login_args is None:
             return None
-        code, output = await _run(tool.command, tool.login_args, self.settings, tool.pass_env)
+        code, output = await _run(tool.command, tool.login_args, self.settings, tool)
         if code == 124:
             return None
         if tool.name == "claude":
@@ -164,7 +173,12 @@ class EnvironmentProbe:
 
     @staticmethod
     def _tool_json(
-        tool: ToolCheck, installed: bool, version: str | None, logged_in: bool | None, hint: str | None
+        tool: ToolCheck,
+        installed: bool,
+        version: str | None,
+        logged_in: bool | None,
+        outdated: bool | None,
+        hint: str | None,
     ) -> dict[str, Any]:
         return {
             "name": tool.name,
@@ -172,6 +186,7 @@ class EnvironmentProbe:
             "installed": installed,
             "version": version,
             "loggedIn": logged_in,
+            "outdated": outdated,
             "hint": hint,
         }
 
