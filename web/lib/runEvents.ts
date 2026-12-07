@@ -45,12 +45,29 @@ const SUMMARY_KEYS: readonly (keyof RunSummary)[] = [
   "finishedAt",
 ];
 
+/**
+ * 단계 하나를 바꾼다. `steps`는 노드마다 현재(가장 큰) 회차만 들고(P1 API 3.1), 새 회차가 오면 지난 단계는 `history`로 옮긴다.
+ */
 function replaceStep(run: RunDetail, step: Step): RunDetail {
-  const exists = run.steps.some((s) => s.id === step.id);
-  return {
-    ...run,
-    steps: exists ? run.steps.map((s) => (s.id === step.id ? step : s)) : [...run.steps, step],
-  };
+  if (run.steps.some((s) => s.id === step.id)) {
+    return { ...run, steps: run.steps.map((s) => (s.id === step.id ? step : s)) };
+  }
+  const history = run.history ?? [];
+  if (history.some((s) => s.id === step.id)) {
+    return { ...run, history: history.map((s) => (s.id === step.id ? step : s)) };
+  }
+  const current = run.steps.find((s) => s.nodeId === step.nodeId);
+  if (!current) return { ...run, steps: [...run.steps, step] };
+  if ((step.iteration ?? 0) > (current.iteration ?? 0)) {
+    return { ...run, steps: run.steps.map((s) => (s.nodeId === step.nodeId ? step : s)), history: [...history, current] };
+  }
+  // 지난 회차 단계가 늦게 왔다
+  return { ...run, history: [...history, step] };
+}
+
+/** 지금 단계들의 가장 큰 회차(되돌림이 일어나면 커진다). */
+export function maxIteration(run: RunDetail | null): number {
+  return (run?.steps ?? []).reduce((m, s) => Math.max(m, s.iteration ?? 0), 0);
 }
 
 function isStep(value: unknown): value is Step {

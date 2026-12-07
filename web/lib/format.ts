@@ -106,6 +106,18 @@ const STEP_ERROR_TITLES: Record<string, string> = {
   GITHUB_NOT_CONFIGURED: "GitHub 설정 필요",
   GITHUB_FAILED: "GitHub 요청 실패",
   GIT_FAILED: "git 실패",
+  SANDBOX_UNAVAILABLE: "샌드박스를 쓸 수 없음",
+  LOOP_LIMIT: "되돌림 상한에 닿음",
+  FEEDBACK_UNHANDLED: "지적을 받을 연결 없음",
+  CHANGE_EMPTY: "바뀐 파일 없음",
+  CHANGE_TOO_LARGE: "변경이 너무 큼",
+  CHANGE_FORBIDDEN: "금지된 경로를 바꿈",
+  CHECKS_NOT_CONFIGURED: "검사 설정 파일 없음",
+  CHECKS_CONFIG_INVALID: "검사 설정 파일이 틀림",
+  CHECKS_FAILED_TO_START: "검사를 시작하지 못함",
+  SENSITIVE_CHANGE: "민감한 경로 변경",
+  MERGE_CONDITIONS_UNMET: "병합 조건이 모자람",
+  CI_TIMEOUT: "CI 기다리기 시간 초과",
   INTERNAL: "서버 내부 오류",
 };
 
@@ -118,6 +130,12 @@ const STEP_ERROR_HINTS: Record<string, string> = {
   MODEL_RATE_LIMITED: "사용량 한도에 걸렸습니다. 한도가 풀린 뒤 다시 실행하세요.",
   GITHUB_NOT_CONFIGURED: "터미널에서 `gh auth login`을 실행하세요. GH_HOST를 쓴다면 AUTOCO_AGENT_GITHUB_URL의 호스트와 같아야 합니다.",
   INTERRUPTED: "다시 하면 안 되는 단계라 실패로 두었습니다. 새로 실행하세요.",
+  SANDBOX_UNAVAILABLE: "환경 점검 화면의 샌드박스 항목을 보세요. Linux는 bubblewrap이 필요하고, Ubuntu 23.10 이상은 README의 \"Linux 샌드박스\"대로 AppArmor 프로필을 더해야 합니다.",
+  LOOP_LIMIT: "되돌려 고쳐도 지적이 남았습니다. 마지막 지적은 이 단계의 출력에 있습니다. 흐름의 되돌림 상한을 올리거나 이슈를 나눠 다시 실행하세요.",
+  CHECKS_NOT_CONFIGURED: "레포 기본 브랜치에 .autoco-agent.yml을 두세요(검사 명령은 그 파일에서만 읽습니다). README에 예가 있습니다.",
+  CHECKS_CONFIG_INVALID: ".autoco-agent.yml 모양을 고쳐 기본 브랜치에 올린 뒤 다시 실행하세요. 덧붙인 글에 틀린 곳이 있습니다.",
+  SENSITIVE_CHANGE: "CI 설정·에이전트 설정 같은 민감한 경로가 바뀌었습니다. 앞에 사람 승인을 두거나, 병합은 GitHub에서 직접 하세요.",
+  MERGE_CONDITIONS_UNMET: "병합하려면 같은 커밋에서 로컬 검사 통과, GitHub 검사 통과, 사람 승인이 모두 있어야 합니다.",
 };
 
 export function stepErrorTitle(code: string | null | undefined): string | null {

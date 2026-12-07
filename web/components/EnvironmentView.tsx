@@ -3,9 +3,22 @@
 import { useState } from "react";
 import { ErrorBox } from "@/components/common";
 import { useApi } from "@/components/SessionProvider";
-import { CLAUDE_OUTDATED_HINT, formatBytes, outdatedText } from "@/lib/format";
+import { CLAUDE_OUTDATED_HINT, formatBytes, formatTime, outdatedText } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
-import type { EnvironmentInfo, ToolInfo } from "@/lib/types";
+import type { EnvironmentInfo, PollerInfo, SandboxInfo, ToolInfo } from "@/lib/types";
+
+const SANDBOX_KINDS: Record<string, string> = {
+  "sandbox-exec": "sandbox-exec(macOS)",
+  bubblewrap: "bubblewrap(Linux)",
+};
+
+/** 샌드박스 시험 항목(P1 설계 4.1). 통과 = 실제로 막혔다. */
+export const SANDBOX_CHECK_TITLES: Record<string, string> = {
+  workWrite: "작업 폴더에는 쓸 수 있음",
+  secretRead: "비밀 폴더 읽기가 막힘",
+  outsideWrite: "작업 폴더 밖 쓰기가 막힘",
+  network: "바깥 연결이 막힘",
+};
 
 /** 빨간 표시: 필수인데 없거나 로그인이 안 됐거나 버전이 너무 낮음(계약 5장). */
 export function toolProblem(tool: ToolInfo): boolean {
@@ -49,6 +62,8 @@ export function EnvironmentView() {
             <h2>도구</h2>
             <ToolTable tools={data.tools} />
           </section>
+          {data.sandbox && <SandboxSection sandbox={data.sandbox} />}
+          {data.poller && <PollerSection poller={data.poller} />}
           <section>
             <h2>이 컴퓨터</h2>
             <dl className="kv">
@@ -131,5 +146,59 @@ export function ToolTable({ tools }: { tools: ToolInfo[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+export function SandboxSection({ sandbox }: { sandbox: SandboxInfo }) {
+  return (
+    <section data-testid="sandbox" data-available={sandbox.available ? "true" : "false"}>
+      <h2>샌드박스</h2>
+      <p>
+        {sandbox.available ? <span className="badge tone-ok">쓸 수 있음</span> : <span className="badge tone-bad">쓸 수 없음</span>}{" "}
+        {sandbox.kind ? (SANDBOX_KINDS[sandbox.kind] ?? sandbox.kind) : "이 OS에서 쓸 샌드박스가 없습니다"}
+        {sandbox.version && <span className="muted small"> {sandbox.version}</span>}
+        {sandbox.checkedAt && <span className="muted small"> · 시험 {formatTime(sandbox.checkedAt)}</span>}
+      </p>
+      {sandbox.checks.length > 0 && (
+        <ul className="check-list">
+          {sandbox.checks.map((c) => (
+            <li key={c.name} data-check={c.name}>
+              {c.passed ? <span className="badge tone-ok">통과</span> : <span className="badge tone-bad">실패</span>} {SANDBOX_CHECK_TITLES[c.name] ?? c.name}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!sandbox.available && (
+        <p className="small">명령을 실행하는 노드(구현·검사)와 리뷰·설계 노드는 샌드박스 없이 시작하지 않습니다.</p>
+      )}
+      {sandbox.hint && <p className="small hint-text">{sandbox.hint}</p>}
+    </section>
+  );
+}
+
+export function PollerSection({ poller }: { poller: PollerInfo }) {
+  const limited = poller.rateLimitedUntil;
+  return (
+    <section data-testid="poller">
+      <h2>라벨 확인</h2>
+      <dl className="kv">
+        <div>
+          <dt>켜진 흐름</dt>
+          <dd>{poller.activeFlows}개</dd>
+        </div>
+        <div>
+          <dt>마지막 확인</dt>
+          <dd>{poller.lastPollAt ? formatTime(poller.lastPollAt) : "아직 없음"}</dd>
+        </div>
+        {limited && (
+          <div>
+            <dt>호출 한도</dt>
+            <dd>
+              <span className="badge tone-warn">대기</span> GitHub 호출 한도에 걸려 {formatTime(limited)}까지 확인을 미룹니다
+            </dd>
+          </div>
+        )}
+      </dl>
+    </section>
   );
 }

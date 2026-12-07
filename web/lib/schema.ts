@@ -46,7 +46,7 @@ export interface SkillFieldSchema {
   maxItems: number;
 }
 
-const SKILL_STAGES: readonly SkillStage[] = ["design", "implement", "test"];
+const SKILL_STAGES: readonly SkillStage[] = ["design", "implement", "review", "test"];
 
 function parseSkillField(name: string, raw: unknown): SkillFieldSchema | null {
   if (!isRecord(raw) || raw.type !== "array" || raw["x-widget"] !== "skill-picker") return null;
@@ -62,12 +62,42 @@ function parseSkillField(name: string, raw: unknown): SkillFieldSchema | null {
   };
 }
 
+/** 짧은 글 목록 칸(`type: array`, `x-widget: string-list`, P1 API 1.1). 예: 무시할 검사 이름. */
+export interface ListFieldSchema {
+  name: string;
+  title: string;
+  description?: string;
+  maxItems: number;
+  itemMaxLength: number;
+}
+
+function parseListField(name: string, raw: unknown): ListFieldSchema | null {
+  if (!isRecord(raw) || raw.type !== "array" || raw["x-widget"] !== "string-list") return null;
+  if (!isRecord(raw.items) || raw.items.type !== "string") return null;
+  const maxItems = optionalNumber(raw.maxItems);
+  const itemMax = optionalNumber(raw.items.maxLength);
+  return {
+    name,
+    title: optionalString(raw.title) ?? name,
+    description: optionalString(raw.description),
+    maxItems: maxItems !== undefined && maxItems > 0 ? Math.floor(maxItems) : 50,
+    itemMaxLength: itemMax !== undefined && itemMax > 0 ? Math.floor(itemMax) : 200,
+  };
+}
+
+/** 저장된 params(신뢰하지 않음)에서 글 목록 값만 꺼낸다. */
+export function stringListFrom(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
 export interface ParsedSchema {
   schema: FormSchema;
   /** 그리지 못하는 칸 이름 */
   unsupported: string[];
   /** 스킬 고르기 칸(SchemaForm 밖에서 SkillPicker로 그린다) */
   skillFields: SkillFieldSchema[];
+  /** 글 목록 칸(SchemaForm 밖에서 StringListField로 그린다) */
+  listFields: ListFieldSchema[];
 }
 
 export function parseFormSchema(raw: unknown): ParsedSchema | null {
@@ -75,12 +105,15 @@ export function parseFormSchema(raw: unknown): ParsedSchema | null {
   const properties: Record<string, FieldSchema> = {};
   const unsupported: string[] = [];
   const skillFields: SkillFieldSchema[] = [];
+  const listFields: ListFieldSchema[] = [];
   if (isRecord(raw.properties)) {
     for (const [name, value] of Object.entries(raw.properties)) {
       const field = parseField(value);
       const skillField = field ? null : parseSkillField(name, value);
+      const listField = field || skillField ? null : parseListField(name, value);
       if (field) properties[name] = field;
       else if (skillField) skillFields.push(skillField);
+      else if (listField) listFields.push(listField);
       else unsupported.push(name);
     }
   }
@@ -89,6 +122,7 @@ export function parseFormSchema(raw: unknown): ParsedSchema | null {
     schema: { type: "object", title: optionalString(raw.title), properties, required },
     unsupported,
     skillFields,
+    listFields,
   };
 }
 
@@ -103,6 +137,7 @@ export function pickFields(parsed: ParsedSchema, names: readonly string[]): Pars
     schema: { ...parsed.schema, properties, required: parsed.schema.required.filter((r) => names.includes(r)) },
     unsupported: [],
     skillFields: [],
+    listFields: [],
   };
 }
 

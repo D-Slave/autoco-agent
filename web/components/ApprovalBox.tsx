@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useApi } from "@/components/SessionProvider";
 import { ApiError, errorText } from "@/lib/api";
 import type { Step } from "@/lib/types";
@@ -11,11 +11,17 @@ export const NOTE_MAX = 4000;
 export function ApprovalBox({
   runId,
   step,
+  rejectLoops = false,
+  children,
   onDecided,
   onStale,
 }: {
   runId: string;
   step: Step;
+  /** 반려 출력이 앞 노드로 이어져 있으면 반려해도 실행이 끝나지 않는다(human.approval v2). */
+  rejectLoops?: boolean;
+  /** 무엇을 승인하는지(설계·변경·PR), 텍스트로 그린 것 */
+  children?: ReactNode;
   onDecided: (step: Step) => void;
   /** 이미 다른 곳에서 결정됐을 때(409 STEP_NOT_WAITING) */
   onStale: () => void;
@@ -26,7 +32,10 @@ export function ApprovalBox({
   const [error, setError] = useState<string | null>(null);
 
   const decide = async (action: "approve" | "reject") => {
-    if (action === "reject" && !window.confirm("반려하면 이 실행은 '반려됨'으로 끝납니다. 반려할까요?")) return;
+    const question = rejectLoops
+      ? "반려하면 메모를 지적으로 넘겨 앞 단계부터 다시 합니다. 반려할까요?"
+      : "반려하면 이 실행은 '반려됨'으로 끝납니다. 반려할까요?";
+    if (action === "reject" && !window.confirm(question)) return;
     setBusy(action);
     setError(null);
     try {
@@ -49,6 +58,8 @@ export function ApprovalBox({
     <section className="approval" data-testid="approval-box" aria-label="승인 대기">
       <h3>승인 대기</h3>
       {step.waitMessage && <p className="wait-message">{step.waitMessage}</p>}
+      {children && <div className="approval-subjects">{children}</div>}
+      {rejectLoops && <p className="muted small">반려하면 메모가 지적이 되어 앞 단계로 되돌아갑니다(되돌림 상한 안에서).</p>}
       <label htmlFor={`note-${step.id}`}>메모(선택)</label>
       <textarea
         id={`note-${step.id}`}

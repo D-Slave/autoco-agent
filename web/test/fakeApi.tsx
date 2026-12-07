@@ -12,11 +12,19 @@ export interface FakeCall {
   body: unknown;
 }
 
+function parseBody(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 export function fakeApi(routes: Record<string, Route | unknown>) {
   const calls: FakeCall[] = [];
   const fetchImpl = vi.fn(async (input: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const body = typeof init?.body === "string" ? parseBody(init.body) : undefined;
     calls.push({ method, url: input, body });
     const pathOnly = input.split("?")[0];
     const handler = routes[`${method} ${input}`] ?? routes[`${method} ${pathOnly}`];

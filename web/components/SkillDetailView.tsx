@@ -9,8 +9,13 @@ import { DiffList, SkillFiles, SkippedList } from "@/components/SkillContent";
 import { ApiError } from "@/lib/api";
 import { formatBytes, safeHttpsUrl } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
-import { kindLabel, receivedAt, shortSha, skillErrorText, STAGE_LABELS } from "@/lib/skills";
-import type { CheckUpdateResponse, SaveResult, SkillDetail } from "@/lib/types";
+import { isExternal, kindLabel, receivedAt, shortSha, skillErrorText, STAGE_LABELS, TRUST_STAGES } from "@/lib/skills";
+import type { CheckUpdateResponse, SaveResult, SkillDetail, SkillStage } from "@/lib/types";
+
+/** 신뢰를 켤 때 보이는 경고(쓰기·명령 실행 단계). */
+export function trustWarning(stage: SkillStage): string {
+  return `${STAGE_LABELS[stage]} 단계는 코드를 고치고 명령을 실행합니다. 이 스킬 내용이 그 모델의 지시문이 됩니다. 내용을 다 읽고 믿을 수 있을 때만 켜세요. 켤까요?`;
+}
 
 type Banner = { tone: "ok" | "warn" | "bad"; text: string } | null;
 
@@ -66,6 +71,15 @@ function Detail({ skill, onChange }: { skill: SkillDetail; onChange: (next: Skil
     run(async () => {
       onChange(await api.patch<SkillDetail>(base, { version: skill.version, enabled: !skill.enabled }));
     });
+
+  const setTrust = (stage: SkillStage, on: boolean) => {
+    if (on && !window.confirm(trustWarning(stage))) return;
+    const next = on ? [...skill.trustedStages.filter((s) => s !== stage), stage] : skill.trustedStages.filter((s) => s !== stage);
+    void run(async () => {
+      onChange(await api.patch<SkillDetail>(base, { version: skill.version, trustedStages: next }));
+      setBanner({ tone: "ok", text: on ? `${STAGE_LABELS[stage]} 단계 신뢰를 켰습니다.` : `${STAGE_LABELS[stage]} 단계 신뢰를 껐습니다.` });
+    });
+  };
 
   const remove = () => {
     if (!window.confirm("이 스킬을 지울까요? 지난 실행에 고정한 사본은 남습니다.")) return;
@@ -192,6 +206,8 @@ function Detail({ skill, onChange }: { skill: SkillDetail; onChange: (next: Skil
         {skill.builtin && <p className="muted small">내장 스킬은 출력 형식을 맡아 늘 맨 앞에 들어가며 고치거나 지울 수 없습니다.</p>}
       </section>
 
+      {!skill.builtin && <TrustSection skill={skill} busy={busy} onSet={setTrust} />}
+
       {check && (
         <section className="card" data-testid="update-check">
           <h2>업데이트 확인</h2>
@@ -223,5 +239,34 @@ function Detail({ skill, onChange }: { skill: SkillDetail; onChange: (next: Skil
         <SkillFiles files={skill.files} />
       </section>
     </main>
+  );
+}
+
+/** 단계별 신뢰 켜기(설계 P1 5.2): 외부 스킬을 구현·테스트 단계에 쓰려면 켜야 한다. */
+function TrustSection({ skill, busy, onSet }: { skill: SkillDetail; busy: boolean; onSet: (stage: SkillStage, on: boolean) => void }) {
+  const stages = TRUST_STAGES.filter((s) => skill.stages.includes(s));
+  if (stages.length === 0) return null;
+  return (
+    <section className="card" data-testid="trust-section">
+      <h2>신뢰</h2>
+      {isExternal(skill) ? (
+        <>
+          <p className="small">
+            이 스킬은 내가 직접 쓰지 않은 외부 스킬입니다. 코드를 고치고 명령을 실행하는 단계에 쓰려면 단계마다 신뢰를 켜야 합니다. 업데이트하면 신뢰는 다시 꺼집니다.
+          </p>
+          {stages.map((stage) => {
+            const on = skill.trustedStages.includes(stage);
+            return (
+              <label key={stage} className="check-label" data-stage={stage}>
+                <input type="checkbox" checked={on} disabled={busy} onChange={(e) => onSet(stage, e.target.checked)} />
+                <span>{STAGE_LABELS[stage]} 단계에 써도 됩니다</span>
+              </label>
+            );
+          })}
+        </>
+      ) : (
+        <p className="muted small">직접 올린 스킬이라 신뢰 확인 없이 {stages.map((s) => STAGE_LABELS[s]).join("·")} 단계에 쓸 수 있습니다.</p>
+      )}
+    </section>
   );
 }
