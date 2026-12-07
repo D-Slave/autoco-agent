@@ -6,7 +6,7 @@ import { errorText } from "@/lib/api";
 import { statusLabel, toneOf } from "@/lib/format";
 import { indexNodeTypes, type NodeTypeIndex } from "@/lib/graph";
 import { useLoad } from "@/lib/hooks";
-import type { NodeTypesResponse } from "@/lib/types";
+import type { EnvironmentInfo, NodeTypesResponse } from "@/lib/types";
 
 export function StatusBadge({ status }: { status: string }) {
   return (
@@ -54,4 +54,11 @@ export function useNodeTypes() {
     cachedNodeTypes = { response, index: indexNodeTypes(response.nodeTypes) };
     return cachedNodeTypes;
   });
+}
+
+/** 샌드박스를 못 쓰는지(환경 점검). `needed`일 때만 묻는다. 모르면(불러오는 중·오류·옛 서버) false. */
+export function useSandboxUnavailable(needed: boolean): boolean {
+  const api = useApi();
+  const env = useLoad<EnvironmentInfo>(needed ? "environment" : null, () => api.get<EnvironmentInfo>("/api/environment"));
+  return needed && env.data?.sandbox?.available === false;
 }

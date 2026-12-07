@@ -32,7 +32,7 @@ import {
   type IssueIndex,
   type NodeTypeIndex,
 } from "@/lib/graph";
-import type { Graph, GraphNode, NodeTypeSpec, PortSpec, PortTypeInfo, StepStatus } from "@/lib/types";
+import type { Graph, GraphEdge, GraphNode, LoopUse, NodeTypeSpec, PortSpec, PortTypeInfo, StepStatus } from "@/lib/types";
 
 /** 팔레트에서 끌어 오는 항목의 dataTransfer 종류(값은 노드 종류 키 `type@version`). */
 export const PALETTE_MIME = "application/x-autoco-agent-node";
@@ -43,6 +43,8 @@ interface CanvasNodeData extends Record<string, unknown> {
   portTypes: PortTypeInfo[];
   status: StepStatus | undefined;
   issueCount: number;
+  iteration: number;
+  sandboxWarning: boolean;
 }
 
 type CanvasNode = Node<CanvasNodeData, "step">;
@@ -67,6 +69,8 @@ function PortRow({ port, side, portTypes }: { port: PortSpec; side: "in" | "out"
         {port.title}
         {side === "in" && port.required && <span className="required">*</span>}
         <span className="port-type">{typeTitle}</span>
+        {side === "out" && port.branch && <span className="port-tag" title="갈래: 실행 때 갈래 포트 중 하나만 채웁니다">갈래</span>}
+        {side === "in" && port.loopTarget && <span className="port-tag" title="되돌림 연결을 받는 입력">↺</span>}
       </span>
     </div>
   );
@@ -74,19 +78,24 @@ function PortRow({ port, side, portTypes }: { port: PortSpec; side: "in" | "out"
 
 /** 노드 하나. 내용은 텍스트뿐이다(이름·속성은 HTML로 그리지 않는다). */
 function StepNodeView({ data, selected }: NodeProps<CanvasNode>) {
-  const { node, spec, status, issueCount, portTypes } = data;
+  const { node, spec, status, issueCount, portTypes, iteration, sandboxWarning } = data;
   const classes = ["canvas-node", `cat-${(spec?.category ?? "unknown").replace(/[^a-z0-9-]/g, "")}`];
   if (selected) classes.push("selected");
   if (issueCount > 0) classes.push("has-issue");
   if (status) classes.push(`tone-${toneOf(status)}`);
+  if (status === "SKIPPED") classes.push("skipped");
   return (
     <div className={classes.join(" ")} data-testid="canvas-node" data-node={node.id} data-status={status}>
       <div className="canvas-node-head">
         <span className="canvas-node-title">{spec?.title ?? node.type}</span>
         {status && <span className={`badge tone-${toneOf(status)}`}>{statusLabel(status)}</span>}
       </div>
-      <div className="canvas-node-id">{node.id}</div>
+      <div className="canvas-node-id">
+        {node.id}
+        {iteration > 0 && <span className="iteration-tag">회차 {iteration + 1}</span>}
+      </div>
       {!spec && <div className="field-error small">알 수 없는 노드 종류</div>}
+      {sandboxWarning && <div className="warn-text small">샌드박스를 쓸 수 없어 시작하지 않습니다</div>}
       {issueCount > 0 && <div className="field-error small">문제 {issueCount}개</div>}
       <div className="canvas-node-ports">
         <div>
@@ -106,6 +115,16 @@ function StepNodeView({ data, selected }: NodeProps<CanvasNode>) {
 
 const NODE_TYPES = { step: StepNodeView };
 
+/** 연결 글: 갈래 포트에서 나가면 그 갈래 이름, 되돌림이면 ↺와 상한(실행 상세는 쓴 횟수/상한). */
+export function edgeLabel(edge: GraphEdge, graph: Graph, index: NodeTypeIndex, use?: LoopUse): string {
+  const source = graph.nodes.find((n) => n.id === edge.from.node);
+  const port = source ? specOf(index, source)?.outputs.find((p) => p.name === edge.from.port) : undefined;
+  const parts: string[] = [];
+  if (port?.branch) parts.push(port.title);
+  if (edge.loop) parts.push(use ? `↺ ${use.used}/${use.max}` : `↺ 최대 ${edge.loop.maxIterations}`);
+  return parts.join(" ");
+}
+
 export interface FlowCanvasProps {
   graph: Graph;
   index: NodeTypeIndex;
@@ -114,6 +133,15 @@ export interface FlowCanvasProps {
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string | null) => void;
   statusByNode?: Record<string, StepStatus>;
+  /** 노드별 현재 회차(실행 상세) */
+  iterationByNode?: Record<string, number>;
+  /** 되돌림 연결별 쓴 횟수(실행 상세) */
+  loops?: LoopUse[];
+  /** 환경 점검의 샌드박스를 못 쓸 때 샌드박스 노드에 경고를 단다 */
+  sandboxUnavailable?: boolean;
+  /** 고른 연결(edgeKey). 주면 부모가 들고 있다 */
+  selectedEdge?: string | null;
+  onSelectEdge?: (key: string | null) => void;
   issues?: IssueIndex;
   onGraphChange?: (update: (graph: Graph) => Graph) => void;
   onReject?: (reason: string) => void;
@@ -129,13 +157,23 @@ function CanvasInner({
   selectedNodeId,
   onSelectNode,
   statusByNode,
+  iterationByNode,
+  loops,
+  sandboxUnavailable,
+  selectedEdge: controlledEdge,
+  onSelectEdge,
   issues,
   onGraphChange,
   onReject,
   onDropType,
 }: FlowCanvasProps) {
   const flow = useReactFlow<CanvasNode, Edge>();
-  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [ownEdge, setOwnEdge] = useState<string | null>(null);
+  // 노드는 늘 새 객체로 넘긴다(제어 모드). 잰 크기를 들고 있다가 함께 넘기지 않으면, 실행 상태가 바뀌어 다시 그릴 때
+  // React Flow가 크기를 잃고 노드를 숨긴 채 둔다(visibility: hidden)
+  const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const selectedEdge = onSelectEdge ? (controlledEdge ?? null) : ownEdge;
+  const setSelectedEdge = (key: string | null) => (onSelectEdge ? onSelectEdge(key) : setOwnEdge(key));
 
   const nodes: CanvasNode[] = graph.nodes.map((node) => ({
     id: node.id,
@@ -147,8 +185,11 @@ function CanvasInner({
       portTypes,
       status: statusByNode?.[node.id],
       issueCount: issues?.byNode.get(node.id)?.length ?? 0,
+      iteration: iterationByNode?.[node.id] ?? 0,
+      sandboxWarning: sandboxUnavailable === true && specOf(index, node)?.sandboxed === true,
     },
     selected: node.id === selectedNodeId,
+    measured: sizes[node.id],
     draggable: editable,
     connectable: editable,
     deletable: editable,
@@ -158,6 +199,8 @@ function CanvasInner({
     const key = edgeKey(edge);
     const bad = (issues?.byEdge.get(i)?.length ?? 0) > 0;
     const fromStatus = statusByNode?.[edge.from.node];
+    const classes = [bad ? "edge-bad" : "", edge.loop ? "edge-loop" : "", fromStatus === "SKIPPED" ? "edge-skipped" : ""].filter(Boolean);
+    const label = edgeLabel(edge, graph, index, loops?.find((l) => l.edge === i));
     return {
       id: key,
       source: edge.from.node,
@@ -165,7 +208,11 @@ function CanvasInner({
       sourceHandle: outHandle(edge.from.port),
       targetHandle: inHandle(edge.to.port),
       markerEnd: { type: MarkerType.ArrowClosed },
-      className: bad ? "edge-bad" : undefined,
+      className: classes.length ? classes.join(" ") : undefined,
+      style: edge.loop ? { strokeDasharray: "6 4" } : undefined,
+      label: label || undefined,
+      labelBgPadding: [4, 2] as [number, number],
+      labelBgBorderRadius: 4,
       animated: fromStatus === "RUNNING",
       selected: key === selectedEdge,
       selectable: editable,
@@ -174,6 +221,14 @@ function CanvasInner({
   });
 
   const onNodesChange = (changes: NodeChange<CanvasNode>[]) => {
+    const measured = changes.flatMap((c) => (c.type === "dimensions" && c.dimensions ? [[c.id, c.dimensions] as const] : []));
+    if (measured.length > 0) {
+      setSizes((current) => {
+        const next = { ...current };
+        for (const [id, size] of measured) next[id] = { width: size.width, height: size.height };
+        return next;
+      });
+    }
     for (const change of changes) {
       if (change.type === "select" && change.selected) onSelectNode(change.id);
       if (!editable || !onGraphChange) continue;

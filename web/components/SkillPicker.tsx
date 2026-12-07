@@ -11,6 +11,7 @@ import {
   MAX_RUN_SKILL_BYTES,
   MAX_SKILLS,
   moveSkill,
+  needsTrust,
   removeSkill,
   sourceText,
   STAGE_LABELS,
@@ -50,6 +51,8 @@ export function SkillPicker({
   const selection = describeSelection(value, skills, stage);
   const chosenIds = new Set(value);
   const available = skills.filter((s) => usable(s, stage) && !chosenIds.has(s.id));
+  // 쓰기 단계(구현·테스트)의 외부 스킬은 스킬 상세에서 그 단계를 신뢰해야 고를 수 있다
+  const untrusted = skills.filter((s) => s.enabled && !s.builtin && s.stages.includes(stage) && needsTrust(s, stage));
   const full = value.length >= maxItems;
 
   return (
@@ -66,7 +69,11 @@ export function SkillPicker({
           return (
             <li key={id} className={skill ? "skill-row" : "skill-row skill-missing"} data-skill={id}>
               <span className="skill-name">{skill ? skill.name : `쓸 수 없는 스킬(${id.slice(0, 8)})`}</span>
-              {skill ? <span className="muted small">{sourceText(skill)}</span> : <span className="badge tone-warn">지워졌거나 꺼짐</span>}
+              {skill ? (
+                <span className="muted small">{sourceText(skill)}</span>
+              ) : (
+                <span className="badge tone-warn">{untrusted.some((s) => s.id === id) ? "신뢰 확인 필요" : "지워졌거나 꺼짐"}</span>
+              )}
               <span className="spacer" />
               <button
                 type="button"
@@ -131,6 +138,19 @@ export function SkillPicker({
             더할 스킬이 없습니다. <GuardedLink href="/design/skills/">스킬</GuardedLink>에서 들여오세요.
           </p>
         )
+      )}
+
+      {untrusted.length > 0 && (
+        <p className="muted small" data-testid="untrusted-skills">
+          {STAGE_LABELS[stage]} 단계를 신뢰하지 않은 외부 스킬 {untrusted.length}개는 고를 수 없습니다:{" "}
+          {untrusted.map((s, i) => (
+            <span key={s.id}>
+              {i > 0 && ", "}
+              <GuardedLink href={`/design/skills/detail/?id=${encodeURIComponent(s.id)}`}>{s.name}</GuardedLink>
+            </span>
+          ))}
+          . 스킬 상세에서 신뢰를 켜세요.
+        </p>
       )}
 
       <SelectionSummary skills={skills} value={value} stage={stage} />

@@ -3,6 +3,7 @@ import {
   eventsUrl,
   initialRunViewState,
   MAX_LOGS,
+  maxIteration,
   parseEventId,
   reconnectDelay,
   runViewReducer,
@@ -71,6 +72,23 @@ describe("runViewReducer", () => {
     expect(state.run?.steps.find((s) => s.id === "s2")?.status).toBe("WAITING_HUMAN");
     expect(state.logs.map((l) => l.text)).toEqual(["waiting"]);
     expect(state.lastEventId).toBe(3);
+  });
+
+  it("새 회차 단계는 같은 노드의 현재 단계를 바꾸고 지난 단계는 history로 옮긴다(P1 API 3.1)", () => {
+    const again = { ...step("s3", "approve", "PENDING"), iteration: 1 };
+    const state = apply(
+      loaded,
+      { type: "sse", event: "step", id: 1, data: { step: step("s2", "approve", "REJECTED") } },
+      { type: "sse", event: "step", id: 2, data: { step: again } },
+      { type: "sse", event: "step", id: 3, data: { step: { ...again, status: "WAITING_HUMAN" } } },
+      { type: "sse", event: "step", id: 4, data: { step: { ...step("s2", "approve", "REJECTED"), decisionNote: "늦게 온 갱신" } } },
+    );
+    expect(state.run?.steps.map((s) => [s.id, s.status])).toEqual([
+      ["s1", "PENDING"],
+      ["s3", "WAITING_HUMAN"],
+    ]);
+    expect(state.run?.history?.map((s) => [s.id, s.decisionNote])).toEqual([["s2", "늦게 온 갱신"]]);
+    expect(maxIteration(state.run)).toBe(1);
   });
 
   it("ignores replayed events after reconnecting", () => {

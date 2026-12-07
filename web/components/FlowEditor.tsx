@@ -3,19 +3,26 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
-import { ErrorBox, Notice, useNodeTypes } from "@/components/common";
+import { ErrorBox, Notice, useNodeTypes, useSandboxUnavailable } from "@/components/common";
 import { FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
 import { RunStartDialog } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
 import { SkillPickerField } from "@/components/SkillPicker";
+import { StringListField } from "@/components/StringListField";
 import { useApi } from "@/components/SessionProvider";
 import { ApiError, errorText } from "@/lib/api";
 import {
   addNode,
+  edgeKey,
   groupByCategory,
   indexIssues,
+  LABEL_TRIGGER,
+  LOOP_MAX,
+  LOOP_MIN,
   portTypeTitle,
+  removeEdge,
   removeNode,
+  setLoopMax,
   setParams,
   specOf,
   typeKey,
@@ -24,7 +31,7 @@ import {
 import { useLeaveGuard, useLoad } from "@/lib/hooks";
 import { setLeaveGuard } from "@/lib/leaveGuard";
 import { skillIdsFrom } from "@/lib/skills";
-import { defaultsOf, parseFormSchema, validateValues, valuesFrom } from "@/lib/schema";
+import { defaultsOf, parseFormSchema, stringListFrom, validateValues, valuesFrom } from "@/lib/schema";
 import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, Validation } from "@/lib/types";
 
 const PERMISSION_TITLES: Record<string, string> = {
@@ -32,7 +39,13 @@ const PERMISSION_TITLES: Record<string, string> = {
   WRITE_REPO: "레포 쓰기",
   GITHUB_WRITE: "GitHub 쓰기",
   MODEL: "AI 모델",
+  MERGE: "병합",
 };
+
+/** 내보내기 주소(GET, 같은 출처 쿠키로 받는다). 저장한 버전을 내보낸다. */
+export function exportHref(flowId: string): string {
+  return `/api/flows/${encodeURIComponent(flowId)}/export`;
+}
 
 export function nameProblem(name: string): string | null {
   const trimmed = name.trim();
@@ -90,14 +103,28 @@ function EditorBody({
   const [graph, setGraph] = useState<Graph>(initial.graph);
   const [dirty, setDirty] = useState(false);
   const [validation, setValidation] = useState<Validation>(initial.validation);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelectedNode] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdgeKey] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
+  const [toggling, setToggling] = useState(false);
   const [conflict, setConflict] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [showRun, setShowRun] = useState(false);
   const validateSeq = useRef(0);
 
   useLeaveGuard(dirty);
+  const sandboxUnavailable = useSandboxUnavailable(graph.nodes.some((n) => specOf(index, n)?.sandboxed === true));
+  const labelTrigger = saved.trigger === LABEL_TRIGGER;
+
+  // 노드와 연결 중 하나만 골라 오른쪽에 속성을 보인다
+  const setSelected = (nodeId: string | null) => {
+    setSelectedNode(nodeId);
+    if (nodeId !== null) setSelectedEdgeKey(null);
+  };
+  const setSelectedEdge = (key: string | null) => {
+    setSelectedEdgeKey(key);
+    if (key !== null) setSelectedNode(null);
+  };
 
   const changeGraph = (update: (g: Graph) => Graph) => {
     setGraph((g) => update(g));
@@ -173,6 +200,26 @@ function EditorBody({
     }
   };
 
+  const toggleActive = async () => {
+    const turnOn = saved.active !== true;
+    if (turnOn && !window.confirm("켜면 몇 분마다 레포의 라벨을 읽고, 쓰기 권한자가 라벨을 단 이슈마다 이 흐름을 실행합니다. 켤까요?")) return;
+    setToggling(true);
+    setBanner(null);
+    try {
+      const result = await api.post<Flow>(`/api/flows/${encodeURIComponent(saved.id)}/${turnOn ? "activate" : "deactivate"}`);
+      setSaved(result);
+      setBanner(
+        turnOn
+          ? { tone: "ok", text: "켰습니다. 라벨이 붙은 이슈를 주기적으로 확인합니다(환경 점검에서 상태를 봅니다)." }
+          : { tone: "info", text: "껐습니다. 라벨을 더 확인하지 않습니다." },
+      );
+    } catch (err) {
+      setBanner({ tone: "bad", text: errorText(err) });
+    } finally {
+      setToggling(false);
+    }
+  };
+
   const remove = async () => {
     if (!window.confirm("이 흐름을 지울까요? 이미 만든 실행 기록은 남습니다.")) return;
     try {
@@ -231,19 +278,52 @@ function EditorBody({
         <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !dirty}>
           {saving ? "저장하는 중…" : "저장"}
         </button>
+        {labelTrigger ? (
+          <>
+            {saved.active ? <span className="badge tone-ok">켜짐</span> : <span className="badge tone-muted">꺼짐</span>}
+            <button
+              type="button"
+              className="btn"
+              data-testid="toggle-active"
+              onClick={() => void toggleActive()}
+              disabled={toggling || dirty || (saved.active !== true && !saved.validation.valid)}
+              title={dirty ? "먼저 저장하세요" : saved.active !== true && !saved.validation.valid ? "검증 문제를 고치고 저장하세요" : undefined}
+            >
+              {saved.active ? "끄기" : "켜기"}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setShowRun(true)}
+            disabled={dirty || !saved.validation.valid}
+            title={dirty ? "먼저 저장하세요" : !saved.validation.valid ? "검증 문제를 고치고 저장하세요" : undefined}
+          >
+            실행
+          </button>
+        )}
+        <a className="btn" href={exportHref(saved.id)} download title={dirty ? "저장한 버전을 내보냅니다(저장 안 된 변경은 빠집니다)" : "JSON 파일로 내보냅니다"}>
+          내보내기
+        </a>
         <button
           type="button"
-          className="btn"
-          onClick={() => setShowRun(true)}
-          disabled={dirty || !saved.validation.valid}
-          title={dirty ? "먼저 저장하세요" : !saved.validation.valid ? "검증 문제를 고치고 저장하세요" : undefined}
+          className="btn btn-danger"
+          onClick={() => void remove()}
+          disabled={saved.active === true}
+          title={saved.active === true ? "켜져 있는 흐름은 지울 수 없습니다. 먼저 끄세요" : undefined}
         >
-          실행
-        </button>
-        <button type="button" className="btn btn-danger" onClick={() => void remove()}>
           지우기
         </button>
       </div>
+      {saved.imported && (
+        <Notice tone="warn">
+          가져온 흐름입니다. 추가 지시·스킬은 모델 지시문이 되니 노드마다 읽어 보고 저장하세요. 저장하면 이 표시가 사라집니다.
+        </Notice>
+      )}
+      {labelTrigger && !saved.active && (
+        <p className="muted small">라벨 트리거 흐름은 사람이 실행하지 않습니다. 저장한 뒤 켜 두면 라벨이 붙을 때 실행됩니다.</p>
+      )}
 
       {conflict !== null && (
         <div className="alert alert-warn" role="alert">
@@ -267,6 +347,9 @@ function EditorBody({
           editable
           selectedNodeId={selected}
           onSelectNode={setSelected}
+          selectedEdge={selectedEdge}
+          onSelectEdge={setSelectedEdge}
+          sandboxUnavailable={sandboxUnavailable}
           issues={issues}
           onGraphChange={changeGraph}
           onReject={(reason) => setBanner({ tone: "warn", text: reason })}
@@ -287,8 +370,24 @@ function EditorBody({
                 setSelected(null);
               }}
             />
+          ) : selectedEdge && graph.edges.some((e) => edgeKey(e) === selectedEdge) ? (
+            <EdgeProperties
+              key={selectedEdge}
+              edgeId={selectedEdge}
+              graph={graph}
+              index={index}
+              issues={graph.edges.flatMap((e, i) => (edgeKey(e) === selectedEdge ? (issues.byEdge.get(i) ?? []) : []))}
+              onChange={changeGraph}
+              onRemove={() => {
+                changeGraph((g) => removeEdge(g, selectedEdge));
+                setSelectedEdge(null);
+              }}
+            />
           ) : (
-            <p className="muted">노드를 누르면 속성이 보입니다. 왼쪽에서 노드를 끌어 놓고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 이으세요.</p>
+            <p className="muted">
+              노드를 누르면 속성이 보입니다. 왼쪽에서 노드를 끌어 놓고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 이으세요. 리뷰·검사의 지적을 앞 노드의
+              되돌림(↺) 입력으로 이으면 되돌림 연결(점선)이 됩니다.
+            </p>
           )}
           <ValidationList validation={validation} onSelect={setSelected} />
         </aside>
@@ -368,8 +467,10 @@ function NodeProperties({
     if (issue.code === "INVALID_PARAMS" && issue.field && !errors[issue.field]) errors[issue.field] = issue.message;
   }
   // 스킬 칸(목록 값)은 SchemaForm이 다루지 않으니 따로 들고 있다가 함께 저장한다
+  // 글 목록 칸도 마찬가지(SchemaForm 밖에서 그린다)
   const skillValues: Record<string, string[]> = {};
   for (const field of parsed?.skillFields ?? []) skillValues[field.name] = skillIdsFrom(node.params[field.name]);
+  for (const field of parsed?.listFields ?? []) skillValues[field.name] = stringListFrom(node.params[field.name]);
 
   return (
     <section className="node-props" data-testid="node-properties">
@@ -386,6 +487,7 @@ function NodeProperties({
               {PERMISSION_TITLES[p] ?? p}
             </span>
           ))}
+          {spec.executesCommands && <span className="badge tone-warn">명령 실행(샌드박스)</span>}
         </p>
       )}
       {spec && (
@@ -432,8 +534,83 @@ function NodeProperties({
           onChange={(next) => onChange((g) => setParams(g, node.id, { ...values, ...skillValues, [field.name]: next }))}
         />
       ))}
+      {parsed?.listFields.map((field) => (
+        <StringListField
+          key={field.name}
+          field={field}
+          value={skillValues[field.name] ?? []}
+          idPrefix={`param-${node.id}-${field.name}`}
+          onChange={(next) => onChange((g) => setParams(g, node.id, { ...values, ...skillValues, [field.name]: next }))}
+        />
+      ))}
       <button type="button" className="btn btn-danger btn-small" onClick={onRemove}>
         노드 지우기
+      </button>
+    </section>
+  );
+}
+
+/** 고른 연결: 어디서 어디로, 되돌림이면 상한(1~5). */
+function EdgeProperties({
+  edgeId,
+  graph,
+  index,
+  issues,
+  onChange,
+  onRemove,
+}: {
+  edgeId: string;
+  graph: Graph;
+  index: NodeTypeIndex;
+  issues: Issue[];
+  onChange: (update: (g: Graph) => Graph) => void;
+  onRemove: () => void;
+}) {
+  const edge = graph.edges.find((e) => edgeKey(e) === edgeId);
+  if (!edge) return null;
+  const portTitle = (nodeId: string, port: string, side: "inputs" | "outputs") => {
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    const spec = node ? specOf(index, node) : undefined;
+    return spec?.[side].find((p) => p.name === port)?.title ?? port;
+  };
+  const max = edge.loop?.maxIterations;
+  return (
+    <section className="node-props" data-testid="edge-properties">
+      <h2>{edge.loop ? "되돌림 연결" : "연결"}</h2>
+      <p className="small">
+        <code>{edge.from.node}</code> {portTitle(edge.from.node, edge.from.port, "outputs")} → <code>{edge.to.node}</code>{" "}
+        {portTitle(edge.to.node, edge.to.port, "inputs")}
+      </p>
+      {edge.loop && (
+        <div className="field">
+          <label htmlFor="loop-max">최대 되돌림 횟수</label>
+          <input
+            id="loop-max"
+            type="number"
+            inputMode="numeric"
+            min={LOOP_MIN}
+            max={LOOP_MAX}
+            step={1}
+            value={max ?? ""}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (e.target.value !== "" && Number.isFinite(n)) onChange((g) => setLoopMax(g, edgeId, n));
+            }}
+          />
+          <p className="help">
+            지적이 나오면 앞 노드부터 다시 합니다. 이 횟수({LOOP_MIN}~{LOOP_MAX})를 넘으면 단계가 실패합니다.
+          </p>
+        </div>
+      )}
+      {issues.length > 0 && (
+        <ul className="issue-list">
+          {issues.map((issue, i) => (
+            <li key={i}>{issue.message}</li>
+          ))}
+        </ul>
+      )}
+      <button type="button" className="btn btn-danger btn-small" onClick={onRemove}>
+        연결 지우기
       </button>
     </section>
   );

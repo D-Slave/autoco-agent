@@ -12,6 +12,10 @@ export interface PortSpec {
   type: PortTypeName;
   title: string;
   required: boolean;
+  /** 실행 때 채우지 않을 수 있는 출력(갈래). 같은 노드의 갈래 포트 중 하나만 채운다(P1 API 1장). */
+  branch?: boolean;
+  /** 되돌림 연결의 도착이 될 수 있는 입력(늘 feedback, 선택 입력). */
+  loopTarget?: boolean;
 }
 
 export type FieldType = "string" | "integer" | "number" | "boolean";
@@ -64,6 +68,10 @@ export interface NodeTypeSpec {
   skillStage?: SkillStage | null;
   /** 옛 버전 노드(지난 흐름·실행을 그리려고 남김): 팔레트에 보이지 않는다. */
   deprecated?: boolean;
+  /** 명령을 실행하는 노드(구현·검사): 외부 스킬 신뢰가 필요하고 샌드박스를 요구한다. */
+  executesCommands?: boolean;
+  /** 샌드박스 안에서 도는 노드. 환경 점검의 샌드박스를 못 쓰면 경고를 단다. */
+  sandboxed?: boolean;
 }
 
 export interface NodeTypesResponse {
@@ -84,9 +92,15 @@ export interface PortRef {
   port: string;
 }
 
+export interface LoopSpec {
+  maxIterations: number;
+}
+
 export interface GraphEdge {
   from: PortRef;
   to: PortRef;
+  /** 있으면 되돌림 연결(뒤 노드의 feedback → 앞 노드의 feedback 입력, 상한 1~5). */
+  loop?: LoopSpec;
 }
 
 export interface Graph {
@@ -116,6 +130,12 @@ export interface Flow {
   validation: Validation;
   createdAt: string | null;
   updatedAt: string | null;
+  /** 라벨 트리거 흐름이 켜져 있는지(다른 트리거면 늘 false). 옛 서버엔 없을 수 있다. */
+  active?: boolean;
+  /** 가져온 뒤 아직 저장하지 않은 흐름. */
+  imported?: boolean;
+  /** 트리거 노드 종류(없으면 null). */
+  trigger?: string | null;
 }
 
 export interface FlowSummary {
@@ -126,6 +146,9 @@ export interface FlowSummary {
   valid: boolean;
   createdAt: string | null;
   updatedAt: string | null;
+  active?: boolean;
+  imported?: boolean;
+  trigger?: string | null;
 }
 
 export type RunStatus = "QUEUED" | "RUNNING" | "WAITING_HUMAN" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "REJECTED";
@@ -168,7 +191,11 @@ export interface Step {
   nodeId: string;
   nodeType: string;
   typeVersion: number;
+  /** 되돌림 회차(0부터). 옛 실행엔 없을 수 있다. */
+  iteration?: number;
   status: StepStatus;
+  /** SKIPPED인 이유가 채워지지 않은 갈래면 true. */
+  skippedBranch?: boolean;
   attempt: number;
   errorCode: string | null;
   errorMessage: string | null;
@@ -181,10 +208,55 @@ export interface Step {
   finishedAt: string | null;
 }
 
+export interface LoopUse {
+  /** graph.edges 순번 */
+  edge: number;
+  used: number;
+  max: number;
+}
+
+export type RunTrigger = { kind: "manual" } | { kind: "label"; label: string; actor: string; eventId: number };
+
 export interface RunDetail extends RunSummary {
   graph: Graph;
   workDirRemoved: boolean;
+  /** 노드마다 현재(가장 큰) 회차 단계만 */
   steps: Step[];
+  /** 지난 회차 단계(노드 id·회차 순) */
+  history?: Step[];
+  loops?: LoopUse[];
+  trigger?: RunTrigger | { kind: string };
+}
+
+// ── P1 포트 값(P1 API 3.3). 모델 글·검사 출력·리뷰 지적은 신뢰하지 않는 글이다.
+
+export interface ChangedFile {
+  path: string;
+  added: number;
+  removed: number;
+  status: "added" | "modified" | "deleted" | "renamed" | string;
+  binary?: boolean;
+}
+
+export interface CheckResult {
+  name: string;
+  phase?: "setup" | "check" | string;
+  passed: boolean;
+  exitCode?: number | null;
+  timedOut?: boolean;
+  durationMs?: number;
+  outputTail?: string;
+}
+
+export interface DiffList {
+  files: ChangedFile[];
+  truncated: boolean;
+}
+
+export interface FileDiffText {
+  path: string;
+  diff: string;
+  truncated: boolean;
 }
 
 export type LogKind = "text" | "tool_call" | "tool_result" | "denied" | "system" | "worker" | "result" | string;
@@ -212,8 +284,26 @@ export interface ToolInfo {
   hint: string | null;
 }
 
+export interface SandboxInfo {
+  kind: "sandbox-exec" | "bubblewrap" | string | null;
+  available: boolean;
+  version: string | null;
+  checkedAt: string | null;
+  checks: { name: string; passed: boolean }[];
+  hint: string | null;
+}
+
+export interface PollerInfo {
+  activeFlows: number;
+  lastPollAt: string | null;
+  rateLimitedUntil: string | null;
+}
+
 export interface EnvironmentInfo {
   os: { name: string; version: string; supported: boolean };
+  /** P1. 옛 서버엔 없을 수 있다. */
+  sandbox?: SandboxInfo;
+  poller?: PollerInfo;
   python: { version: string };
   app: { version: string; port: number; concurrency: number; retentionDays: number };
   dataDir: { path: string; sizeBytes: number };
@@ -228,7 +318,7 @@ export function isTerminalRun(status: RunStatus): boolean {
 
 // ── 설계 페이지·스킬(docs/specs/2026-12-06-design-page-api.md). 스킬 이름·설명·내용은 신뢰하지 않는 글이다.
 
-export type SkillStage = "design" | "implement" | "test";
+export type SkillStage = "design" | "implement" | "review" | "test";
 export type SkillSourceKind = "BUILTIN" | "UPLOAD" | "LOCAL_CLAUDE" | "GITHUB" | "MARKETPLACE";
 
 export interface SkillSourceInfo {

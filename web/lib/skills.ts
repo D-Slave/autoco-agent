@@ -22,8 +22,12 @@ export const SOURCE_KIND_LABELS: Record<SkillSourceKind, string> = {
 export const STAGE_LABELS: Record<SkillStage, string> = {
   design: "설계",
   implement: "구현",
+  review: "리뷰",
   test: "테스트",
 };
+
+/** 쓰기·명령 실행 단계: 외부 스킬은 이 단계를 신뢰해야 고를 수 있다(설계 페이지 7장, P1 5.2). */
+export const TRUST_STAGES: readonly SkillStage[] = ["implement", "test"];
 
 const EXTERNAL_KINDS: readonly SkillSourceKind[] = ["GITHUB", "MARKETPLACE", "LOCAL_CLAUDE"];
 
@@ -169,8 +173,13 @@ export interface SkillSelection {
   external: Skill[];
 }
 
+/** 이 단계에서 쓰려면 신뢰 확인이 더 필요한지(외부 스킬 + 쓰기 단계 + 아직 신뢰 안 함). */
+export function needsTrust(skill: Skill, stage: SkillStage): boolean {
+  return TRUST_STAGES.includes(stage) && isExternal(skill) && !skill.trustedStages.includes(stage);
+}
+
 export function usable(skill: Skill, stage: SkillStage): boolean {
-  return skill.enabled && !skill.builtin && skill.stages.includes(stage);
+  return skill.enabled && !skill.builtin && skill.stages.includes(stage) && !needsTrust(skill, stage);
 }
 
 export function describeSelection(ids: string[], skills: Skill[], stage: SkillStage): SkillSelection {
@@ -224,7 +233,7 @@ export function pickedFrom(list: FileList | File[]): PickedFile[] {
   }));
 }
 
-function readText(blob: Blob): Promise<string> {
+export function readText(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");

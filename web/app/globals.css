@@ -19,6 +19,7 @@
   --cat-github: #24292f;
   --cat-ai: #1d7a8c;
   --cat-human: #c26a00;
+  --cat-check: #5a7d1a;
   color-scheme: light;
 }
 
@@ -43,6 +44,7 @@
     --cat-github: #c9d1d9;
     --cat-ai: #4fb8cc;
     --cat-human: #f0a24a;
+    --cat-check: #9fcc5a;
     color-scheme: dark;
   }
 }
@@ -980,4 +982,113 @@ textarea {
 }
 .diff .diff-del {
   color: var(--bad);
+}
+
+/* ── P1: 갈래·되돌림·회차·변경·검사 ───────────────────────────── */
+.cat-check {
+  border-left-color: var(--cat-check);
+}
+.port-tag {
+  display: inline-block;
+  margin-left: 0.25rem;
+  padding: 0 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.iteration-tag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.35rem;
+  border-radius: 4px;
+  background: var(--info-bg);
+  color: var(--info);
+  font-size: 11px;
+}
+.canvas-node.skipped {
+  opacity: 0.45;
+}
+.canvas .react-flow__edge.edge-loop .react-flow__edge-path {
+  stroke: var(--warn);
+}
+.canvas .react-flow__edge.edge-skipped .react-flow__edge-path {
+  opacity: 0.35;
+}
+.canvas .react-flow__edge-text {
+  font-size: 11px;
+  fill: var(--text);
+}
+.canvas .react-flow__edge-textbg {
+  fill: var(--surface);
+}
+.table.compact td,
+.table.compact th {
+  padding: 0.2rem 0.4rem;
+}
+.diff-add-text {
+  color: var(--ok);
+}
+.diff-del-text {
+  color: var(--bad);
+}
+.pre-block.diff {
+  font-size: 12px;
+  max-height: 32rem;
+}
+.pre-block.diff span {
+  display: block;
+}
+.diff-add {
+  background: var(--ok-bg);
+}
+.diff-del {
+  background: var(--bad-bg);
+}
+.diff-hunk {
+  color: var(--info);
+}
+.diff-file {
+  color: var(--muted);
+}
+.feedback-items,
+.check-results,
+.check-list,
+.string-list-items {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.4rem 0;
+}
+.feedback-items li,
+.check-results li {
+  margin-bottom: 0.5rem;
+}
+.check-results summary {
+  cursor: pointer;
+}
+.string-list-items li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.25rem;
+}
+.approval-subjects {
+  margin: 0.5rem 0;
+}
+.approval-subject {
+  border-left: 3px solid var(--border);
+  padding-left: 0.6rem;
+}
+.history details {
+  margin: 0.3rem 0;
+}
+.history summary {
+  cursor: pointer;
+}
+.step-body.nested {
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--border);
+}
+.hint-text {
+  white-space: pre-wrap;
 }

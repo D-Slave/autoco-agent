@@ -5,13 +5,51 @@ import { GuardedLink } from "@/components/AppShell";
 import { ApprovalBox } from "@/components/ApprovalBox";
 import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
 import { FlowCanvas } from "@/components/FlowCanvas";
+import { CheckResults, OutputValue, type StepRef } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
 import { useRunStream } from "@/components/useRunStream";
-import { ApiError, errorText, isRecord } from "@/lib/api";
-import { formatDuration, formatTime, safeHttpsUrl, stepErrorHint, stepErrorTitle } from "@/lib/format";
+import { ApiError, errorText } from "@/lib/api";
+import { formatDuration, formatTime, stepErrorHint, stepErrorTitle } from "@/lib/format";
 import { portTypeTitle, specOf, type NodeTypeIndex } from "@/lib/graph";
-import type { StreamStatus } from "@/lib/runEvents";
-import { isTerminalRun, type LogEvent, type PortTypeInfo, type RunDetail, type Step, type StepStatus } from "@/lib/types";
+import { maxIteration, type StreamStatus } from "@/lib/runEvents";
+import {
+  isTerminalRun,
+  type Graph,
+  type LogEvent,
+  type PortTypeInfo,
+  type RunDetail,
+  type RunTrigger,
+  type Step,
+  type StepStatus,
+} from "@/lib/types";
+
+const WAIT_CI = "github.wait_ci";
+const CHECK_RUN = "check.run";
+
+/** 사람 승인 단계가 무엇을 승인하는지: 그 단계 입력에 이어진 앞 단계 출력(설계·변경·PR). */
+export function approvalSubjects(
+  run: Pick<RunDetail, "graph" | "steps">,
+  step: Step,
+): { port: string; fromPort: string; source: Step; value: unknown }[] {
+  return run.graph.edges
+    .filter((e) => e.to.node === step.nodeId && !e.loop)
+    .flatMap((e) => {
+      const source = run.steps.find((s) => s.nodeId === e.from.node);
+      const value = source?.outputs?.[e.from.port];
+      return source && value !== undefined && value !== null ? [{ port: e.to.port, fromPort: e.from.port, source, value }] : [];
+    });
+}
+
+/** 반려 출력(`rejected`)이 이어져 있으면 반려해도 실행이 끝나지 않고 되돌아간다. */
+export function rejectLoopsBack(graph: Graph, nodeId: string): boolean {
+  return graph.edges.some((e) => e.from.node === nodeId && e.from.port === "rejected");
+}
+
+function triggerText(trigger: RunDetail["trigger"]): string | null {
+  if (!trigger || trigger.kind !== "label") return null;
+  const label = trigger as Extract<RunTrigger, { kind: "label" }>;
+  return `라벨 ${label.label} (${label.actor}님이 붙임)`;
+}
 
 const STREAM_LABELS: Record<StreamStatus, string> = {
   idle: "",
@@ -43,6 +81,16 @@ export function RunDetailView({ runId }: { runId: string }) {
   const statusByNode = useMemo(() => {
     const map: Record<string, StepStatus> = {};
     for (const step of run?.steps ?? []) map[step.nodeId] = step.status;
+    return map;
+  }, [run]);
+  // 되돌림이 일어나면(새 회차) 쓴 횟수·지난 회차를 서버에서 다시 읽는다(SSE 단계 이벤트에는 없다)
+  const iterationNow = maxIteration(run);
+  useEffect(() => {
+    if (iterationNow > 0) void refresh();
+  }, [iterationNow, refresh]);
+  const iterationByNode = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const step of run?.steps ?? []) map[step.nodeId] = step.iteration ?? 0;
     return map;
   }, [run]);
 
@@ -113,6 +161,12 @@ export function RunDetailView({ runId }: { runId: string }) {
             <dd>{typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value)}</dd>
           </div>
         ))}
+        {triggerText(run.trigger) && (
+          <div>
+            <dt>시작</dt>
+            <dd>{triggerText(run.trigger)}</dd>
+          </div>
+        )}
         <div>
           <dt>흐름</dt>
           <dd>
@@ -124,15 +178,37 @@ export function RunDetailView({ runId }: { runId: string }) {
       {run.workDirRemoved && <p className="muted small">보관 기간이 지나 작업 폴더를 지웠습니다.</p>}
       {actionError && <Notice tone="warn">{actionError}</Notice>}
 
-      {waiting.map((step) => (
-        <ApprovalBox
-          key={step.id}
-          runId={run.id}
-          step={step}
-          onDecided={(updated) => dispatch({ type: "step-updated", step: updated })}
-          onStale={onStale}
-        />
-      ))}
+      {waiting.map((step) => {
+        const subjects = approvalSubjects(run, step);
+        const index = nodeTypes.data?.index;
+        return (
+          <ApprovalBox
+            key={step.id}
+            runId={run.id}
+            step={step}
+            rejectLoops={rejectLoopsBack(run.graph, step.nodeId)}
+            onDecided={(updated) => dispatch({ type: "step-updated", step: updated })}
+            onStale={onStale}
+          >
+            {subjects.map(({ port, fromPort, source, value }) => {
+              const spec = index ? specOf(index, { type: source.nodeType, typeVersion: source.typeVersion }) : undefined;
+              const outPort = spec?.outputs.find((p) => p.name === fromPort);
+              return (
+                <div key={port} className="output approval-subject" data-subject={port}>
+                  <h4>
+                    {outPort?.title ?? port} <span className="muted small">{source.nodeId}</span>
+                  </h4>
+                  <OutputValue
+                    type={outPort?.type ?? port}
+                    value={value}
+                    step={{ runId: run.id, stepId: source.id, workDirRemoved: run.workDirRemoved }}
+                  />
+                </div>
+              );
+            })}
+          </ApprovalBox>
+        );
+      })}
 
       <div className="run-grid">
         {nodeTypes.data ? (
@@ -144,6 +220,8 @@ export function RunDetailView({ runId }: { runId: string }) {
             selectedNodeId={selected}
             onSelectNode={setSelected}
             statusByNode={statusByNode}
+            iterationByNode={iterationByNode}
+            loops={run.loops}
             height="24rem"
           />
         ) : (
@@ -151,7 +229,13 @@ export function RunDetailView({ runId }: { runId: string }) {
         )}
         <aside className="side-panel">
           {selectedStep && nodeTypes.data ? (
-            <StepDetail step={selectedStep} index={nodeTypes.data.index} portTypes={nodeTypes.data.response.portTypes} />
+            <StepDetail
+              step={selectedStep}
+              history={(run.history ?? []).filter((s) => s.nodeId === selectedStep.nodeId)}
+              stepRef={{ runId: run.id, stepId: selectedStep.id, workDirRemoved: run.workDirRemoved }}
+              index={nodeTypes.data.index}
+              portTypes={nodeTypes.data.response.portTypes}
+            />
           ) : (
             <StepTable steps={run.steps} onSelect={setSelected} />
           )}
@@ -174,6 +258,9 @@ function StepTable({ steps, onSelect }: { steps: Step[]; onSelect: (nodeId: stri
               {step.nodeId}
             </button>{" "}
             <StatusBadge status={step.status} />
+            {(step.iteration ?? 0) > 0 && <span className="iteration-tag">회차 {(step.iteration ?? 0) + 1}</span>}
+            {step.skippedBranch && <span className="muted small"> 갈래가 아니라 건너뜀</span>}
+            {step.nodeType === WAIT_CI && step.status === "RUNNING" && <span className="muted small"> CI 기다리는 중…</span>}
             {step.errorMessage && <div className="field-error small">{step.errorMessage}</div>}
           </li>
         ))}
@@ -183,16 +270,71 @@ function StepTable({ steps, onSelect }: { steps: Step[]; onSelect: (nodeId: stri
   );
 }
 
-function StepDetail({ step, index, portTypes }: { step: Step; index: NodeTypeIndex; portTypes: PortTypeInfo[] }) {
-  const spec = specOf(index, { type: step.nodeType, typeVersion: step.typeVersion });
+function StepDetail({
+  step,
+  history,
+  stepRef,
+  index,
+  portTypes,
+}: {
+  step: Step;
+  history: Step[];
+  stepRef: StepRef;
+  index: NodeTypeIndex;
+  portTypes: PortTypeInfo[];
+}) {
   return (
     <section data-testid="step-detail" data-step={step.id}>
-      <h3>
-        {spec?.title ?? step.nodeType} <span className="muted small">{step.nodeId}</span>
-      </h3>
+      <StepBody step={step} stepRef={stepRef} index={index} portTypes={portTypes} />
+      {history.length > 0 && (
+        <section className="history" data-testid="step-history">
+          <h4>지난 회차 {history.length}개</h4>
+          {[...history].sort((a, b) => (b.iteration ?? 0) - (a.iteration ?? 0)).map((past) => (
+            <details key={past.id} data-iteration={past.iteration ?? 0}>
+              <summary>
+                회차 {(past.iteration ?? 0) + 1} <StatusBadge status={past.status} />
+              </summary>
+              <StepBody step={past} stepRef={{ ...stepRef, stepId: past.id }} index={index} portTypes={portTypes} nested />
+            </details>
+          ))}
+        </section>
+      )}
+    </section>
+  );
+}
+
+function StepBody({
+  step,
+  stepRef,
+  index,
+  portTypes,
+  nested = false,
+}: {
+  step: Step;
+  stepRef: StepRef;
+  index: NodeTypeIndex;
+  portTypes: PortTypeInfo[];
+  nested?: boolean;
+}) {
+  const spec = specOf(index, { type: step.nodeType, typeVersion: step.typeVersion });
+  const finished = step.status === "SUCCEEDED" || step.status === "FAILED";
+  return (
+    <div className={nested ? "step-body nested" : "step-body"}>
+      {!nested && (
+        <h3>
+          {spec?.title ?? step.nodeType} <span className="muted small">{step.nodeId}</span>
+        </h3>
+      )}
       <p>
         <StatusBadge status={step.status} /> <span className="muted small">시도 {step.attempt}</span>
+        {(step.iteration ?? 0) > 0 && <span className="iteration-tag">회차 {(step.iteration ?? 0) + 1}</span>}
       </p>
+      {step.skippedBranch && <p className="muted small">앞 노드가 이 갈래를 고르지 않아 건너뛰었습니다.</p>}
+      {step.nodeType === WAIT_CI && step.status === "RUNNING" && (
+        <p className="small" data-testid="ci-waiting">
+          GitHub 검사가 모두 끝나기를 기다리는 중입니다. 서버를 다시 켜도 이어서 기다립니다.
+        </p>
+      )}
       <dl className="kv small">
         <div>
           <dt>시작</dt>
@@ -217,6 +359,12 @@ function StepDetail({ step, index, portTypes }: { step: Step; index: NodeTypeInd
       </dl>
       {(step.errorCode || step.errorMessage) && <StepError code={step.errorCode} message={step.errorMessage} />}
       {step.usage && <UsageView usage={step.usage} />}
+      {step.nodeType === CHECK_RUN && finished && step.outputs && (
+        <div className="output">
+          <h4>검사 결과</h4>
+          <CheckResults runId={stepRef.runId} stepId={step.id} />
+        </div>
+      )}
       {step.outputs &&
         Object.entries(step.outputs).map(([name, value]) => {
           const port = spec?.outputs.find((p) => p.name === name);
@@ -224,12 +372,13 @@ function StepDetail({ step, index, portTypes }: { step: Step; index: NodeTypeInd
             <div key={name} className="output">
               <h4>
                 {port?.title ?? name} {port && <span className="muted small">{portTypeTitle(portTypes, port.type)}</span>}
+                {port?.branch && <span className="port-tag">갈래</span>}
               </h4>
-              <OutputValue type={port?.type ?? ""} value={value} />
+              <OutputValue type={port?.type ?? ""} value={value} step={stepRef} />
             </div>
           );
         })}
-    </section>
+    </div>
   );
 }
 
@@ -256,88 +405,6 @@ function UsageView({ usage }: { usage: NonNullable<Step["usage"]> }) {
   if (typeof usage.durationMs === "number") parts.push(`${Math.round(usage.durationMs / 1000)}초`);
   if (parts.length === 0) return null;
   return <p className="muted small">사용량: {parts.join(" · ")}</p>;
-}
-
-function str(value: unknown): string {
-  return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
-}
-
-function ExternalLink({ url, label }: { url: unknown; label: string }) {
-  const safe = safeHttpsUrl(url);
-  if (!safe) return <span>{label || str(url)}</span>;
-  return (
-    <a href={safe} target="_blank" rel="noopener noreferrer">
-      {label || safe}
-    </a>
-  );
-}
-
-/** 출력 값. 이슈·설계 글은 신뢰하지 않는 글이라 텍스트로만(마크다운도 원문 그대로) 보인다. */
-function OutputValue({ type, value }: { type: string; value: unknown }) {
-  if (!isRecord(value)) return <pre className="pre-block">{JSON.stringify(value, null, 2)}</pre>;
-  switch (type) {
-    case "issue":
-      return (
-        <div>
-          <p>
-            <ExternalLink url={value.url} label={`${str(value.repo)}#${str(value.number)}`} /> {str(value.title)}
-          </p>
-          {str(value.body) && <pre className="pre-block">{str(value.body)}</pre>}
-        </div>
-      );
-    case "repo":
-      return (
-        <p className="small">
-          {str(value.repo)} · {str(value.defaultBranch)} · <code>{str(value.commit).slice(0, 12)}</code>
-        </p>
-      );
-    case "spec": {
-      const tasks = Array.isArray(value.tasks) ? value.tasks.filter(isRecord) : [];
-      return (
-        <div>
-          <p>
-            <strong>{str(value.title)}</strong> {str(value.runner) && <span className="muted small">({str(value.runner)})</span>}
-          </p>
-          {tasks.length > 0 && (
-            <ol className="tasks">
-              {tasks.map((task, i) => (
-                <li key={i}>
-                  <strong>{str(task.key)}</strong> {str(task.title)}
-                  {str(task.description) && <p className="small pre">{str(task.description)}</p>}
-                  {Array.isArray(task.acceptanceCriteria) && task.acceptanceCriteria.length > 0 && (
-                    <ul className="small">
-                      {task.acceptanceCriteria.map((c, j) => (
-                        <li key={j}>{str(c)}</li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-          <details>
-            <summary>설계 문서(원문)</summary>
-            <pre className="pre-block">{str(value.markdown)}</pre>
-          </details>
-        </div>
-      );
-    }
-    case "approval":
-      return (
-        <p>
-          {value.approved === true ? "승인" : "반려"}
-          {str(value.note) && <span className="pre"> · {str(value.note)}</span>}
-        </p>
-      );
-    case "pr":
-      return (
-        <p>
-          <ExternalLink url={value.url} label={`PR #${str(value.number)}`} /> <code>{str(value.branch)}</code>
-        </p>
-      );
-    default:
-      return <pre className="pre-block">{JSON.stringify(value, null, 2)}</pre>;
-  }
 }
 
 function LogPanel({

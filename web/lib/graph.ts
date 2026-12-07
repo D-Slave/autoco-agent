@@ -6,6 +6,12 @@ import type { Graph, GraphEdge, GraphNode, Issue, NodeTypeSpec, PortTypeInfo } f
 export const NODE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const RULE_NODE_LIMIT = 50;
 
+/** 되돌림 상한 기본값·범위(P1 설계 3.2). */
+export const LOOP_DEFAULT = 2;
+export const LOOP_MIN = 1;
+export const LOOP_MAX = 5;
+export const LOOP_LIMIT = 4;
+
 export const IN_PREFIX = "in:";
 export const OUT_PREFIX = "out:";
 
@@ -55,7 +61,10 @@ export interface ConnectionRequest {
 
 export type ConnectionCheck = { ok: true; edge: GraphEdge } | { ok: false; reason: string };
 
-/** 출력 포트 → 입력 포트, 같은 타입끼리만, 입력 포트 하나에 연결 하나. */
+/**
+ * 출력 포트 → 입력 포트, 같은 타입끼리만, 입력 포트 하나에 연결 하나.
+ * 되돌림 입력(`loopTarget`)으로 이으면 되돌림 연결(상한 기본 2)이 된다. 앞 노드로 가는지는 서버 검증이 본다.
+ */
 export function checkConnection(
   graph: Graph,
   index: NodeTypeIndex,
@@ -84,7 +93,14 @@ export function checkConnection(
   if (graph.edges.some((e) => e.to.node === targetNode.id && e.to.port === input.name)) {
     return { ok: false, reason: "이 입력 포트에는 이미 연결이 있습니다(입력 하나에 연결 하나)" };
   }
-  return { ok: true, edge: { from: { node: sourceNode.id, port: output.name }, to: { node: targetNode.id, port: input.name } } };
+  const edge: GraphEdge = { from: { node: sourceNode.id, port: output.name }, to: { node: targetNode.id, port: input.name } };
+  if (input.loopTarget === true) {
+    if (graph.edges.filter((e) => e.loop).length >= LOOP_LIMIT) {
+      return { ok: false, reason: `되돌림 연결은 흐름 하나에 ${LOOP_LIMIT}개까지입니다` };
+    }
+    edge.loop = { maxIterations: LOOP_DEFAULT };
+  }
+  return { ok: true, edge };
 }
 
 /** 노드 종류에서 새 id를 만든다(`ai.design` → `design`, 겹치면 `design-2`). */
@@ -138,6 +154,15 @@ export function removeEdge(graph: Graph, key: string): Graph {
   return { ...graph, edges: graph.edges.filter((e) => edgeKey(e) !== key) };
 }
 
+/** 되돌림 연결의 상한을 바꾼다(1~5로 맞춘다). 되돌림이 아닌 연결은 그대로. */
+export function setLoopMax(graph: Graph, key: string, maxIterations: number): Graph {
+  const value = Math.min(LOOP_MAX, Math.max(LOOP_MIN, Math.round(maxIterations)));
+  return {
+    ...graph,
+    edges: graph.edges.map((e) => (edgeKey(e) === key && e.loop ? { ...e, loop: { maxIterations: value } } : e)),
+  };
+}
+
 export function moveNode(graph: Graph, nodeId: string, position: { x: number; y: number }): Graph {
   return {
     ...graph,
@@ -170,13 +195,17 @@ export function indexIssues(issues: Issue[]): IssueIndex {
 }
 
 /** 팔레트 묶음 순서(계약 2장). 모르는 묶음은 뒤에. */
-export const CATEGORY_ORDER = ["trigger", "github", "ai", "human"];
+export const CATEGORY_ORDER = ["trigger", "github", "ai", "check", "human"];
 export const CATEGORY_TITLES: Record<string, string> = {
   trigger: "시작",
   github: "GitHub",
   ai: "AI",
+  check: "검사",
   human: "사람",
 };
+
+/** 라벨 트리거(켜 두면 서버가 라벨을 읽어 실행한다. 사람이 실행하지 않는다). */
+export const LABEL_TRIGGER = "trigger.issue_label";
 
 export function groupByCategory(types: NodeTypeSpec[]): { category: string; title: string; types: NodeTypeSpec[] }[] {
   const groups = new Map<string, NodeTypeSpec[]>();

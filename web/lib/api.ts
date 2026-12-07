@@ -72,9 +72,9 @@ export class ApiClient {
     this.onUnauthenticated = options.onUnauthenticated;
   }
 
-  async request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: Method, path: string, body?: unknown, raw?: string): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (body !== undefined || raw !== undefined) headers["Content-Type"] = "application/json";
     if (method !== "GET") {
       const csrf = this.getCsrf();
       if (csrf) headers[CSRF_HEADER] = csrf;
@@ -86,7 +86,7 @@ export class ApiClient {
         headers,
         credentials: "same-origin",
         cache: "no-store",
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
       throw new ApiError(0, "NETWORK", "서버에 연결하지 못했습니다. run.sh가 실행 중인지 확인하세요");
@@ -106,6 +106,11 @@ export class ApiClient {
 
   post<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>("POST", path, body ?? {});
+  }
+
+  /** 글 그대로 보낸다(가져올 파일: JSON이 아니어도 서버가 판단해 IMPORT_INVALID로 답한다). */
+  postText<T>(path: string, text: string): Promise<T> {
+    return this.request<T>("POST", path, undefined, text);
   }
 
   put<T>(path: string, body: unknown): Promise<T> {
