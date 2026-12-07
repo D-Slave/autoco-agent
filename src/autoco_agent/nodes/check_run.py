@@ -226,7 +226,11 @@ def _to_result(change: ChangeValue, results: list[CheckResult]) -> NodeResult:
         for r in failed
     ]
     summary = f"검사 {len(results)}개 중 {len(failed)}개 실패: " + ", ".join(r.name for r in failed)
-    return Succeeded({"failed": make_feedback("checks", summary, items)})
+    # 명령별 결과는 화면(검사 출력 API)용으로 지적 값 옆에 둔다. 다음 모델에는 지적(items)만 간다
+    checks = ChecksValue(checkedSha=change.headSha, passed=False, results=results)
+    return Succeeded(
+        {"failed": {**make_feedback("checks", summary, items), "checks": checks.model_dump(mode="json")}}
+    )
 
 
 DEFINITION = NodeDefinition(

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,35 @@ def test_implement_check_review_then_approve(api: TestClient, world: World) -> N
     args = (implement_call / "args").read_text().split("\0")
     assert "dontAsk" in args and "Bash" in ",".join(args)
     assert not (implement_call / "write-denied").exists()
+    assert_step_views(api, done, change)
+
+
+def assert_step_views(api: TestClient, run: dict[str, Any], change: dict[str, Any]) -> None:
+    """변경 diff·검사 출력 API(P1 API 3.4·3.5)."""
+    base = f"/api/runs/{run['id']}/steps"
+    impl, check, review = step(run, "impl"), step(run, "check"), step(run, "review")
+    listed = api.get(f"{base}/{impl['id']}/diff").json()
+    assert listed["truncated"] is False
+    assert {f["path"]: (f["status"], f["binary"]) for f in listed["files"]} == {
+        "README.md": ("modified", False),
+        "USAGE.md": ("added", False),
+    }
+    usage = api.get(f"{base}/{review['id']}/diff", params={"path": "USAGE.md"}).json()
+    assert usage["path"] == "USAGE.md" and usage["truncated"] is False
+    assert "new file mode" in usage["diff"] and "\n+" in usage["diff"]
+    assert api.get(f"{base}/{impl['id']}/diff", params={"path": ".git/config"}).status_code == 422
+    assert api.get(f"{base}/{step(run, 'clone')['id']}/diff").status_code == 422
+    assert api.get(f"{base}/{'0' * 32}/diff").status_code == 404
+
+    results = api.get(f"{base}/{check['id']}/checks").json()["results"]
+    assert [(r["name"], r["phase"], r["passed"], r["outputTail"]) for r in results] == [
+        ("사용법 문서", "check", True, "ok")
+    ]
+    assert api.get(f"{base}/{review['id']}/checks").status_code == 422
+
+    shutil.rmtree(Path(api.app.state.services.settings.runs_dir) / run["id"] / "repo")  # type: ignore[attr-defined]
+    gone = api.get(f"{base}/{impl['id']}/diff")
+    assert gone.status_code == 410 and gone.json()["error"]["code"] == "WORKDIR_REMOVED"
 
 
 def test_review_feedback_loops_back_and_sandbox_blocks_escapes(api: TestClient, world: World) -> None:
@@ -177,6 +207,9 @@ def test_failing_checks_loop_until_the_limit(api: TestClient, world: World) -> N
     assert "종료 코드 3" in feedback["items"][0]["text"] and "boom" in feedback["items"][0]["text"]
     prompt = (world.calls("claude")[2] / "stdin").read_text()
     assert "boom" in prompt
+    results = api.get(f"/api/runs/{run['id']}/steps/{check['id']}/checks").json()["results"]
+    assert len(results) == 1 and results[0]["passed"] is False
+    assert (results[0]["exitCode"], results[0]["outputTail"]) == (3, "boom")
 
 
 def test_checks_not_configured(api: TestClient, world: World) -> None:

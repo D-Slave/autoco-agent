@@ -28,6 +28,7 @@ MESSAGES: dict[str, str] = {
     "IMPORT_INVALID": "autoco-agent 흐름 파일이 아니거나 모양이 틀렸습니다",
     "RUN_NOT_FOUND": "실행이 없습니다",
     "STEP_NOT_FOUND": "단계가 없습니다",
+    "WORKDIR_REMOVED": "작업 폴더를 이미 지워 볼 수 없습니다",
     "VERSION_CONFLICT": "다른 곳에서 먼저 고쳤습니다. 다시 불러오세요",
     "RUN_FINISHED": "이미 끝난 실행입니다",
     "STEP_NOT_WAITING": "사람 대기 중인 단계가 아닙니다",
