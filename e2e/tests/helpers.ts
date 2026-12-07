@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -17,9 +17,15 @@ export function state(): E2EState {
   return cached;
 }
 
-/** 가짜 claude 시나리오를 바꾼다(다음 claude 호출부터). */
+/** 가짜 claude 시나리오를 바꾼다(다음 claude 호출부터). 여러 줄이면 k번째 호출이 k번째 줄이라, 호출 세기를 처음부터 다시 한다. */
 export function setClaudeScenario(name: string): void {
+  rmSync(join(state().fakeBin, "claude-turns"), { recursive: true, force: true });
   writeFileSync(join(state().fakeBin, "scenario"), name);
+}
+
+/** 가짜 gh가 기억하는 열린 PR을 잊게 한다(가짜 gh는 브랜치를 가리지 않고 마지막에 연 PR을 `pr list`로 돌려준다). */
+export function forgetFakeOpenPr(): void {
+  rmSync(join(state().fakeBin, "pr-open"), { force: true });
 }
 
 /** 터미널에 찍힌 열쇠 주소를 연다 → 세션이 생기고 주소에서 #key가 사라진다. */
