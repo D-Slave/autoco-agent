@@ -1,12 +1,13 @@
 # 기여 안내 (Contributing)
 
 이슈·PR 환영합니다. 보안 문제는 공개 이슈 대신 [`SECURITY.md`](SECURITY.md)의 방법으로 알려 주세요.
-설계 기준은 [`docs/specs/2026-12-06-p0.md`](docs/specs/2026-12-06-p0.md), 화면과 서버 사이 약속은 [`docs/specs/2026-12-06-p0-api.md`](docs/specs/2026-12-06-p0-api.md)입니다.
+설계 기준은 [`docs/specs/2026-12-06-p0.md`](docs/specs/2026-12-06-p0.md)·[`docs/specs/2026-12-07-p1.md`](docs/specs/2026-12-07-p1.md), 화면과 서버 사이 약속은 [`docs/specs/2026-12-06-p0-api.md`](docs/specs/2026-12-06-p0-api.md)·[`docs/specs/2026-12-07-p1-api.md`](docs/specs/2026-12-07-p1-api.md)입니다.
 API 모양을 바꾸면 계약 문서·서버·화면·테스트를 같은 PR에서 함께 고칩니다.
 
 ## 개발 환경
 
-필요한 것: macOS, 파이썬 3.11+, Node 20+·pnpm(`corepack enable pnpm`). `claude`·`gh`는 앱을 실제로 쓸 때만 필요하고 테스트에는 필요 없습니다.
+필요한 것: macOS 또는 Linux(bubblewrap, [README](README.md#linux-샌드박스)), 파이썬 3.11+, Node 20+·pnpm(`corepack enable pnpm`). `claude`·`gh`는 앱을 실제로 쓸 때만 필요하고 테스트에는 필요 없습니다.
+샌드박스 테스트(구현·검사·리뷰 노드, 예제 흐름 v2)는 실제 `sandbox-exec`·`bwrap`을 씁니다. 샌드박스가 없는 곳에서는 건너뜁니다.
 
 ```sh
 python3 -m venv .venv
@@ -21,7 +22,7 @@ python3 -m venv .venv
 
 ## PR 전에 돌릴 것
 
-CI(`.github/workflows/ci.yml`, macOS)와 같습니다. 모두 통과해야 합니다.
+CI(`.github/workflows/ci.yml`: macOS의 `backend`·`web`·`e2e`, Ubuntu의 `backend-linux`·`e2e-linux`)와 같습니다. 모두 통과해야 합니다.
 
 ```sh
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
@@ -33,7 +34,8 @@ CI(`.github/workflows/ci.yml`, macOS)와 같습니다. 모두 통과해야 합�
 
 규칙:
 - **테스트는 실제 Claude·GitHub를 부르지 않습니다.** 가짜 `claude`·`gh`·`codex`(`tests/fakes/bin/`)와 로컬 bare 레포(`tests/fakes/world.py`)를 씁니다.
-  가짜 claude의 출력은 `tests/fakes/claude/<시나리오>.jsonl`(`#sleep`·`#exit`·`#hang`·`#stderr` 지시문)입니다.
+  가짜 claude의 출력은 `tests/fakes/claude/<시나리오>.jsonl`(`#sleep`·`#exit`·`#hang`·`#stderr`·`#write <경로> <글>`(작업 폴더에 파일 쓰기) 지시문)입니다.
+  시나리오 파일(`world.scenario(...)`)이 여러 줄이면 claude의 k번째 호출이 k번째 줄을 씁니다(예: `design-ok\nimplement-ok\nreview-block\n…`).
 - 비밀값(토큰·열쇠)을 커밋·로그·argv·화면에 넣지 않습니다. 자식 프로세스에는 환경변수 허용 목록만 넘깁니다(`runtime/process.py` `child_env`).
 - 이슈·레포·모델 글은 신뢰하지 않는 데이터입니다. 프롬프트에서는 태그로 감싸고(`nodes/common.py` `tag`), 화면에서는 텍스트로만 보입니다(`dangerouslySetInnerHTML` 금지).
 - 오류 메시지는 고정 문구입니다(사용자가 보낸 값을 되풀이하지 않습니다). 덧붙임은 가린 글만.
@@ -42,7 +44,7 @@ CI(`.github/workflows/ci.yml`, macOS)와 같습니다. 모두 통과해야 합�
 
 ## 노드 하나 더하기
 
-노드 하나 = `src/autoco_agent/nodes/` 아래 모듈 하나입니다. 노드 종류는 코드로만 등록합니다(사용자 노드 확장은 P0 범위 밖).
+노드 하나 = `src/autoco_agent/nodes/` 아래 모듈 하나입니다. 노드 종류는 코드로만 등록합니다(사용자 노드 확장은 아직 범위 밖).
 
 ### 1. 속성 모델(Pydantic)
 
@@ -62,7 +64,9 @@ class Params(BaseModel):
 - 화면 속성 칸은 이 모델의 JSON 스키마로 자동으로 그려지고, 서버도 같은 모델로 검증합니다(저장 때 `INVALID_PARAMS`).
 - 쓸 수 있는 것은 계약 2.1의 **작은 부분집합**입니다: 평평한 객체, 칸 타입은 `str`·`int`·`float`·`bool`,
   `title`·`description`·`default`·`Literal[...]`(고르기)·`ge`/`le`·`min_length`/`max_length`·`pattern`.
-  여러 줄 입력은 `json_schema_extra={"x-widget": "textarea"}`. 중첩 모델·`Optional`·리스트는 등록 때 막힙니다(`core/schema.py`).
+  여러 줄 입력은 `json_schema_extra={"x-widget": "textarea"}`. 중첩 모델·`Optional`은 등록 때 막힙니다(`core/schema.py`).
+  리스트는 두 가지만 됩니다: 짧은 글 목록 `list[Annotated[str, StringConstraints(...)]]` + `json_schema_extra={"x-widget": "string-list"}`(예: `nodes/github_wait_ci.py`의 `ignore`),
+  스킬 고르기 `x-widget: "skill-picker"`(`skill_stage`와 함께, `nodes/ai_review.py`).
 - `extra="forbid"`를 꼭 둡니다(모르는 키를 받지 않게).
 - 트리거 노드는 실행 시작 때 받을 입력 모델(`run_inputs_model`)도 둡니다(`nodes/trigger_manual.py`).
 
@@ -91,6 +95,13 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
 - 외부 명령은 `runtime/process.py`의 `run_process`로(`group=ctx.processes`를 넘겨야 취소 때 프로세스 트리가 끝납니다), GitHub는 `runtime/github.py`의 `GitHub(ctx)`로 부릅니다.
   작업 파일은 `ctx.work_dir`(실행 작업 폴더) 안에만 씁니다. 로그는 `ctx.log`(가린 뒤 2KB에서 자름)로 남깁니다.
 - 출력 값은 저장 전에 가려집니다. 새 오류 코드가 필요하면 `core/errors.py`·계약 4.1·화면 `web/lib/format.ts`의 문구를 함께 고칩니다.
+- **갈래**: 출력 포트를 `branch=True`로 둘 이상 선언하고, 결과에서는 그중 **하나만** 채웁니다(`Succeeded({"passed": ...})`). 채우지 않은 갈래 뒤 노드는 건너뜁니다.
+  지적을 내는 갈래는 `feedback` 타입(`nodes/change.py`의 `FeedbackValue`, 항목 50개·글 길이 상한)입니다. 그 포트가 아무 데도 이어지지 않은 채 채워지면 `FEEDBACK_UNHANDLED`로 실패하니, 되돌림으로 이을 수 있게 합니다.
+- **되돌림 입력**: 지적을 받아 다시 할 수 있는 노드는 `Port("feedback", PortType.FEEDBACK, "되돌림", required=False, loop_target=True)`를 둡니다.
+  되돌림 회차에서는 `inputs["feedback"]`에 지적이 들어옵니다. 그 글은 신뢰하지 않는 데이터라 프롬프트에 넣을 때 `feedback_prompt`(태그로 감쌈)를 씁니다(`nodes/ai_implement.py`).
+- **명령 실행**: 레포 코드나 모델의 명령을 돌리는 노드는 `runtime/sandbox.py`의 `sandbox_session(...)` 안에서 `box.wrap(argv)`로 띄우고, 환경변수는 `child_env(..., box.env)`로 만듭니다.
+  레포 `.git`과 프롬프트 폴더는 `deny_write`에 넣고, 시험용 `extra_write=ctx.settings.sandbox_extra_write`를 넘깁니다(`nodes/check_run.py`). 샌드박스를 쓸 수 없으면 `SANDBOX_UNAVAILABLE`로 실패합니다.
+  GitHub 토큰이 필요한 일(push 등)은 샌드박스 밖에서 `GitHub(ctx)`로 합니다.
 
 ### 3. 선언과 등록
 
@@ -105,7 +116,7 @@ DEFINITION = NodeDefinition(
         type_version=1,  # 속성·포트 모양을 바꾸면 올린다
         title="라벨 달기",
         description="이슈에 라벨을 단다",
-        category="github",  # 팔레트 묶음: trigger · github · ai · human
+        category="github",  # 팔레트 묶음: trigger · github · ai · check · human
         inputs=(Port("issue", PortType.ISSUE, "이슈"),),
         outputs=(Port("issue", PortType.ISSUE, "이슈"),),
         params_model=Params,
@@ -117,6 +128,9 @@ DEFINITION = NodeDefinition(
 )
 ```
 
+샌드박스 안에서 명령을 돌리는 노드는 `sandboxed=True`(샌드박스를 못 쓰면 시작하지 않고 화면이 경고한다), 쓰기·명령 실행 노드에 스킬을 붙이면 `executes_commands=True`(외부 스킬은 신뢰를 켠 것만)도 둡니다.
+속성·포트 모양을 바꾸는 새 버전은 `type_version`을 올린 새 모듈로 만들고, 옛 버전은 지우지 말고 `deprecated=True`로 남깁니다(지난 흐름·실행을 읽으려고).
+
 그리고 `src/autoco_agent/nodes/__init__.py`의 `ALL`에 모듈을 더합니다. 그러면 `GET /api/node-types`에 나오고 팔레트에 보입니다(화면 코드는 고치지 않아도 됩니다).
 새 포트 타입이 필요하면 `core/ports.py`의 `PortType`·`PORT_TYPE_TITLES`와 계약 3장을 고칩니다.
 
@@ -124,4 +138,6 @@ DEFINITION = NodeDefinition(
 
 - 단위 테스트: `tests/nodes/`(속성 모델 검증, 입력 검증, 출력 모양).
 - 가짜 CLI로 통합 테스트: `tests/fakes/world.py`의 `make_world`(가짜 `claude`·`gh`, 로컬 bare 원격)와 `tests/test_example_flow.py`를 참고합니다.
-- 노드가 예제 흐름에 들어가면 `seed.py`와 E2E(`e2e/tests/p0.spec.ts`)도 함께 고칩니다.
+- 샌드박스 노드는 실제 샌드박스로 시험합니다(`tests/test_p1_nodes.py`: 작업 폴더 밖·`.git` 쓰기가 막히는지).
+- 화면 테스트의 노드 종류 목록(`web/test/nodeTypesP1.json`)은 서버의 `GET /api/node-types` 응답을 저장한 것입니다. 화면 테스트가 쓰는 노드를 바꾸면 다시 저장합니다.
+- 노드가 예제 흐름에 들어가면 `seed.py`와 E2E(`e2e/tests/p0.spec.ts`·`p1.spec.ts`)도 함께 고칩니다.
