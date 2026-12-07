@@ -260,14 +260,27 @@ print(" ".join(f"{k}={'1' if v else '0'}" for k, v in results.items()))
 PROBE_NAMES = ("workWrite", "secretRead", "outsideWrite", "network")
 
 
+APPARMOR_USERNS = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+
+
+def apparmor_restricts_userns(flag: Path = APPARMOR_USERNS) -> bool:
+    """Ubuntu 23.10+의 AppArmor가 비특권 사용자 네임스페이스를 막는지(막으면 bwrap에 프로필이 있어야 한다)."""
+    try:
+        return flag.read_text().strip() == "1"
+    except OSError:
+        return False
+
+
 def _hint(kind: str | None) -> str:
     if platform.system() == "Linux" and kind is None:
         return "명령을 실행하는 노드에는 bubblewrap이 필요합니다(예: `sudo apt install bubblewrap`)"
-    if platform.system() == "Linux":
+    if platform.system() == "Linux" and apparmor_restricts_userns():
         return (
-            "bubblewrap이 사용자 네임스페이스를 만들지 못했습니다. Ubuntu 24.04 이상이면 "
-            "README의 'Linux 샌드박스' 안내(AppArmor 설정)를 보세요"
+            "AppArmor가 bubblewrap의 사용자 네임스페이스를 막고 있습니다. "
+            "README의 'Linux 샌드박스'대로 bwrap용 AppArmor 프로필을 더하세요"
         )
+    if platform.system() == "Linux":
+        return "bubblewrap 시험이 실패했습니다(사용자 네임스페이스를 쓸 수 없는 환경일 수 있습니다). 서버 로그를 보세요"
     if platform.system() == "Darwin":
         return "sandbox-exec 시험이 실패했습니다. 서버 로그를 보세요"
     return "이 OS에서는 명령을 실행하는 노드를 쓸 수 없습니다"
@@ -380,6 +393,22 @@ class SandboxSession:
         return wrap(argv, self.policy, self.profile_dir)
 
 
+# 유닉스 소켓 경로 상한(Linux sun_path 108바이트, 끝 NUL 포함). 작업 폴더 아래는 쉽게 넘는다
+UNIX_PATH_MAX = 107
+# mkdtemp가 무작위 이름의 700 폴더를 배타적으로 만든다(다른 사용자가 미리 만들거나 엿볼 수 없다)
+SHORT_TMP = "/tmp"  # noqa: S108
+
+
+def short_socket_dir() -> Path:
+    """프록시 소켓을 둘 짧은 개인 폴더(700). 작업 폴더 아래 경로는 소켓 길이 상한을 넘기 쉽다."""
+    base = SHORT_TMP if os.path.isdir(SHORT_TMP) and os.access(SHORT_TMP, os.W_OK) else None
+    folder = Path(tempfile.mkdtemp(prefix="autoco-px-", dir=base))
+    if len(os.fsencode(folder / "proxy.sock")) > UNIX_PATH_MAX:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise SandboxUnavailable("no short folder for the proxy socket")
+    return folder
+
+
 @contextlib.asynccontextmanager
 async def sandbox_session(
     *,
@@ -394,7 +423,8 @@ async def sandbox_session(
 ) -> AsyncIterator[SandboxSession]:
     """단계 하나의 샌드박스: 임시 폴더, (허용 호스트가 있으면) 프록시, 정책, 자식에 더할 환경변수.
 
-    `step_tmp`는 샌드박스 밖에서 만든 단계 전용 폴더다. 그 안에 `tmp/`(쓰기 허용)와 `sandbox/`(프로필·소켓, 쓰기 막음)를 둔다.
+    `step_tmp`는 샌드박스 밖에서 만든 단계 전용 폴더다. 그 안에 `tmp/`(쓰기 허용)와 `sandbox/`(프로필, 쓰기 막음)를 둔다.
+    Linux 프록시 소켓은 경로 길이 상한 때문에 짧은 개인 폴더(`/tmp/autoco-px-*`)에 두고 끝나면 지운다.
     """
     tmp = step_tmp / "tmp"
     private = step_tmp / "sandbox"
@@ -403,12 +433,16 @@ async def sandbox_session(
     hosts = frozenset(allowed_hosts)
     proxy: EgressProxy | None = None
     route: ProxyRoute | None = None
-    if hosts:
-        unix = private / "proxy.sock" if sandbox_kind() == "bubblewrap" else None
-        proxy = EgressProxy(hosts, on_event=on_event, unix_path=unix)
-        await proxy.start()
-        route = ProxyRoute(proxy.port, unix)
+    socket_dir: Path | None = None
     try:
+        if hosts:
+            unix: Path | None = None
+            if sandbox_kind() == "bubblewrap":
+                socket_dir = short_socket_dir()
+                unix = socket_dir / "proxy.sock"
+            proxy = EgressProxy(hosts, on_event=on_event, unix_path=unix)
+            await proxy.start()
+            route = ProxyRoute(proxy.port, unix)
         policy = SandboxPolicy(
             write_paths=write_paths((work_dir, tmp, *extra_write)),
             deny_read=(*default_deny_read(home, data_dir), private),
@@ -427,3 +461,5 @@ async def sandbox_session(
     finally:
         if proxy is not None:
             await proxy.close()
+        if socket_dir is not None:
+            shutil.rmtree(socket_dir, ignore_errors=True)

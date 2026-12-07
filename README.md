@@ -18,15 +18,16 @@ that run on your machine with your existing `claude`/`codex` and `gh` logins.
 - 실행은 단계별로 화면에 실시간(SSE)으로 보이고, 승인 단계에서 멈춰 기다린다. 서버를 다시 켜도 기다리던 실행은 그대로다.
 - 처음 켜면 예제 흐름 **이슈 → 설계 → 승인 → 설계 PR**이 들어 있다.
 
-## 필요한 것 (P0는 macOS만)
+## 필요한 것 (macOS·Linux)
 
 | 도구 | 왜 | 설치 |
 |---|---|---|
-| 파이썬 3.11+ **또는** [uv](https://docs.astral.sh/uv/) | 서버 | `brew install uv` 또는 `brew install python@3.12` |
-| Node 20+ · pnpm | 화면 빌드(처음·화면 소스가 바뀔 때만) | `brew install node` 후 `corepack enable pnpm` |
+| 파이썬 3.11+ **또는** [uv](https://docs.astral.sh/uv/) | 서버 | `brew install uv` 또는 `brew install python@3.12` (Linux: `sudo apt install python3 python3-venv`) |
+| Node 20+ · pnpm | 화면 빌드(처음·화면 소스가 바뀔 때만) | `brew install node` 후 `corepack enable pnpm` (Linux: 배포판 패키지나 nodejs.org) |
 | `claude` CLI **2.1.248 이상**(로그인) | AI 설계 노드. 읽기 전용 실행 옵션 `--restricted`가 이 버전부터 있다 | Claude Code 설치 후 터미널에서 로그인, 오래됐으면 `claude update` |
-| `gh` CLI(로그인) | 이슈 읽기·복제·PR | `brew install gh` 후 `gh auth login` |
-| `git` | 복제·커밋·push | macOS 기본(Xcode Command Line Tools) |
+| `gh` CLI(로그인) | 이슈 읽기·복제·PR | `brew install gh`(Linux: `sudo apt install gh`) 후 `gh auth login` |
+| `git` | 복제·커밋·push | macOS 기본(Xcode Command Line Tools), Linux `sudo apt install git` |
+| bubblewrap(Linux만) | 구현·검사 노드의 샌드박스. macOS는 기본 `sandbox-exec`을 쓴다 | `sudo apt install bubblewrap`, 아래 [Linux 샌드박스](#linux-샌드박스) |
 | `codex` CLI(선택) | AI 설계 노드를 Codex로 | 설치 후 `codex login` |
 
 토큰을 따로 넣지 않는다. 이미 로그인된 `claude`·`gh`·`codex`를 그대로 쓰고, GitHub 토큰은 쓸 때마다 `gh auth token`으로 받아 메모리에서만 쓴다.
@@ -131,6 +132,33 @@ cd autoco-agent
 | `INTERNAL` | 서버 내부 오류. 자세한 내용은 `run.sh`를 띄운 터미널의 서버 로그에만 있다. 되풀이되면 이슈로 알려 준다(비밀값은 지우고) |
 | 화면 빌드 실패 | Node 20+·pnpm을 확인하고 `cd web && pnpm install --frozen-lockfile && pnpm build`로 오류를 본다 |
 | 파이썬 의존성 설치가 꼬임 | `.venv`를 지우고 `./run.sh`를 다시 실행한다 |
+| 구현·검사 단계 `SANDBOX_UNAVAILABLE` | 환경 점검 화면의 샌드박스 칸을 본다. Linux는 아래 [Linux 샌드박스](#linux-샌드박스) |
+
+## Linux 샌드박스
+
+구현·검사 노드는 명령을 [bubblewrap](https://github.com/containers/bubblewrap)(`bwrap`) 안에서 돌린다. 없거나 막혀 있어도 앱은 뜨고 설계·승인·PR은 되지만, 그 노드는 `SANDBOX_UNAVAILABLE`로 시작하지 않는다. `run.sh`와 환경 점검 화면이 상태를 알려 준다.
+
+```bash
+sudo apt install bubblewrap
+```
+
+**Ubuntu 23.10 이상**은 AppArmor가 비특권 사용자 네임스페이스를 막아 `bwrap`이 `setting up uid map: Permission denied`로 실패한다(`/proc/sys/kernel/apparmor_restrict_unprivileged_userns`가 `1`). 시스템 전체의 제한을 끄지 말고 `bwrap`에만 허용 프로필을 더한다.
+
+```bash
+sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/bwrap>
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+
+`bwrap`이 다른 경로(`command -v bwrap`)에 있으면 프로필의 경로를 바꾼다. 컨테이너 안처럼 사용자 네임스페이스를 아예 쓸 수 없는 곳에서는 구현·검사 노드를 쓸 수 없다.
 
 ## 로컬 보안
 
