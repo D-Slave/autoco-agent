@@ -77,6 +77,16 @@ export function fakeGhCalls(): string[][] {
     .map((dir) => readFileSync(join(dir, "args"), "utf8").split("\0").slice(0, -1));
 }
 
+/** 가짜 osascript·notify-send가 받은 데스크톱 알림(인자 목록의 끝 둘이 제목·본문). */
+export function fakeNotifications(): { title: string; body: string }[] {
+  const folder = join(state().fakeBin, "notify");
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder)
+    .sort((x, y) => Number(x) - Number(y))
+    .map((name) => readFileSync(join(folder, name, "args"), "utf8").split("\0").slice(0, -1))
+    .map((args) => ({ title: args[args.length - 2] ?? "", body: args[args.length - 1] ?? "" }));
+}
+
 /** 가짜 claude 호출 폴더 목록. */
 export function fakeClaudeCalls(): string[] {
   const folder = join(state().fakeBin, "calls");

@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { MouseEvent, ReactNode } from "react";
-import { SessionProvider } from "@/components/SessionProvider";
+import { useEffect, type MouseEvent, type ReactNode } from "react";
+import { SessionProvider, useApi } from "@/components/SessionProvider";
+import { useInterval, useLoad } from "@/lib/hooks";
 import { confirmLeave } from "@/lib/leaveGuard";
+import type { RunPage } from "@/lib/types";
 
 /** 화면 안 이동 링크. 저장하지 않은 변경이 있으면 먼저 묻는다. */
 export function GuardedLink({
@@ -34,8 +36,31 @@ const NAV: { href: string; label: string; match: (path: string) => boolean }[] =
   { href: "/runs/", label: "실행", match: (p) => p.startsWith("/runs") },
   { href: "/usage/", label: "사용량", match: (p) => p.startsWith("/usage") },
   { href: "/design/new/", label: "설계", match: (p) => p.startsWith("/design") },
+  { href: "/notifications/", label: "알림", match: (p) => p.startsWith("/notifications") },
   { href: "/environment/", label: "환경 점검", match: (p) => p.startsWith("/environment") },
 ];
+
+const WAITING_PATH = "/api/runs?status=WAITING_HUMAN&limit=200";
+const TITLE_PREFIX = /^\(\d+\+?\) /;
+
+/** 탭 제목 앞에 승인 대기 실행 수를 붙인다(P2 설계 3.3, 브라우저 알림 권한은 묻지 않는다). */
+export function titleWithWaiting(title: string, count: number, more: boolean): string {
+  const base = title.replace(TITLE_PREFIX, "");
+  return count > 0 ? `(${count}${more ? "+" : ""}) ${base}` : base;
+}
+
+function WaitingTitle() {
+  const api = useApi();
+  const pathname = usePathname();
+  const waiting = useLoad("waiting-runs", () => api.get<RunPage>(WAITING_PATH));
+  useInterval(waiting.reload, 15_000);
+  const count = waiting.data?.runs.length ?? 0;
+  const more = Boolean(waiting.data?.nextCursor);
+  useEffect(() => {
+    document.title = titleWithWaiting(document.title, count, more);
+  }, [count, more, pathname]);
+  return null;
+}
 
 function Nav() {
   const pathname = usePathname() ?? "/";
@@ -62,6 +87,7 @@ function Nav() {
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <SessionProvider>
+      <WaitingTitle />
       <Nav />
       <div className="page">{children}</div>
     </SessionProvider>

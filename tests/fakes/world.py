@@ -73,7 +73,7 @@ def _git(*args: str, cwd: Path) -> str:
 def make_world(tmp: Path, base: Settings) -> World:
     bin_dir = tmp / "bin"
     bin_dir.mkdir()
-    for name in ("claude", "gh", "codex"):
+    for name in ("claude", "gh", "codex", "osascript", "notify-send"):
         shutil.copy2(FAKES / "bin" / name, bin_dir / name)
     shutil.copytree(FAKES / "claude", bin_dir / "scenarios")
     (bin_dir / "token").write_text(TOKEN + "\n")

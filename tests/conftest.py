@@ -15,6 +15,18 @@ BASE_URL = f"http://127.0.0.1:{PORT}"
 ORIGIN = BASE_URL
 
 
+@pytest.fixture(autouse=True)
+def _no_real_notifications(monkeypatch: pytest.MonkeyPatch) -> None:
+    """테스트가 진짜 데스크톱 알림·Slack을 보내지 않게: 데스크톱 도구를 못 찾게 하고 Slack 환경변수를 지운다.
+
+    알림 테스트는 `channels.find_desktop_tool`을 가짜 도구로 다시 바꾼다.
+    """
+    from autoco_agent.runtime.notify import channels, envfile
+
+    monkeypatch.setattr(channels, "find_desktop_tool", lambda *_args, **_kwargs: None)
+    monkeypatch.delenv(envfile.SLACK_ENV, raising=False)
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(data_dir=tmp_path / "data", port=PORT, seed_example_flow=False)

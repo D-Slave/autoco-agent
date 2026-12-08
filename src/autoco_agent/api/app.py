@@ -16,6 +16,7 @@ from autoco_agent.api import (
     routes_flows,
     routes_health,
     routes_node_types,
+    routes_notifications,
     routes_runs,
     routes_session,
     routes_skill_sources,
@@ -37,6 +38,7 @@ from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
 from autoco_agent.runtime.environment import EnvironmentProbe
 from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.executor import Executor
+from autoco_agent.runtime.notify.notifier import Notifier
 from autoco_agent.runtime.poller import LabelPoller
 from autoco_agent.seed import seed_example, sync_builtin_skills
 
@@ -69,6 +71,8 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
         return str(run["id"])
 
     services.poller = LabelPoller(settings, db, start_labeled_run)
+    services.notifier = Notifier(settings, db)
+    hub.listen(services.notifier.wake)
     services.environment.poller_status = services.poller.status
     return services
 
@@ -90,6 +94,8 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if services.notifier is not None:
+            await services.notifier.start()
         await services.executor.start()
         if services.poller is not None:
             await services.poller.start()
@@ -98,6 +104,8 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
         finally:
             if services.poller is not None:
                 await services.poller.stop()
+            if services.notifier is not None:
+                await services.notifier.stop()
             await services.executor.stop()
             services.db.dispose()
 
@@ -121,6 +129,7 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
         routes_step_views.router,
         routes_usage.router,
         routes_environment.router,
+        routes_notifications.router,
         routes_skills.router,
         routes_skill_sources.router,
         routes_design.router,

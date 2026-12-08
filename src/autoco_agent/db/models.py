@@ -184,3 +184,15 @@ class TriggerEventRow(SQLModel, table=True):
     outcome: str = Field(max_length=20)
     run_id: str | None = Field(default=None, max_length=32)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class NotificationSentRow(SQLModel, table=True):
+    """보낸 알림(같은 실행·같은 사건은 서버를 다시 켜도 한 번만)."""
+
+    __tablename__ = "notifications_sent"
+    __table_args__ = (Index("ux_notifications_sent_run_event", "run_id", "event_key", unique=True),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    run_id: str = Field(max_length=32)
+    event_key: str = Field(max_length=80)
+    created_at: datetime = Field(default_factory=utcnow)

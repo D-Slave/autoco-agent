@@ -107,6 +107,7 @@ def create_run_from(
         services.db, flow.id, flow.name, flow.version, graph, inputs, skills, trigger
     )
     repo.add_event(services.db, run.id, None, "run", {"run": run_summary_json(run)})
+    services.hub.notify(run.id)
     services.executor.wake()
     return run_detail_json(run, steps)
 

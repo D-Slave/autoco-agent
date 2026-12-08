@@ -8,6 +8,7 @@ import {
   connect,
   fakeClaudeCalls,
   fakeGhCalls,
+  fakeNotifications,
   handle,
   openWithKey,
   rawRequest,
@@ -121,6 +122,15 @@ test("실행 → 설계(SSE 실시간) → 승인 → 설계 PR까지 성공", a
   await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "WAITING_HUMAN", { timeout: 30_000 });
   await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "SUCCEEDED");
   await expect(runStatus(page)).toHaveAttribute("data-status", "WAITING_HUMAN");
+
+  // 승인 대기 데스크톱 알림(P2): 흐름 이름·레포·이슈 번호·이 컴퓨터의 실행 주소만, 이슈 제목은 넣지 않는다
+  await expect
+    .poll(() => fakeNotifications().find((n) => n.title === "autoco-agent · 승인 대기" && n.body.includes(runId)), { timeout: 15_000 })
+    .toBeTruthy();
+  const notice = fakeNotifications().find((n) => n.body.includes(runId) && n.title === "autoco-agent · 승인 대기")!;
+  expect(notice.body).toBe(`${EXAMPLE_FLOW_NAME} · octo/hello#1\nhttp://127.0.0.1:${new URL(page.url()).port}/runs/detail/?id=${runId}`);
+  expect(notice.body).not.toContain("문서화");
+  await expect(page).toHaveTitle(/^\(\d+\) /, { timeout: 20_000 }); // 탭 제목은 15초마다 다시 센다
 
   const approval = page.getByTestId("approval-box");
   await approval.locator("textarea").fill("좋아요, 진행하세요");
