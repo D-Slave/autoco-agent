@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tests.fakes import github as gh  # noqa: E402
-from tests.fakes.world import make_world  # noqa: E402
+from tests.fakes.world import World, make_world  # noqa: E402
 
 from autoco_agent.config import Settings  # noqa: E402
 
@@ -43,6 +43,18 @@ def serve_github_skill(bin_dir: Path) -> None:
     )
 
 
+# 예제 흐름 v2 E2E: 검사 노드가 읽는 레포 설정(기본 브랜치 커밋). P0 흐름은 이 파일을 보지 않는다.
+CHECKS_CONFIG = 'version: 1\nchecks:\n  - name: 사용법 문서\n    run: "test -f USAGE.md && echo ok"\n'
+
+
+def push_checks_config(world: World) -> None:
+    seed = world.root / "seed"
+    (seed / ".autoco-agent.yml").write_text(CHECKS_CONFIG, encoding="utf-8")
+    world.git("add", ".autoco-agent.yml", cwd=seed)
+    world.git("commit", "-q", "-m", "add .autoco-agent.yml", cwd=seed)
+    world.git("push", "-q", str(world.remote), "HEAD:refs/heads/main", cwd=seed)
+
+
 # 설계 단계가 몇 초 걸리게(화면이 SSE로 '실행 중' → '승인 대기'를 실시간으로 보이는지 확인)
 SLOW_DELAY = "#sleep 3"
 
@@ -58,6 +70,7 @@ def main() -> int:
     (scenarios / "design-slow.jsonl").write_text("\n".join(slow) + "\n", encoding="utf-8")
     world.scenario("design-slow")
     serve_github_skill(world.bin)
+    push_checks_config(world)
     print(json.dumps({"bin": str(world.bin), "remotes": str(world.remote.parent.parent)}))
     return 0
 
