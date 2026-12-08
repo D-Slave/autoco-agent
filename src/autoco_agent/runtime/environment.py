@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import platform
+import re
 import shutil
 import sys
 import time
@@ -26,6 +27,8 @@ from autoco_agent.runtime.sandbox import SandboxStatus, current_status
 PROBE_TIMEOUT = 10.0
 CACHE_SECONDS = 30.0
 SIZE_LIMIT_FILES = 200_000
+_SCOPES = re.compile(r"Token scopes:\s*(.*)")
+_QUOTED = re.compile(r"'([^']{1,100})'")
 CLAUDE_OUTDATED_HINT = (
     f"Claude Code가 너무 오래됐습니다({version_text(MIN_CLAUDE_VERSION)} 이상 필요: 읽기 전용 실행 옵션 --restricted). "
     "터미널에서 `claude update`를 실행하세요"
@@ -45,9 +48,17 @@ class ToolCheck:
 
 
 async def _run(command: str, args: list[str], settings: Settings, tool: ToolCheck) -> tuple[int, str]:
+    code, out, _ = await _run_both(command, args, settings, tool)
+    return code, out
+
+
+async def _run_both(
+    command: str, args: list[str], settings: Settings, tool: ToolCheck
+) -> tuple[int, str, str]:
+    """(종료 코드, stdout, stderr 앞부분). 없으면 127, 시간 초과·시작 실패면 124."""
     executable = shutil.which(command, path=settings.child_path)
     if executable is None:
-        return 127, ""
+        return 127, "", ""
     lines: list[str] = []
 
     def on_line(line: object) -> None:
@@ -66,8 +77,16 @@ async def _run(command: str, args: list[str], settings: Settings, tool: ToolChec
             PROBE_TIMEOUT,
         )
     except (TimeoutError, ProcessStartError):
-        return 124, ""
-    return result.exit_code, "\n".join(lines)
+        return 124, "", ""
+    return result.exit_code, "\n".join(lines), result.stderr
+
+
+def gh_scopes(output: str) -> list[str] | None:
+    """`gh auth status`의 "Token scopes: 'repo', ..." 줄. 줄이 없으면(세분화 토큰 등) None."""
+    match = _SCOPES.search(output)
+    if match is None:
+        return None
+    return _QUOTED.findall(match.group(1))[:50]
 
 
 def _claude_logged_in(output: str) -> bool | None:
@@ -187,21 +206,24 @@ class EnvironmentProbe:
             return self._tool_json(tool, False, None, None, None, tool.hint_missing)
         version = output.strip().splitlines()[0][:100] if code == 0 and output.strip() else None
         outdated = claude_too_old(parse_version(version or "")) if tool.name == "claude" else None
-        logged_in = await self._logged_in(tool)
+        logged_in, scopes = await self._logged_in(tool)
         hint = tool.hint_logged_out if logged_in is False else None
         if outdated:
             hint = CLAUDE_OUTDATED_HINT
-        return self._tool_json(tool, True, version, logged_in, outdated, hint)
+        return self._tool_json(tool, True, version, logged_in, outdated, hint, scopes)
 
-    async def _logged_in(self, tool: ToolCheck) -> bool | None:
+    async def _logged_in(self, tool: ToolCheck) -> tuple[bool | None, list[str] | None]:
+        """(로그인 여부, gh 토큰 범위). 범위는 gh만 본다(계정 이름·토큰은 남기지 않는다)."""
         if tool.login_args is None:
-            return None
-        code, output = await _run(tool.command, tool.login_args, self.settings, tool)
+            return None, None
+        code, output, errors = await _run_both(tool.command, tool.login_args, self.settings, tool)
         if code == 124:
-            return None
+            return None, None
         if tool.name == "claude":
-            return _claude_logged_in(output)
-        return code == 0
+            return _claude_logged_in(output), None
+        # gh는 버전에 따라 상태를 stdout이나 stderr에 쓴다
+        scopes = gh_scopes(output + "\n" + errors) if tool.name == "gh" and code == 0 else None
+        return code == 0, scopes
 
     @staticmethod
     def _tool_json(
@@ -211,6 +233,7 @@ class EnvironmentProbe:
         logged_in: bool | None,
         outdated: bool | None,
         hint: str | None,
+        scopes: list[str] | None = None,
     ) -> dict[str, Any]:
         return {
             "name": tool.name,
@@ -220,6 +243,7 @@ class EnvironmentProbe:
             "loggedIn": logged_in,
             "outdated": outdated,
             "hint": hint,
+            "scopes": scopes,
         }
 
     def _size(self) -> int:

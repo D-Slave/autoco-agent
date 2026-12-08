@@ -56,6 +56,7 @@ MESSAGES: dict[str, str] = {
     "INVALID_PERIOD": "기간이 올바르지 않습니다(시작이 끝보다 늦거나 366일을 넘습니다)",
     "SLACK_NOT_CONFIGURED": "Slack 웹훅 주소가 없거나 읽을 수 없습니다",
     "NOTIFY_FAILED": "알림을 보내지 못했습니다",
+    "INVALID_REPO": "레포는 owner/name 모양이어야 합니다",
 }
 
 

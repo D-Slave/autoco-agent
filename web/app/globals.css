@@ -1150,3 +1150,44 @@ textarea {
   gap: 0.5rem;
   margin: 0.35rem 0;
 }
+
+/* ── 시작하기(P2 설계 4장) ── */
+.setup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warn);
+  border-radius: 8px;
+  padding: 0.5rem 1rem;
+  margin: 0.75rem 0;
+}
+.setup-list {
+  list-style: none;
+  padding: 0;
+  max-width: 860px;
+}
+.setup-list > li > h2 {
+  font-size: 1.05rem;
+}
+.setup-fix {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.setup-fix pre {
+  flex: 1;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.setup-checks {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+}
+.setup-checks li {
+  margin: 0.25rem 0;
+}

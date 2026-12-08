@@ -155,5 +155,6 @@ def test_environment_endpoint_shape(api: TestClient) -> None:
         "loggedIn",
         "outdated",
         "hint",
+        "scopes",
     }
     assert body["app"]["port"] == 7357

@@ -6,6 +6,7 @@ pytest와 같은 `tests.fakes.world.make_world`를 쓴다. 실제 Claude·GitHub
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from pathlib import Path
@@ -55,6 +56,21 @@ def push_checks_config(world: World) -> None:
     world.git("push", "-q", str(world.remote), "HEAD:refs/heads/main", cwd=seed)
 
 
+def serve_setup_repo(bin_dir: Path) -> None:
+    """시작하기 E2E: 레포 미리 점검이 읽는 레포 정보·기본 브랜치의 검사 설정(위와 같은 내용)."""
+    gh.put(
+        bin_dir,
+        "repos/octo/hello",
+        {"full_name": "octo/hello", "default_branch": "main", "permissions": {"admin": False, "push": True}},
+    )
+    raw = CHECKS_CONFIG.encode("utf-8")
+    gh.put(
+        bin_dir,
+        "repos/octo/hello/contents/.autoco-agent.yml",
+        {"type": "file", "size": len(raw), "encoding": "base64", "content": base64.encodebytes(raw).decode()},
+    )
+
+
 # 설계 단계가 몇 초 걸리게(화면이 SSE로 '실행 중' → '승인 대기'를 실시간으로 보이는지 확인)
 SLOW_DELAY = "#sleep 3"
 
@@ -71,6 +87,7 @@ def main() -> int:
     world.scenario("design-slow")
     serve_github_skill(world.bin)
     push_checks_config(world)
+    serve_setup_repo(world.bin)
     print(json.dumps({"bin": str(world.bin), "remotes": str(world.remote.parent.parent)}))
     return 0
 
