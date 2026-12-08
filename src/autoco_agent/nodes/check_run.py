@@ -98,6 +98,8 @@ async def run_step(ctx: StepContext, step: PlannedStep, index: int) -> CheckResu
         ),
         deny_write=(ctx.work_dir / "repo" / ".git", ctx.work_dir / "prompts"),
         extra_write=ctx.settings.sandbox_extra_write,
+        # 검사 명령에는 모델이 없다: gh 토큰 등이 든 키체인을 막는다(설계 P1 15.10)
+        deny_keychain=True,
     ) as box:
         env = child_env(ctx.settings.child_path, (), {**box.env, "CI": "true"})
         try:

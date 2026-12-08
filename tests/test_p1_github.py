@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from autoco_agent.api.app import create_app
 from autoco_agent.config import Settings
+from autoco_agent.runtime import scrub
 from autoco_agent.runtime.sandbox import sandbox_kind
 from tests.conftest import BASE_URL, login
 from tests.fakes import github as gh
@@ -199,3 +201,26 @@ def test_merge_refuses_when_the_pr_head_moved(api: TestClient, world: World) -> 
     assert merge["errorCode"] == "MERGE_CONDITIONS_UNMET", json.dumps(merge, ensure_ascii=False)
     assert "머리 커밋" in merge["errorMessage"]
     assert gh_calls(world, "pr", "merge") == []
+
+
+def test_pr_checks_for_secrets_again_before_push(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """push 직전 base..HEAD를 다시 본다(설계 문서 커밋 포함). 모델 결과는 이미 가려지므로, 설계 제목만 걸리는
+    시험용 모양을 더해 PR 노드의 검사를 직접 확인한다."""
+    monkeypatch.setattr(
+        scrub, "SECRET_KINDS", [*scrub.SECRET_KINDS, ("시험 비밀값", re.compile("덧셈 함수 문서화"))]
+    )
+    push_file(world, ".autoco-agent.yml", CONFIG_OK)
+    world.scenario("design-ok\nimplement-ok\nreview-approve\n")
+    graph = merge_flow()
+    next(n for n in graph["nodes"] if n["id"] == "pr")["params"]["docPath"] = "docs/agent/issue-{number}.md"
+    run = start(api, graph)
+    waiting = wait_ask(api, run["id"], 0)
+    approve(api, waiting)
+    failed = wait_status(api, run["id"], "FAILED", "SUCCEEDED", timeout=60)
+    pr = step(failed, "pr")
+    assert pr["errorCode"] == "SECRET_IN_CHANGE", dump(failed)
+    assert pr["errorMessage"].endswith("docs/agent/issue-1.md: 시험 비밀값")
+    assert gh_calls(world, "pr", "create") == []
+    assert world.git("branch", "--list", "autoco-agent/*").strip() == ""

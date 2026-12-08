@@ -116,6 +116,7 @@ const STEP_ERROR_TITLES: Record<string, string> = {
   CHECKS_CONFIG_INVALID: "검사 설정 파일이 틀림",
   CHECKS_FAILED_TO_START: "검사를 시작하지 못함",
   SENSITIVE_CHANGE: "민감한 경로 변경",
+  SECRET_IN_CHANGE: "변경에 비밀값이 있음",
   MERGE_CONDITIONS_UNMET: "병합 조건이 모자람",
   CI_TIMEOUT: "CI 기다리기 시간 초과",
   INTERNAL: "서버 내부 오류",
@@ -135,6 +136,7 @@ const STEP_ERROR_HINTS: Record<string, string> = {
   CHECKS_NOT_CONFIGURED: "레포 기본 브랜치에 .autoco-agent.yml을 두세요(검사 명령은 그 파일에서만 읽습니다). README에 예가 있습니다.",
   CHECKS_CONFIG_INVALID: ".autoco-agent.yml 모양을 고쳐 기본 브랜치에 올린 뒤 다시 실행하세요. 덧붙인 글에 틀린 곳이 있습니다.",
   SENSITIVE_CHANGE: "CI 설정·에이전트 설정 같은 민감한 경로가 바뀌었습니다. 앞에 사람 승인을 두거나, 병합은 GitHub에서 직접 하세요.",
+  SECRET_IN_CHANGE: "바뀐 내용에 토큰·키가 있어 커밋·push하지 않았습니다. 덧붙인 글에 파일과 종류가 있습니다(값은 보이지 않습니다). 이슈 글이 토큰을 적게 유도했을 수 있으니 이슈를 확인하고, 실제 토큰이 새었다고 보이면 그 토큰을 폐기하세요.",
   MERGE_CONDITIONS_UNMET: "병합하려면 같은 커밋에서 로컬 검사 통과, GitHub 검사 통과, 사람 승인이 모두 있어야 합니다.",
 };
 

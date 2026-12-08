@@ -23,6 +23,7 @@ from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.permissions import Permission
 from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
+from autoco_agent.nodes.change import SecretInChange, guard_secrets, secret_failure
 from autoco_agent.nodes.common import ApprovalValue, RepoValue, SpecValue, github_failure, parse_input
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.github import GitHub, GitHubError
@@ -154,6 +155,8 @@ async def execute(ctx: StepContext, params: Params | ParamsV1, inputs: dict[str,
         return github_failure(error)
     except DocPathConflict:
         return Failed(StepErrorCode.INVALID_INPUT, "설계 문서 경로가 레포의 파일·폴더와 겹쳐 쓸 수 없습니다")
+    except SecretInChange as leak:
+        return secret_failure(leak.findings)
     match = PR_URL.search(url)
     pr_number = int(match.group(1)) if match else 0
     ctx.log("worker", f"PR을 열었습니다: {url}")
@@ -179,6 +182,7 @@ async def _commit_push_open(
     issue_url = f"https://github.com/{repo.repo}/issues/{number}"
     write_doc(target, design_document(number, issue_url, spec))
     await github.git(["add", "--", relative], repo_dir)
+    await guard_secrets(github, repo_dir, ["--cached"])
     await _commit(github, repo_dir, number, spec)
     await github.git(["push", "origin", f"HEAD:refs/heads/{branch}"], repo_dir, with_token=True)
     ctx.log("worker", f"{branch} 브랜치를 push했습니다")

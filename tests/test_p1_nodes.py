@@ -18,7 +18,7 @@ from autoco_agent.api.app import create_app
 from autoco_agent.config import Settings
 from autoco_agent.runtime.sandbox import sandbox_kind
 from tests.conftest import BASE_URL, login
-from tests.fakes.world import World, _git, make_world
+from tests.fakes.world import TOKEN, World, _git, make_world
 from tests.test_example_flow import step, wait_status
 
 pytestmark = pytest.mark.skipif(sandbox_kind() is None, reason="no sandbox on this system")
@@ -245,3 +245,22 @@ def test_implement_without_changes_fails(api: TestClient, world: World) -> None:
     run = start(api, code_flow())
     failed = wait_status(api, run["id"], "FAILED", "WAITING_HUMAN", timeout=60)
     assert step(failed, "impl")["errorCode"] == "CHANGE_EMPTY", dump(failed)
+
+
+def test_implement_refuses_to_commit_a_token(api: TestClient, world: World) -> None:
+    """구현이 gh 토큰(키체인에서 읽었다고 치고)을 파일에 적으면 커밋하지 않는다. 오류 글에는 값을 넣지 않는다."""
+    push_file(world, ".autoco-agent.yml", CONFIG_OK)
+    (world.bin / "scenarios" / "implement-leak.jsonl").write_text(
+        (world.bin / "scenarios" / "implement-ok.jsonl")
+        .read_text()
+        .replace("#write USAGE.md", f"#write notes/leak.txt token={TOKEN}\n#write USAGE.md")
+    )
+    world.scenario("design-ok\nimplement-leak\n")
+    run = start(api, code_flow())
+    failed = wait_status(api, run["id"], "FAILED", "WAITING_HUMAN", timeout=60)
+    impl = step(failed, "impl")
+    assert impl["errorCode"] == "SECRET_IN_CHANGE", dump(failed)
+    assert "notes/leak.txt" in impl["errorMessage"] and TOKEN not in json.dumps(failed)
+    repo = world.settings.runs_dir / run["id"] / "repo"
+    base = _git("rev-parse", "main", cwd=repo).strip()
+    assert _git("rev-parse", "HEAD", cwd=repo).strip() == base

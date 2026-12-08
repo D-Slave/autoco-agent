@@ -3,11 +3,15 @@
 - 모델은 샌드박스 안에서 작업 폴더 파일만 고친다(`.git`은 샌드박스가 쓰기를 막는다). 커밋은 작업자가 샌드박스 밖에서,
   훅을 끈 git으로 한다(`GitHub.git`).
 - 바뀐 파일을 보고 민감 경로(`.github/` 등)·심볼릭 링크·실행 권한을 표시하고, 크기 상한을 넘으면 실패시킨다.
+- 커밋·push 전에 더한 줄에서 비밀값(이 실행의 gh 토큰, 토큰·키 모양)을 찾으면 실패시킨다(`SECRET_IN_CHANGE`).
+  모델 CLI는 샌드박스 안에서도 키체인을 읽을 수 있어서, 조종당한 모델이 토큰을 파일에 적어 올리는 길을 여기서 막는다.
 - 되돌림 지적은 신뢰하지 않는 글이다. 다음 모델 프롬프트에 넣을 때 태그로 감싸고 길이를 자른다.
 """
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Iterable
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,7 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.registry import Failed
 from autoco_agent.nodes.common import tag
-from autoco_agent.runtime.github import GitHub
+from autoco_agent.runtime.github import GitHub, GitHubError
+from autoco_agent.runtime.scrub import find_secret_kinds
 
 MAX_FILES = 200
 MAX_CHANGED_LINES = 50_000
@@ -27,6 +32,7 @@ SENSITIVE_PREFIXES = (".github/", ".claude/")
 SENSITIVE_FILES = frozenset(
     {".autoco-agent.yml", "CODEOWNERS", "CLAUDE.md", "AGENTS.md", ".mcp.json", ".gitmodules"}
 )
+SECRET_REPORT_LIMIT = 20
 MODE_SYMLINK = "120000"
 MODE_EXECUTABLE = "100755"
 
@@ -160,8 +166,69 @@ def _parse_raw(out: str) -> list[tuple[str, str, str]]:
     return entries
 
 
-async def commit_changes(github: GitHub, repo_dir: Any, message: str) -> Failed | None:
-    """작업 폴더의 변경을 커밋한다. 바뀐 것이 없으면 CHANGE_EMPTY, 파일이 너무 많으면 CHANGE_TOO_LARGE."""
+def _secrets_in_diff(diff: str, known: Iterable[str]) -> list[str]:
+    """`git diff -U0` 글에서 더한 줄(과 새 경로)에 든 비밀값을 `경로: 종류`로. 값은 담지 않는다."""
+    known = tuple(known)
+    found: set[str] = set()
+    path = "?"
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[4:].removeprefix("b/")
+            body = path
+        elif line.startswith("+"):
+            body = line[1:]
+        else:
+            continue
+        for kind in find_secret_kinds(body, known):
+            found.add(f"{path}: {kind}")
+    return sorted(found)
+
+
+async def secret_findings(
+    github: GitHub, repo_dir: Any, diff_args: list[str], known: Iterable[str]
+) -> list[str]:
+    """`git diff <diff_args>`(예: `--cached`, `base head`)에서 더한 비밀값. 바이너리도 글로 본다."""
+    out = await github.git(
+        ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U0", "--no-renames", *diff_args],
+        repo_dir,
+    )
+    return _secrets_in_diff(out.text, known)
+
+
+class SecretInChange(Exception):
+    def __init__(self, findings: list[str]) -> None:
+        super().__init__("secret in change")
+        self.findings = findings
+
+
+async def known_secrets(github: GitHub) -> tuple[str, ...]:
+    """변경 검사에 쓸 실제 비밀값: 이 실행이 아는 값과 gh 토큰(gh에 로그인돼 있지 않으면 모양 검사만)."""
+    with contextlib.suppress(GitHubError):
+        await github.token()
+    return github.ctx.scrubber.secrets
+
+
+async def guard_secrets(github: GitHub, repo_dir: Any, diff_args: list[str]) -> None:
+    """`diff_args`의 변경에 비밀값이 있으면 SecretInChange."""
+    leaks = await secret_findings(github, repo_dir, diff_args, await known_secrets(github))
+    if leaks:
+        raise SecretInChange(leaks)
+
+
+def secret_failure(findings: list[str]) -> Failed:
+    shown = findings[:SECRET_REPORT_LIMIT]
+    more = len(findings) - len(shown)
+    return Failed(
+        StepErrorCode.SECRET_IN_CHANGE,
+        "; ".join(shown) + (f" 외 {more}곳" if more > 0 else ""),
+    )
+
+
+async def commit_changes(
+    github: GitHub, repo_dir: Any, message: str, known_secrets: Iterable[str] = ()
+) -> Failed | None:
+    """작업 폴더의 변경을 커밋한다. 바뀐 것이 없으면 CHANGE_EMPTY, 파일이 너무 많으면 CHANGE_TOO_LARGE,
+    더한 줄에 비밀값이 있으면 SECRET_IN_CHANGE(커밋하지 않는다)."""
     await github.git(["add", "-A"], repo_dir)
     staged = _parse_raw(
         (await github.git(["diff", "--cached", "--raw", "-z", "--no-renames"], repo_dir)).text
@@ -170,6 +237,9 @@ async def commit_changes(github: GitHub, repo_dir: Any, message: str) -> Failed 
         return Failed(StepErrorCode.CHANGE_EMPTY)
     if len(staged) > MAX_FILES:
         return Failed(StepErrorCode.CHANGE_TOO_LARGE, f"바뀐 파일 {len(staged)}개(최대 {MAX_FILES})")
+    leaks = await secret_findings(github, repo_dir, ["--cached"], known_secrets)
+    if leaks:
+        return secret_failure(leaks)
     await github.git([*IDENTITY, "commit", "-q", "--no-verify", "-m", message], repo_dir)
     return None
 

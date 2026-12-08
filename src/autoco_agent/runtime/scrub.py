@@ -32,6 +32,26 @@ _PATTERNS = [
 ]
 
 
+# 커밋·push 전 변경 검사(`find_secret_kinds`)에 쓰는 좁은 모양. 코드에 흔한 `Bearer <변수>` 같은 모양은 빼고,
+# 실제 발급 토큰의 접두어·길이가 분명한 것만 둔다(틀린 경보가 나면 구현이 실패하므로)
+SECRET_KINDS: list[tuple[str, re.Pattern[str]]] = [
+    ("GitHub 토큰", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}")),
+    ("GitHub 토큰", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{50,}")),
+    ("Anthropic 키", re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{40,}")),
+    ("AWS 액세스 키", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("Slack 토큰", re.compile(r"\bxox[abposr]-[0-9]{6,}-[A-Za-z0-9-]{10,}")),
+    ("npm 토큰", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("개인 키", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----")),
+]
+
+
+def find_secret_kinds(text: str, known: Iterable[str] = ()) -> list[str]:
+    """글에 든 비밀값의 종류(값은 돌려주지 않는다). `known`은 이 실행이 아는 실제 비밀값(gh 토큰 등)."""
+    kinds = ["이 실행의 비밀값" for value in known if len(value) >= 8 and value in text][:1]
+    kinds += [name for name, pattern in SECRET_KINDS if pattern.search(text)]
+    return sorted(set(kinds))
+
+
 def utf8_head(text: str, limit: int) -> tuple[str, bool]:
     raw = text.encode("utf-8")
     if len(raw) <= limit:
@@ -54,6 +74,10 @@ class Scrubber:
             if variant and variant != "/":
                 self._roots.append((variant.rstrip("/"), replacement))
         self._roots.sort(key=lambda item: len(item[0]), reverse=True)
+
+    @property
+    def secrets(self) -> tuple[str, ...]:
+        return tuple(self._secrets)
 
     def add_secret(self, value: str) -> None:
         if len(value) >= 8 and value not in self._secrets:
