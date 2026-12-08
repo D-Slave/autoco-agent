@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, Query, Request
@@ -22,7 +24,8 @@ from autoco_agent.core.skills import SkillError
 from autoco_agent.core.validation import validate_graph
 from autoco_agent.db import flows as flows_repo
 from autoco_agent.db import runs as repo
-from autoco_agent.db.models import FlowRow, RunRow
+from autoco_agent.db import usage as usage_repo
+from autoco_agent.db.models import FlowRow, RunRow, utcnow
 from autoco_agent.runtime.executor import RunFinished, StepNotWaiting
 from autoco_agent.runtime.skill_apply import SkillUnavailable, freeze_skills
 from autoco_agent.runtime.views import event_json, run_detail_json, run_summary_json, step_json
@@ -122,11 +125,49 @@ async def list_runs(
     request: Request,
     flow_id: Annotated[str | None, Query(alias="flowId", max_length=64)] = None,
     status: Annotated[RunStatus | None, Query()] = None,
+    created_from: Annotated[datetime | None, Query(alias="from")] = None,
+    created_to: Annotated[datetime | None, Query(alias="to")] = None,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
     services = services_of(request)
-    rows = repo.list_runs(services.db, flow_id, status.value if status else None, limit)
-    return {"runs": [run_summary_json(r) for r in rows]}
+    try:
+        usage_repo.check_period(created_from, created_to)
+    except usage_repo.InvalidPeriod:
+        raise ApiError(422, "INVALID_PERIOD") from None
+    rows = repo.list_runs(
+        services.db,
+        flow_id,
+        status.value if status else None,
+        limit + 1,
+        created_from=created_from,
+        created_to=created_to,
+        before=decode_cursor(cursor) if cursor else None,
+    )
+    page, more = rows[:limit], len(rows) > limit
+    steps = usage_repo.step_usage_rows(services.db, [r.id for r in page])
+    now = utcnow()
+    return {
+        "runs": [run_summary_json(r, usage_repo.run_totals(r, steps[r.id], now)) for r in page],
+        "nextCursor": encode_cursor(page[-1]) if more else None,
+    }
+
+
+def encode_cursor(run: RunRow) -> str:
+    raw = f"{usage_repo.aware(run.created_at).isoformat()}|{run.id}"
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+        at, run_id = raw.split("|", 1)
+        parsed = datetime.fromisoformat(at)
+    except ValueError:  # UnicodeDecodeError·binascii.Error도 ValueError다
+        raise ApiError(422, "INVALID_REQUEST", fields=["query.cursor"]) from None
+    if not run_id or len(run_id) > 32:
+        raise ApiError(422, "INVALID_REQUEST", fields=["query.cursor"])
+    return parsed, run_id
 
 
 @router.get("/api/runs/{run_id}")

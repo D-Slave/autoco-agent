@@ -53,6 +53,7 @@ MESSAGES: dict[str, str] = {
     "GITHUB_NOT_FOUND": "GitHub에서 찾을 수 없습니다",
     "GITHUB_FAILED": "GitHub 요청이 실패했습니다",
     "DESIGN_FLOW_INVALID": "설계 흐름은 수동 시작과 AI 설계 노드를 하나씩 가져야 합니다",
+    "INVALID_PERIOD": "기간이 올바르지 않습니다(시작이 끝보다 늦거나 366일을 넘습니다)",
 }
 
 

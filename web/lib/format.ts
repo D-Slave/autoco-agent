@@ -1,4 +1,4 @@
-import type { RunStatus, StepStatus } from "@/lib/types";
+import type { RunStatus, RunUsage, StepStatus, Usage } from "@/lib/types";
 
 export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   QUEUED: "대기열",
@@ -62,6 +62,56 @@ export function formatDuration(startIso: string | null, endIso: string | null, n
   if (minutes < 60) return `${minutes}분 ${seconds % 60}초`;
   return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
 }
+
+export function formatMs(ms: number | null | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "-";
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}초`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}분 ${seconds % 60}초`;
+  return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
+}
+
+/** 입력+출력 토큰(캐시는 따로 보인다). */
+export function totalTokens(usage: { inputTokens: number; outputTokens: number } | null | undefined): number {
+  return usage ? usage.inputTokens + usage.outputTokens : 0;
+}
+
+export function formatTokens(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "-";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 10_000) return `${Math.round(value / 1000)}K`;
+  return value.toLocaleString("en-US");
+}
+
+/** 비용은 추정값이다. 일부 단계가 비용을 안 알려 주면(Codex) 뒤에 `+`를 붙인다. */
+export function formatCost(costUsd: number | null | undefined, complete = true): string {
+  if (typeof costUsd !== "number" || !Number.isFinite(costUsd)) return complete ? "-" : "알 수 없음";
+  const text = costUsd > 0 && costUsd < 0.01 ? "<$0.01" : `$${costUsd.toFixed(2)}`;
+  return complete ? text : `${text}+`;
+}
+
+/** 단계 usage들의 합(서버 `usage_total`과 같은 규칙). 실행 상세가 SSE로 단계를 받을 때마다 다시 센다. */
+export function sumUsage(usages: (Usage | null | undefined)[]): RunUsage | null {
+  let modelSteps = 0;
+  let cost: number | null = null;
+  let complete = true;
+  const total = { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
+  for (const usage of usages) {
+    if (!usage) continue;
+    modelSteps += 1;
+    for (const key of Object.keys(total) as (keyof typeof total)[]) {
+      const value = usage[key];
+      if (typeof value === "number" && Number.isFinite(value)) total[key] += value;
+    }
+    if (typeof usage.costUsd === "number" && Number.isFinite(usage.costUsd)) cost = (cost ?? 0) + usage.costUsd;
+    else complete = false;
+  }
+  return modelSteps === 0 ? null : { ...total, costUsd: cost, costComplete: complete, modelSteps };
+}
+
+export const COST_NOTE =
+  "비용은 Claude CLI가 API 가격으로 셈한 추정값입니다. 구독(Pro·Max)으로 쓰면 실제로 내는 돈이 아니고, Codex 단계는 토큰만 셉니다(+ 표시).";
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "-";

@@ -1092,3 +1092,55 @@ textarea {
 .hint-text {
   white-space: pre-wrap;
 }
+
+/* 숫자 칸·사용량 막대(P2 실행 기록·비용) */
+.table th.num,
+.table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin: 1rem 0;
+}
+.usage-totals div {
+  display: flex;
+  flex-direction: column;
+}
+.usage-totals strong {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.usage-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 160px;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.usage-bar {
+  flex: 1 1 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  min-width: 4px;
+  cursor: default;
+}
+.usage-bar span {
+  display: block;
+  width: 100%;
+  background: var(--primary);
+  border-radius: 4px 4px 0 0;
+}
+.usage-bar:hover span,
+.usage-bar:focus-visible span {
+  opacity: 0.75;
+}
+.usage-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}

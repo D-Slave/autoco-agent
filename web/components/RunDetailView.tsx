@@ -9,7 +9,7 @@ import { CheckResults, OutputValue, type StepRef } from "@/components/RunValues"
 import { useApi } from "@/components/SessionProvider";
 import { useRunStream } from "@/components/useRunStream";
 import { ApiError, errorText } from "@/lib/api";
-import { formatDuration, formatTime, stepErrorHint, stepErrorTitle } from "@/lib/format";
+import { COST_NOTE, formatCost, formatDuration, formatMs, formatTime, formatTokens, stepErrorHint, stepErrorTitle, sumUsage, totalTokens } from "@/lib/format";
 import { portTypeTitle, specOf, type NodeTypeIndex } from "@/lib/graph";
 import { maxIteration, type StreamStatus } from "@/lib/runEvents";
 import {
@@ -129,6 +129,8 @@ export function RunDetailView({ runId }: { runId: string }) {
     void refresh();
   };
 
+  const totals = sumUsage([...run.steps, ...(run.history ?? [])].map((s) => s.usage));
+
   return (
     <main className="run-detail">
       <div className="page-head">
@@ -139,7 +141,16 @@ export function RunDetailView({ runId }: { runId: string }) {
           <p className="muted small">
             실행 <code>{run.id.slice(0, 8)}</code> · 만든 시각 {formatTime(run.createdAt)} · 걸린 시간{" "}
             {formatDuration(run.startedAt, run.finishedAt)}
+            {run.waitingMs ? ` (승인 대기 ${formatMs(run.waitingMs)})` : ""}
           </p>
+          {totals && (
+            <p className="muted small" data-testid="run-totals" title={COST_NOTE}>
+              합계: 토큰 {formatTokens(totalTokens(totals))}(입력 {totals.inputTokens.toLocaleString()} · 출력{" "}
+              {totals.outputTokens.toLocaleString()}
+              {totals.cacheReadInputTokens > 0 ? ` · 캐시 읽기 ${totals.cacheReadInputTokens.toLocaleString()}` : ""}) · 비용(추정){" "}
+              {formatCost(totals.costUsd, totals.costComplete)} · 모델 단계 {totals.modelSteps}
+            </p>
+          )}
         </div>
         <div className="row">
           <StatusBadge status={run.status} />
