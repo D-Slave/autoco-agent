@@ -30,6 +30,7 @@ from autoco_agent.nodes.change import (
     commit_changes,
     describe_change,
     feedback_prompt,
+    known_secrets,
     sensitive_paths,
 )
 from autoco_agent.nodes.common import ApprovalValue, RepoValue, SpecValue, github_failure, parse_input, tag
@@ -198,7 +199,9 @@ async def _finish(
     message = " ".join(str(output.get("commitMessage") or "autoco-agent 구현").split())[:200]
     repo_dir = ctx.work_dir / "repo"
     try:
-        failure = await commit_changes(github, repo_dir, ctx.scrubber.clean(message))
+        failure = await commit_changes(
+            github, repo_dir, ctx.scrubber.clean(message), await known_secrets(github)
+        )
         if failure is not None:
             return failure
         files, truncated, head = await describe_change(github, repo_dir, repo.commit)

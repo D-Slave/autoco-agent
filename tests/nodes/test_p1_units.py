@@ -17,12 +17,15 @@ from autoco_agent.nodes.change import (
     FEEDBACK_ITEMS,
     ChangeValue,
     FeedbackValue,
+    _secrets_in_diff,
     feedback_prompt,
     is_sensitive,
     make_feedback,
+    secret_failure,
 )
 from autoco_agent.nodes.checks_config import MAX_BYTES, ChecksConfigError, parse_config, plan
 from autoco_agent.runtime.claude import ModelRun
+from autoco_agent.runtime.scrub import find_secret_kinds
 
 SHA = "a" * 40
 CHANGE = ChangeValue(repo="octo/hello", branch="b", baseSha=SHA, headSha="b" * 40)
@@ -167,3 +170,68 @@ async def test_implement_refuses_without_approval(tmp_path: Path, approval: dict
     result = await ai_implement.execute(ctx, ai_implement.Params(), inputs)  # type: ignore[arg-type]
     assert isinstance(result, Failed) and result.code == StepErrorCode.INVALID_INPUT
     assert "승인" in (result.detail or "")
+
+
+# 커밋·push 전 비밀값 검사 ---------------------------------------------------------------------------------
+GH_TOKEN = "gho_" + "Ab1" * 12
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        (f"token = '{GH_TOKEN}'", "GitHub 토큰"),
+        ("github_pat_" + "x" * 60, "GitHub 토큰"),
+        ("key=sk-ant-api03-" + "y" * 50, "Anthropic 키"),
+        ("AKIA" + "ABCDEFGHIJKLMNOP", "AWS 액세스 키"),
+        ("xoxb-123456789-abcdefghijkl", "Slack 토큰"),
+        ("npm_" + "z" * 36, "npm 토큰"),
+        ("-----BEGIN OPENSSH PRIVATE KEY-----", "개인 키"),
+    ],
+)
+def test_secret_kinds_find_real_token_shapes(text: str, kind: str) -> None:
+    assert find_secret_kinds(text) == [kind]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'headers["Authorization"] = f"Bearer {token}"',
+        "token = os.environ['GH_TOKEN']",
+        "ghp_short",
+        "sk-ant-...",
+        "-----BEGIN PUBLIC KEY-----",
+        "AKIAEXAMPLE",
+    ],
+)
+def test_secret_kinds_ignore_ordinary_code(text: str) -> None:
+    assert find_secret_kinds(text) == []
+
+
+def test_secret_kinds_find_known_values_of_any_shape() -> None:
+    assert find_secret_kinds("a=plain-secret-value", known=["plain-secret-value"]) == ["이 실행의 비밀값"]
+    assert find_secret_kinds("a=short", known=["short"]) == []
+
+
+def test_secrets_in_diff_reports_paths_not_values() -> None:
+    diff = "\n".join(
+        [
+            "diff --git a/src/app.py b/src/app.py",
+            "--- a/src/app.py",
+            "+++ b/src/app.py",
+            "@@ -1 +1 @@",
+            f"-old = '{GH_TOKEN}'",
+            "+new = 1",
+            "diff --git a/notes.txt b/notes.txt",
+            "--- /dev/null",
+            "+++ b/notes.txt",
+            "@@ -0,0 +1,2 @@",
+            f"+{GH_TOKEN}",
+            "+known-secret-123",
+        ]
+    )
+    found = _secrets_in_diff(diff, ["known-secret-123"])
+    # 지운 줄의 토큰은 문제 삼지 않는다(이미 기본 브랜치에 있던 것)
+    assert found == ["notes.txt: GitHub 토큰", "notes.txt: 이 실행의 비밀값"]
+    failure = secret_failure([f"f{i}: GitHub 토큰" for i in range(25)])
+    assert failure.code == StepErrorCode.SECRET_IN_CHANGE
+    assert failure.detail is not None and failure.detail.endswith("외 5곳") and GH_TOKEN not in failure.detail

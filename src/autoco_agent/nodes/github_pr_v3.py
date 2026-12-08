@@ -6,6 +6,7 @@
 - `docPath`를 주면 설계 문서를 그 브랜치에 커밋 하나로 더한다(v2와 같은 경로 규칙). 비면 넣지 않는다(기본).
 - 본문: 설계 제목·태스크, 구현 요약, 바뀐 파일, 로컬 검사 결과. 이슈가 있으면 `Refs #n`(닫는 낱말은 쓰지 않는다).
 - 되돌림 회차에서 다시 돌면 이미 열린 그 브랜치의 PR을 다시 쓰고 새 커밋만 push한다.
+- push 전에 `baseSha..HEAD`에서 비밀값을 다시 찾는다(구현 커밋·설계 문서 커밋 모두, `SECRET_IN_CHANGE`).
 - 다시 하면 안 되는 노드다(push·PR).
 """
 
@@ -19,7 +20,7 @@ from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.permissions import Permission
 from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
-from autoco_agent.nodes.change import IDENTITY, ChangeValue
+from autoco_agent.nodes.change import IDENTITY, ChangeValue, SecretInChange, guard_secrets, secret_failure
 from autoco_agent.nodes.common import ApprovalValue, SpecValue, github_failure, parse_input
 from autoco_agent.nodes.github_pr import (
     DOC_PATH_LIMIT,
@@ -146,15 +147,14 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
         head = await _prepare(github, repo_dir, change)
         if head is None:
             return Failed(StepErrorCode.INVALID_INPUT, "작업 브랜치가 변경의 머리 커밋과 다릅니다")
-        if doc is not None and spec is not None:
-            head = await _commit_doc(github, repo_dir, doc, spec, issue, change.repo)
-        await github.git(["push", "origin", f"HEAD:refs/heads/{change.branch}"], repo_dir, with_token=True)
-        ctx.log("worker", f"{change.branch} 브랜치를 push했습니다({head[:12]})")
+        head = await _publish(github, repo_dir, change, head, doc, spec, issue)
         url = await _open(github, change, spec, issue, doc, params.draft)
     except GitHubError as error:
         return github_failure(error)
     except DocPathConflict:
         return Failed(StepErrorCode.INVALID_INPUT, "설계 문서 경로가 레포의 파일·폴더와 겹쳐 쓸 수 없습니다")
+    except SecretInChange as leak:
+        return secret_failure(leak.findings)
     match = PR_URL.search(url)
     ctx.log("worker", f"PR을 열었습니다: {url}")
     value = PrValue(
@@ -177,6 +177,24 @@ async def _prepare(github: GitHub, repo_dir: Any, change: ChangeValue) -> str | 
     await github.git(["checkout", "-q", change.branch], repo_dir)
     head = (await github.git(["rev-parse", "HEAD"], repo_dir)).text.strip()
     return head if head == change.headSha else None
+
+
+async def _publish(
+    github: GitHub,
+    repo_dir: Any,
+    change: ChangeValue,
+    head: str,
+    doc: str | None,
+    spec: SpecValue | None,
+    issue: int | None,
+) -> str:
+    """(설계 문서를 커밋하고) 비밀값을 다시 본 뒤 push한다. 올린 머리 커밋을 돌려준다."""
+    if doc is not None and spec is not None:
+        head = await _commit_doc(github, repo_dir, doc, spec, issue, change.repo)
+    await guard_secrets(github, repo_dir, [change.baseSha, head])
+    await github.git(["push", "origin", f"HEAD:refs/heads/{change.branch}"], repo_dir, with_token=True)
+    github.ctx.log("worker", f"{change.branch} 브랜치를 push했습니다({head[:12]})")
+    return head
 
 
 async def _commit_doc(

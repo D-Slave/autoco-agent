@@ -17,6 +17,7 @@ from autoco_agent.runtime.sandbox import (
     SandboxUnavailable,
     bwrap_args,
     default_deny_read,
+    keychain_paths,
     macos_profile,
     probe,
     sandbox_kind,
@@ -42,6 +43,23 @@ def test_macos_profile_escapes_and_limits(tmp_path: Path) -> None:
     plain.mkdir()
     locked = macos_profile(SandboxPolicy(write_paths=(plain,), deny_write=(plain / ".git",)))
     assert f'(deny file-write* (subpath "{os.path.realpath(plain)}/.git"))' in locked
+
+
+def test_macos_profile_blocks_the_keychain_only_when_asked(tmp_path: Path) -> None:
+    plain = macos_profile(SandboxPolicy(write_paths=(tmp_path,)))
+    assert "mach-lookup" not in plain
+    locked = macos_profile(SandboxPolicy(write_paths=(tmp_path,), deny_keychain=True))
+    assert '(deny mach-lookup (global-name "com.apple.SecurityServer")' in locked
+    assert '(global-name "com.apple.securityd.xpc")' in locked
+
+
+def test_keychain_paths_are_the_existing_ones(tmp_path: Path) -> None:
+    (tmp_path / "Library" / "Keychains").mkdir(parents=True)
+    (tmp_path / ".local" / "share" / "keyrings").mkdir(parents=True)
+    assert keychain_paths(tmp_path) == (
+        tmp_path / "Library" / "Keychains",
+        tmp_path / ".local" / "share" / "keyrings",
+    )
 
 
 def test_bwrap_args(tmp_path: Path) -> None:
@@ -172,3 +190,36 @@ async def test_linux_proxy_socket_stays_short_under_deep_work_dirs(
         assert (route.unix_path.parent.stat().st_mode & 0o777) == 0o700
         folder = route.unix_path.parent
     assert not folder.exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS keychain")
+async def test_session_can_block_the_keychain(tmp_path: Path) -> None:
+    """검사 명령의 샌드박스(deny_keychain)에서는 키체인 목록조차 읽지 못한다. 모델 단계(기본)는 읽는다."""
+    work, data = tmp_path / "work", tmp_path / "data"
+    work.mkdir()
+    data.mkdir()
+
+    async def keychains(deny: bool, index: int) -> str:
+        async with sandbox_session(
+            work_dir=work,
+            step_tmp=tmp_path / f"step{index}",
+            home=Path.home(),
+            data_dir=data,
+            deny_keychain=deny,
+        ) as box:
+            lines: list[str] = []
+            await asyncio.wait_for(
+                run_process(
+                    box.wrap(["/usr/bin/security", "list-keychains"]),
+                    cwd=work,
+                    env=child_env(os.environ.get("PATH", "/usr/bin:/bin"), fixed=box.env),
+                    on_line=lambda line: lines.append(line.decode()) if isinstance(line, bytes) else None,
+                ),
+                30,
+            )
+            return "\n".join(lines)
+
+    open_list = await keychains(False, 0)
+    if ".keychain" not in open_list:
+        pytest.skip("no keychain on this machine")
+    assert ".keychain" not in await keychains(True, 1)

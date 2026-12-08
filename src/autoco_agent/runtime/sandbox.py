@@ -3,6 +3,9 @@
 경계(`SandboxPolicy`):
 - 쓰기: `write_paths`(실행 작업 폴더·단계 임시 폴더)와 `/dev/null` 같은 장치만.
 - 읽기: 대체로 허용, `deny_read`(비밀 폴더·파일)만 막는다.
+- 키체인: `deny_keychain`이면 막는다(macOS는 키체인 서비스·파일, Linux는 비밀 저장소 파일. Linux D-Bus 세션 버스는
+  `/run`을 비우고 네트워크 네임스페이스를 나누므로 늘 닿지 않는다). 모델 CLI는 자기 로그인을 키체인에서 읽으므로
+  모델이 없는 단계(검사 명령)에만 쓴다.
 - 네트워크: 기본 차단. `proxy`가 있으면 그 프록시로 가는 연결만(macOS는 127.0.0.1의 그 포트, Linux는 새 네트워크
   네임스페이스 안에서 다리 프로세스가 127.0.0.1의 같은 포트를 유닉스 소켓으로 잇는다).
 
@@ -67,6 +70,15 @@ HOME_SECRETS = (
     ".password-store",
 )
 
+# deny_keychain일 때 더 막는 것. macOS: 키체인 서비스(mach)와 사용자 키체인 파일. Linux: 비밀 저장소 파일
+KEYCHAIN_MACH_SERVICES = (
+    "com.apple.SecurityServer",
+    "com.apple.securityd.xpc",
+    "com.apple.security.agent",
+    "com.apple.secd",
+)
+HOME_KEYCHAINS = ("Library/Keychains", ".local/share/keyrings", ".local/share/kwalletd")
+
 
 class SandboxUnavailable(Exception):
     pass
@@ -85,6 +97,8 @@ class SandboxPolicy:
     proxy: ProxyRoute | None = None
     # 쓰기 허용 경로 안에서도 쓰기를 막을 곳(예: 레포의 .git — 훅·설정을 심으면 샌드박스 밖 git이 실행한다)
     deny_write: tuple[Path, ...] = ()
+    # 키체인(macOS 보안 서비스) 접근을 막는다. 파일 쪽은 `deny_read`에 함께 넣는다(`keychain_paths`)
+    deny_keychain: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,6 +133,10 @@ def default_deny_read(home: Path, data_dir: Path) -> tuple[Path, ...]:
     return tuple(p for p in paths if p.exists() or p.is_symlink())
 
 
+def keychain_paths(home: Path) -> tuple[Path, ...]:
+    return tuple(p for p in (home / rel for rel in HOME_KEYCHAINS) if p.exists() or p.is_symlink())
+
+
 def _real(path: Path) -> str:
     return os.path.realpath(path)
 
@@ -148,6 +166,12 @@ def macos_profile(policy: SandboxPolicy) -> str:
     secrets = sorted({_real(p) for p in policy.deny_read} | {str(p) for p in policy.deny_read})
     if secrets:
         lines.append("(deny file-read* " + " ".join(f"(subpath {_sbpl_string(p)})" for p in secrets) + ")")
+    if policy.deny_keychain:
+        lines.append(
+            "(deny mach-lookup "
+            + " ".join(f"(global-name {_sbpl_string(n)})" for n in KEYCHAIN_MACH_SERVICES)
+            + ")"
+        )
     lines.append("(deny network-outbound)")
     lines.append("(deny network-bind)")
     if policy.proxy is not None:
@@ -420,10 +444,12 @@ async def sandbox_session(
     on_event: Callable[[str, str], None] | None = None,
     deny_write: Iterable[Path] = (),
     extra_write: Iterable[Path] = (),
+    deny_keychain: bool = False,
 ) -> AsyncIterator[SandboxSession]:
     """단계 하나의 샌드박스: 임시 폴더, (허용 호스트가 있으면) 프록시, 정책, 자식에 더할 환경변수.
 
     `step_tmp`는 샌드박스 밖에서 만든 단계 전용 폴더다. 그 안에 `tmp/`(쓰기 허용)와 `sandbox/`(프로필, 쓰기 막음)를 둔다.
+    `deny_keychain`이면 키체인도 막는다(모델 CLI를 돌리지 않는 단계만).
     Linux 프록시 소켓은 경로 길이 상한 때문에 짧은 개인 폴더(`/tmp/autoco-px-*`)에 두고 끝나면 지운다.
     """
     tmp = step_tmp / "tmp"
@@ -445,9 +471,14 @@ async def sandbox_session(
             route = ProxyRoute(proxy.port, unix)
         policy = SandboxPolicy(
             write_paths=write_paths((work_dir, tmp, *extra_write)),
-            deny_read=(*default_deny_read(home, data_dir), private),
+            deny_read=(
+                *default_deny_read(home, data_dir),
+                *(keychain_paths(home) if deny_keychain else ()),
+                private,
+            ),
             proxy=route,
             deny_write=write_paths(deny_write),
+            deny_keychain=deny_keychain,
         )
         env = {
             **proxy_env(route),

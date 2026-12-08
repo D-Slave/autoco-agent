@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 from autoco_agent.api.app import create_app
 from autoco_agent.config import Settings
 from autoco_agent.db import runs as runs_repo
+from autoco_agent.runtime import scrub
 from autoco_agent.seed import EXAMPLE_NAME, EXAMPLE_V2_NAME
 from tests.conftest import BASE_URL, login
 from tests.fakes.world import TOKEN, World, args_of, env_names, make_world
@@ -174,6 +176,24 @@ def test_reject_stops_before_pr(api: TestClient, world: World) -> None:
     done = wait_status(api, run["id"], "REJECTED")
     assert step(done, "pr")["status"] == "SKIPPED"
     assert not [c for c in world.calls("gh") if args_of(c)[:2] == ["pr", "create"]]
+
+
+def test_design_pr_checks_the_document_for_secrets(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """설계 문서 커밋 전에 비밀값을 찾는다. 모델 결과는 이미 가려지므로 시험용 모양(설계 제목)으로 확인한다."""
+    monkeypatch.setattr(
+        scrub, "SECRET_KINDS", [*scrub.SECRET_KINDS, ("시험 비밀값", re.compile("덧셈 함수 문서화"))]
+    )
+    run = start_example(api)
+    waiting = wait_status(api, run["id"], "WAITING_HUMAN", "FAILED")
+    api.post(f"/api/runs/{run['id']}/steps/{step(waiting, 'approve')['id']}/approve", json={"note": ""})
+    failed = wait_status(api, run["id"], "FAILED", "SUCCEEDED")
+    pr = step(failed, "pr")
+    assert pr["errorCode"] == "SECRET_IN_CHANGE", json.dumps(failed["steps"], ensure_ascii=False)
+    assert pr["errorMessage"].endswith("docs/agent/issue-1.md: 시험 비밀값")
+    assert not [c for c in world.calls("gh") if args_of(c)[:2] == ["pr", "create"]]
+    assert world.git("branch", "--list", "autoco-agent/*").strip() == ""
 
 
 @pytest.mark.parametrize(
