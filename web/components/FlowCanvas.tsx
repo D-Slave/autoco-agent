@@ -1,7 +1,7 @@
 "use client";
 
 import "@xyflow/react/dist/style.css";
-import { useState, type DragEvent } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import {
   Background,
   Controls,
@@ -10,7 +10,9 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useInternalNode,
   useReactFlow,
+  useUpdateNodeInternals,
   type Connection,
   type Edge,
   type EdgeChange,
@@ -77,8 +79,21 @@ function PortRow({ port, side, portTypes }: { port: PortSpec; side: "in" | "out"
 }
 
 /** 노드 하나. 내용은 텍스트뿐이다(이름·속성은 HTML로 그리지 않는다). */
-function StepNodeView({ data, selected }: NodeProps<CanvasNode>) {
+function StepNodeView({ id, data, selected }: NodeProps<CanvasNode>) {
   const { node, spec, status, issueCount, portTypes, iteration, sandboxWarning } = data;
+  // React Flow는 노드 크기를 우리가 넘긴 노드 객체(`measured`)에서만 가져온다. 잰 직후 크기를 저장하기 전의 노드 목록이
+  // 적용되면 크기와 연결점 위치(handleBounds)가 지워지고, 화면 크기가 그대로라 다시 재지 않아 노드가 숨거나 연결선이
+  // 하나도 그려지지 않는다(Linux CI에서 가끔). 크기나 연결점이 비면 다시 재게 한다. 포트가 바뀔 때도 다시 잰다
+  const internal = useInternalNode<CanvasNode>(id);
+  const ready = Boolean(internal?.measured?.width && internal?.measured?.height && internal?.internals.handleBounds);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const handles = [...(spec?.inputs ?? []).map((p) => `i:${p.name}`), ...(spec?.outputs ?? []).map((p) => `o:${p.name}`)].join(",");
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, handles, updateNodeInternals]);
+  useEffect(() => {
+    if (!ready) updateNodeInternals(id);
+  }, [id, ready, updateNodeInternals]);
   const classes = ["canvas-node", `cat-${(spec?.category ?? "unknown").replace(/[^a-z0-9-]/g, "")}`];
   if (selected) classes.push("selected");
   if (issueCount > 0) classes.push("has-issue");
