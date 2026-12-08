@@ -141,6 +141,22 @@ test("실행 → 설계(SSE 실시간) → 승인 → 설계 PR까지 성공", a
   const approve = run.steps.find((s: { nodeId: string }) => s.nodeId === "approve");
   expect(approve.decision).toBe("approved");
   expect(approve.decisionNote).toBe("좋아요, 진행하세요");
+
+  // 실행 합계(P2): 설계 단계 하나(가짜 claude: 입력 100·출력 50·$0.01), 승인 대기 시간도 센다
+  await expect(page.getByTestId("run-totals")).toContainText("토큰 150");
+  await expect(page.getByTestId("run-totals")).toContainText("$0.01");
+  expect(run.usage).toMatchObject({ inputTokens: 100, outputTokens: 50, costUsd: 0.01, costComplete: true, modelSteps: 1 });
+  expect(run.waitingMs).toBeGreaterThan(0);
+
+  await page.getByRole("link", { name: "실행", exact: true }).click();
+  const row = page.getByTestId("run-table").locator(`tr[data-run="${runId}"]`);
+  await expect(row.getByTestId("run-tokens")).toHaveText("150");
+  await expect(row.getByTestId("run-cost")).toHaveText("$0.01");
+
+  await page.getByRole("link", { name: "사용량", exact: true }).first().click();
+  await expect(page.getByTestId("usage-totals")).toBeVisible();
+  await expect(page.getByTestId("usage-chart").locator(".usage-bar")).toHaveCount(30);
+  await expect(page.getByTestId("usage-node-types")).toContainText("ai.design");
 });
 
 test("반려하면 실행은 REJECTED로 끝난다", async ({ page }) => {

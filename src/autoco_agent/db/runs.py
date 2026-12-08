@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Engine, func
+from sqlalchemy import Engine, and_, func, or_
 from sqlmodel import Session, col, select
 
 from autoco_agent.core.graph import Graph
@@ -68,15 +68,39 @@ def get_run(db: Engine, run_id: str) -> RunRow | None:
         return session.get(RunRow, run_id)
 
 
-def list_runs(db: Engine, flow_id: str | None, status: str | None, limit: int) -> list[RunRow]:
+def list_runs(
+    db: Engine,
+    flow_id: str | None,
+    status: str | None,
+    limit: int,
+    *,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    before: tuple[datetime, str] | None = None,
+) -> list[RunRow]:
+    """최근 것부터(만든 시각, 같으면 id 역순). `before`는 앞 쪽 마지막 실행의 (만든 시각, id)."""
     statement = select(RunRow)
     if flow_id:
         statement = statement.where(col(RunRow.flow_id) == flow_id)
     if status:
         statement = statement.where(col(RunRow.status) == status)
-    statement = statement.order_by(col(RunRow.created_at).desc()).limit(limit)
+    if created_from is not None:
+        statement = statement.where(col(RunRow.created_at) >= _utc(created_from))
+    if created_to is not None:
+        statement = statement.where(col(RunRow.created_at) <= _utc(created_to))
+    if before is not None:
+        at, run_id = _utc(before[0]), before[1]
+        statement = statement.where(
+            or_(col(RunRow.created_at) < at, and_(col(RunRow.created_at) == at, col(RunRow.id) < run_id))
+        )
+    statement = statement.order_by(col(RunRow.created_at).desc(), col(RunRow.id).desc()).limit(limit)
     with Session(db) as session:
         return list(session.exec(statement))
+
+
+def _utc(value: datetime) -> datetime:
+    """시각 칸은 시간대가 있어야 한다(없는 값은 UTC로 본다)."""
+    return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def active_runs(db: Engine) -> list[RunRow]:

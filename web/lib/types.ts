@@ -174,6 +174,44 @@ export interface RunSummary {
   createdAt: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  /** 실행 합계(P2 API 1.1). 목록·상세에만 있고 SSE `run` 이벤트엔 없다. 모델 단계가 없으면 null */
+  usage?: RunUsage | null;
+  /** 시작~끝(안 끝났으면 지금까지). 시작 전이면 null */
+  durationMs?: number | null;
+  /** 사람 승인을 기다린 시간의 합 */
+  waitingMs?: number | null;
+}
+
+export interface TokenTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheCreationInputTokens: number;
+  /** 추정값(API 가격 기준). 비용을 알려 준 단계가 없으면 null */
+  costUsd: number | null;
+  /** 모든 모델 단계가 비용을 알려 줬는지(Codex 단계가 섞이면 false) */
+  costComplete: boolean;
+}
+
+export interface RunUsage extends TokenTotals {
+  modelSteps: number;
+}
+
+export interface RunPage {
+  runs: RunSummary[];
+  nextCursor: string | null;
+}
+
+type BucketTotals = Omit<TokenTotals, "cacheReadInputTokens" | "cacheCreationInputTokens"> &
+  Partial<Pick<TokenTotals, "cacheReadInputTokens" | "cacheCreationInputTokens">>;
+
+export interface UsageReport {
+  from: string;
+  to: string;
+  totals: TokenTotals & { runs: number; modelSteps: number };
+  buckets: (BucketTotals & { start: string; runs: number })[];
+  byFlow: (BucketTotals & { flowId: string; flowName: string; runs: number })[];
+  byNodeType: (BucketTotals & { nodeType: string; steps: number })[];
 }
 
 export interface Usage {

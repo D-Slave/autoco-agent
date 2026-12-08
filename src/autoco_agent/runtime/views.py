@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from autoco_agent.core.errors import StepErrorCode, step_error_message
-from autoco_agent.db.models import RunEventRow, RunRow, StepRow
+from autoco_agent.db.models import RunEventRow, RunRow, StepRow, utcnow
+from autoco_agent.db.usage import run_totals
 
 
 def iso(value: datetime | None) -> str | None:
@@ -53,7 +54,8 @@ def step_json(step: StepRow) -> dict[str, Any]:
     }
 
 
-def run_summary_json(run: RunRow) -> dict[str, Any]:
+def run_summary_json(run: RunRow, totals: dict[str, Any] | None = None) -> dict[str, Any]:
+    """`totals`(`usage.run_totals`)를 주면 합계 칸을 더한다(실행 목록·상세). SSE `run` 이벤트는 넣지 않는다."""
     return {
         "id": run.id,
         "flowId": run.flow_id,
@@ -65,6 +67,7 @@ def run_summary_json(run: RunRow) -> dict[str, Any]:
         "createdAt": iso(run.created_at),
         "startedAt": iso(run.started_at),
         "finishedAt": iso(run.finished_at),
+        **(totals or {}),
     }
 
 
@@ -83,7 +86,7 @@ def run_detail_json(run: RunRow, steps: list[StepRow]) -> dict[str, Any]:
         if isinstance(edge, dict) and isinstance(edge.get("loop"), dict)
     ]
     return {
-        **run_summary_json(run),
+        **run_summary_json(run, run_totals(run, steps, utcnow())),
         "graph": graph,
         "workDirRemoved": run.work_dir_removed,
         "steps": [step_json(s) for s in sorted(latest.values(), key=lambda s: s.position)],

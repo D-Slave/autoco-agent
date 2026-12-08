@@ -6,7 +6,7 @@ import { RunList } from "@/components/RunList";
 
 function Runs() {
   const params = useSearchParams();
-  return <RunList flowId={params.get("flowId")} status={params.get("status")} />;
+  return <RunList flowId={params.get("flowId")} status={params.get("status")} period={params.get("period")} />;
 }
 
 export default function RunsPage() {
