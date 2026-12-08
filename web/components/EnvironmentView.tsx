@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox } from "@/components/common";
 import { useApi } from "@/components/SessionProvider";
 import { CLAUDE_OUTDATED_HINT, formatBytes, formatTime, outdatedText } from "@/lib/format";
@@ -54,6 +55,9 @@ export function EnvironmentView() {
           {env.loading ? "점검하는 중…" : "다시 점검"}
         </button>
       </div>
+      <p className="muted small">
+        처음 쓰는 순서대로 보려면 <GuardedLink href="/setup/">시작하기</GuardedLink>를 여세요.
+      </p>
       <ErrorBox error={env.error} onRetry={env.reload} />
       {!data && env.loading && <p className="muted">점검하는 중…</p>}
       {data && (

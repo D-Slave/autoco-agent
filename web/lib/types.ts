@@ -320,6 +320,8 @@ export interface ToolInfo {
   /** claude만 true·false(최소 버전보다 낮으면 true, 버전을 못 읽으면 null). 다른 도구는 늘 null. */
   outdated: boolean | null;
   hint: string | null;
+  /** gh만: 토큰 범위(`gh auth status`의 Token scopes). 읽지 못하면(세분화 토큰 등) null. 다른 도구는 늘 null. */
+  scopes?: string[] | null;
 }
 
 export interface SandboxInfo {
@@ -568,4 +570,29 @@ export interface NotificationSettings {
     };
   };
   lastFailure: { channel: "desktop" | "slack"; at: string; detail: string } | null;
+}
+
+// ── P2 시작하기(P2 API 3장). `fix`는 사용자가 터미널에서 칠 명령(화면은 복사만 한다). ──
+export type SetupKey = "claude" | "gh" | "sandbox" | "gitIdentity" | "repoCheck" | "notifications";
+
+export interface SetupItem {
+  key: SetupKey;
+  status: "ok" | "action" | "optional";
+  title: string;
+  detail: string | null;
+  fix: string | null;
+}
+
+export interface SetupReport {
+  items: SetupItem[];
+  done: boolean;
+}
+
+export type RepoCheckKey = "exists" | "push" | "defaultBranch" | "checksConfig" | "label";
+
+export interface RepoCheckResult {
+  repo: string;
+  checks: { key: RepoCheckKey; passed: boolean | null; detail: string | null }[];
+  setupHosts: string[];
+  passed: boolean;
 }

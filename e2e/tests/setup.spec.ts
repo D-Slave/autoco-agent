@@ -1,0 +1,40 @@
+// 시작하기(P2 설계 4장): 첫 화면의 띠 → 시작하기 화면(순서대로 여섯 칸) → 레포 미리 점검(가짜 gh의 API 응답) → 완료로 바뀜.
+import { expect, test } from "@playwright/test";
+import { fakeGhCalls, openWithKey } from "./helpers";
+
+test("시작하기 띠에서 시작하기 화면을 열고 레포를 미리 점검한다", async ({ page }) => {
+  await openWithKey(page);
+
+  const banner = page.getByTestId("setup-banner");
+  await expect(banner).toContainText("남은 할 일");
+  await banner.getByRole("link", { name: "시작하기 열기" }).click();
+  await page.waitForURL(/\/setup\/$/);
+
+  const list = page.getByTestId("setup-list");
+  const cards = list.locator(":scope > li");
+  await expect(cards).toHaveCount(6);
+  await expect(cards.nth(0)).toHaveAttribute("data-key", "claude");
+  await expect(cards.nth(5)).toHaveAttribute("data-key", "notifications");
+  await expect(list.locator('[data-key="gh"]')).toHaveAttribute("data-status", "ok");
+  const repoCard = list.locator('[data-key="repoCheck"]');
+  await expect(repoCard).toHaveAttribute("data-status", "action");
+
+  const before = fakeGhCalls().length;
+  await repoCard.getByLabel("점검할 레포").fill("octo/hello");
+  await repoCard.getByRole("button", { name: "점검" }).click();
+  const result = repoCard.getByTestId("repo-check-result");
+  await expect(result).toHaveAttribute("data-passed", "true");
+  await expect(result.locator('[data-check="defaultBranch"]')).toContainText("main");
+  await expect(result.locator('[data-check="checksConfig"]')).toHaveAttribute("data-passed", "true");
+  await expect(result.locator('[data-check="label"]')).toContainText("보지 않음");
+  await expect(repoCard).toHaveAttribute("data-status", "ok");
+  await expect(repoCard).toContainText("octo/hello");
+
+  // gh로 API만 읽었다(복제·쓰기 없음)
+  const calls = fakeGhCalls().slice(before);
+  expect(calls.length).toBeGreaterThan(0);
+  for (const args of calls) {
+    if (args[0] === "auth") continue;
+    expect(args.slice(0, 4)).toEqual(["api", "--include", "--method", "GET"]);
+  }
+});

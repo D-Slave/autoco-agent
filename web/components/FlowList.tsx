@@ -6,6 +6,7 @@ import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox, Notice, useNodeTypes } from "@/components/common";
 import { RunStartDialog } from "@/components/RunStartDialog";
 import { useApi } from "@/components/SessionProvider";
+import { SetupBanner } from "@/components/SetupView";
 import { ApiError, errorText } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { EXAMPLE_FLOW_NAME, exampleGraph, LABEL_TRIGGER } from "@/lib/graph";
@@ -103,6 +104,7 @@ export function FlowList() {
 
   return (
     <main>
+      <SetupBanner />
       <div className="page-head">
         <h1>흐름</h1>
         <div className="row">
