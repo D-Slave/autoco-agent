@@ -39,7 +39,7 @@ CI(`.github/workflows/ci.yml`: macOS의 `backend`·`web`·`e2e`, Ubuntu의 `back
 - 비밀값(토큰·열쇠)을 커밋·로그·argv·화면에 넣지 않습니다. 자식 프로세스에는 환경변수 허용 목록만 넘깁니다(`runtime/process.py` `child_env`).
 - 이슈·레포·모델 글은 신뢰하지 않는 데이터입니다. 프롬프트에서는 태그로 감싸고(`nodes/common.py` `tag`), 화면에서는 텍스트로만 보입니다(`dangerouslySetInnerHTML` 금지).
 - 오류 메시지는 고정 문구입니다(사용자가 보낸 값을 되풀이하지 않습니다). 덧붙임은 가린 글만.
-- 의존성은 정확한 버전으로 고정하고 잠금 파일(`requirements*.lock`, `web/pnpm-lock.yaml`, `e2e/pnpm-lock.yaml`)을 함께 고칩니다.
+- 의존성은 정확한 버전으로 고정하고 잠금 파일(`requirements*.lock`, `web/pnpm-lock.yaml`, `e2e/pnpm-lock.yaml`)을 함께 고칩니다. 파이썬 잠금은 손으로 고치지 말고 `scripts/lock.sh`로 다시 만듭니다(해시 포함, README '잠금 파일').
 - 커밋 메시지는 `feat(…)`·`fix(…)`·`docs:`·`test(…)` 모양, 한국어 설명을 씁니다.
 
 ## 노드 하나 더하기

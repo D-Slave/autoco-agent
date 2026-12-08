@@ -9,7 +9,8 @@
 #   --port <n>     포트(AUTOCO_AGENT_PORT와 같다, 기본 7357)
 # 환경변수: AUTOCO_AGENT_HOME(데이터 폴더, 기본 ~/.autoco-agent), AUTOCO_AGENT_PORT, AUTOCO_AGENT_NO_BROWSER
 #
-# 인터넷에서 스크립트를 받아 실행하지 않는다. 의존성은 잠금 파일(uv.lock 또는 requirements.lock)의 고정 버전만 설치한다.
+# 인터넷에서 스크립트를 받아 실행하지 않는다. 의존성은 잠금 파일(requirements.lock)의 고정 버전·해시만 설치한다.
+# 릴리스 묶음에는 빌드한 화면이 들어 있어 Node·pnpm 없이 뜬다(화면 소스를 고쳤을 때만 Node가 필요하다).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")" && pwd -P)
@@ -106,16 +107,7 @@ fi
 
 # 화면 소스·빌드 결과
 STATIC_DIR="$ROOT/src/autoco_agent/static"
-web_files() {
-  # 화면 소스 목록(없는 경로는 건너뛴다)
-  local p
-  for p in app public components lib next.config.mjs package.json pnpm-lock.yaml tsconfig.json; do
-    [ -e "$p" ] && find "$p" -type f -not -path '*/node_modules/*'
-  done
-  return 0
-}
-WEB_HASH=$(cd "$ROOT/web" && web_files | LC_ALL=C sort | while read -r f; do printf '%s\n' "$f"; cat "$f"; done |
-  sha256)
+WEB_HASH=$("$ROOT/scripts/web-hash.sh")
 WEB_STAMP="$STATIC_DIR/.web-stamp"
 NEED_WEB=1
 if [ -f "$WEB_STAMP" ] && [ "$(cat "$WEB_STAMP")" = "$WEB_HASH" ]; then
@@ -160,25 +152,21 @@ if [ "$OS" = Linux ]; then
 fi
 
 # 3. 파이썬 의존성(.venv) -------------------------------------------------------------
+# requirements.lock의 해시가 맞는 파일만 설치한다(--require-hashes). 우리 패키지는 잠금에 든 빌드 도구로
+# 빌드 격리 없이 설치한다(빌드 도구를 따로 받지 않게)
 VENV="$ROOT/.venv"
 PY_STAMP="$VENV/.autoco-stamp"
-if [ "$USE_UV" = 1 ] && [ -f "$ROOT/uv.lock" ]; then
-  PY_HASH="uv:$(hash_files pyproject.toml uv.lock)"
-else
-  PY_HASH="pip:$(hash_files pyproject.toml requirements.lock)"
-fi
+PY_HASH="locked:$(hash_files pyproject.toml requirements.lock)"
 if [ ! -x "$VENV/bin/python" ] || [ ! -f "$PY_STAMP" ] || [ "$(cat "$PY_STAMP")" != "$PY_HASH" ]; then
   say "파이썬 의존성을 설치합니다(.venv)..."
-  if [ "$USE_UV" = 1 ] && [ -f "$ROOT/uv.lock" ]; then
-    uv sync --frozen --no-dev
-  elif [ "$USE_UV" = 1 ]; then
+  if [ "$USE_UV" = 1 ]; then
     [ -x "$VENV/bin/python" ] || uv venv --python ">=3.11" "$VENV"
-    uv pip install --python "$VENV/bin/python" -r requirements.lock
-    uv pip install --python "$VENV/bin/python" --no-deps -e .
+    uv pip install --python "$VENV/bin/python" --require-hashes -r requirements.lock
+    uv pip install --python "$VENV/bin/python" --no-deps --no-build-isolation -e .
   else
     [ -x "$VENV/bin/python" ] || "$PYTHON" -m venv "$VENV"
-    "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check -r requirements.lock
-    "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps -e .
+    "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --require-hashes -r requirements.lock
+    "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --no-build-isolation -e .
   fi
   printf '%s' "$PY_HASH" > "$PY_STAMP"
 fi

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from autoco_agent import __version__
+from autoco_agent import __version__, install_kind
 from autoco_agent.config import Settings
 from autoco_agent.runtime.claude import MIN_CLAUDE_VERSION, claude_too_old, parse_version, version_text
 from autoco_agent.runtime.process import ProcessStartError, child_env, run_process
@@ -188,6 +188,7 @@ class EnvironmentProbe:
             "python": {"version": platform.python_version()},
             "app": {
                 "version": __version__,
+                "install": install_kind(),
                 "port": self.settings.port,
                 "concurrency": self.settings.concurrency,
                 "retentionDays": self.settings.retention_days,

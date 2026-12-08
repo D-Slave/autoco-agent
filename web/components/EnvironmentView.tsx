@@ -91,7 +91,8 @@ export function EnvironmentView() {
               <div>
                 <dt>앱</dt>
                 <dd>
-                  버전 {data.app.version} · 포트 {data.app.port} · 동시 단계 {data.app.concurrency} · 작업 폴더 보관 {data.app.retentionDays}일
+                  버전 {data.app.version}
+                  {data.app.install && ` (${data.app.install === "release" ? "릴리스 묶음" : "git 체크아웃"})`} · 포트 {data.app.port} · 동시 단계 {data.app.concurrency} · 작업 폴더 보관 {data.app.retentionDays}일
                 </dd>
               </div>
             </dl>

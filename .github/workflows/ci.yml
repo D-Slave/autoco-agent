@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 릴리스 워크플로가 태그에서 같은 시험을 돌린다
+  workflow_call:
 
 permissions:
   contents: read
@@ -13,15 +15,15 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - name: Install (locked)
+      - name: Install (locked, hashes)
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install --disable-pip-version-check -r requirements-dev.lock
-          .venv/bin/python -m pip install --disable-pip-version-check --no-deps -e .
+          .venv/bin/python -m pip install --disable-pip-version-check --require-hashes -r requirements-dev.lock
+          .venv/bin/python -m pip install --disable-pip-version-check --no-deps --no-build-isolation -e .
       - name: Ruff
         run: |
           .venv/bin/ruff check .
@@ -36,8 +38,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Install bubblewrap (with the AppArmor profile from README "Linux 샌드박스")
@@ -52,11 +54,11 @@ jobs:
           fi
           bwrap --version
           bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net --unshare-pid --die-with-parent true
-      - name: Install (locked)
+      - name: Install (locked, hashes)
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install --disable-pip-version-check -r requirements-dev.lock
-          .venv/bin/python -m pip install --disable-pip-version-check --no-deps -e .
+          .venv/bin/python -m pip install --disable-pip-version-check --require-hashes -r requirements-dev.lock
+          .venv/bin/python -m pip install --disable-pip-version-check --no-deps --no-build-isolation -e .
       - name: Pytest
         run: .venv/bin/pytest -q
 
@@ -67,8 +69,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
       - name: Enable pnpm
@@ -86,16 +88,39 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
+  bundle:
+    # 릴리스 묶음을 만들어(scripts/package.sh) Node·pnpm 없는 PATH로 run.sh가 뜨는지 본다(scripts/smoke-bundle.sh)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Enable pnpm
+        run: corepack enable pnpm
+      - name: Package
+        run: scripts/package.sh dist
+      - name: Start without Node
+        run: scripts/smoke-bundle.sh dist
+
   e2e:
     # run.sh로 앱을 띄우고(가짜 claude·gh·codex, 로컬 bare 원격) Playwright로 끝까지. 실제 Claude·GitHub는 부르지 않는다
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
       - name: Enable pnpm
@@ -117,7 +142,7 @@ jobs:
         run: pnpm test:e2e
       - name: Upload report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report
           path: |
@@ -129,11 +154,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
       - name: Install bubblewrap (with the AppArmor profile from README "Linux 샌드박스")
@@ -172,7 +197,7 @@ jobs:
         run: pnpm test:e2e
       - name: Upload report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report-linux
           path: |

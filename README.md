@@ -23,7 +23,7 @@ that run on your machine with your existing `claude`/`codex` and `gh` logins.
 | 도구 | 왜 | 설치 |
 |---|---|---|
 | 파이썬 3.11+ **또는** [uv](https://docs.astral.sh/uv/) | 서버 | `brew install uv` 또는 `brew install python@3.12` (Linux: `sudo apt install python3 python3-venv`) |
-| Node 20+ · pnpm | 화면 빌드(처음·화면 소스가 바뀔 때만) | `brew install node` 후 `corepack enable pnpm` (Linux: 배포판 패키지나 nodejs.org) |
+| Node 20+ · pnpm | 화면 빌드. **릴리스 묶음에는 빌드한 화면이 있어 필요 없다**(git clone이거나 화면 소스를 고쳤을 때만) | `brew install node` 후 `corepack enable pnpm` (Linux: 배포판 패키지나 nodejs.org) |
 | `claude` CLI **2.1.248 이상**(로그인) | AI 설계 노드. 읽기 전용 실행 옵션 `--restricted`가 이 버전부터 있다 | Claude Code 설치 후 터미널에서 로그인, 오래됐으면 `claude update` |
 | `gh` CLI(로그인) | 이슈 읽기·복제·PR | `brew install gh`(Linux: `sudo apt install gh`) 후 `gh auth login` |
 | `git` | 복제·커밋·push | macOS 기본(Xcode Command Line Tools), Linux `sudo apt install git` |
@@ -35,11 +35,24 @@ that run on your machine with your existing `claude`/`codex` and `gh` logins.
 
 ## 설치·실행
 
+릴리스 묶음(Node 필요 없음): [릴리스 페이지](https://github.com/D-Slave/autoco-agent/releases)에서 `autoco-agent-X.Y.Z.tar.gz`와 `SHA256SUMS`를 받는다.
+
+```sh
+shasum -a 256 -c SHA256SUMS          # Linux: sha256sum -c SHA256SUMS
+tar -xzf autoco-agent-X.Y.Z.tar.gz
+cd autoco-agent-X.Y.Z
+./run.sh
+```
+
+개발용(git clone, 화면을 빌드하므로 Node·pnpm이 필요하다):
+
 ```sh
 git clone https://github.com/D-Slave/autoco-agent.git
 cd autoco-agent
 ./run.sh
 ```
+
+화면 아래에 버전이 보인다(git clone이면 "개발용 git 체크아웃"이 붙는다).
 
 `run.sh`가 하는 일:
 1. macOS·파이썬(또는 uv)·Node·pnpm을 점검하고, 없으면 설치 방법을 보여 주고 끝낸다. `claude`·`gh` 로그인이 없으면 경고만 한다.
@@ -300,17 +313,26 @@ PATH의 다른 폴더에 진짜 `gh`·`claude`·`codex`가 있으면 시작하�
 
 ### 잠금 파일
 
-설계는 `uv.lock`을 기준으로 했지만, 지금 레포에는 **`requirements.lock`(실행)·`requirements-dev.lock`(개발·CI)** 이 있다.
-첫 잠금을 만든 환경에 `uv`가 없었고, 설치 스크립트를 인터넷에서 받아 실행하지 않는다는 규칙 때문이다.
-두 파일은 `pip install --uploaded-prior-to <2주 전 날짜> ...` 후 `pip freeze`로 만든 정확한 버전 목록이다(해시는 아직 없다).
+파이썬 의존성은 **`requirements.lock`(실행 + 빌드 도구)·`requirements-dev.lock`(개발·CI)** 두 파일로 고정한다.
+패키지마다 정확한 버전과 **모든 배포 파일의 sha256 해시**가 들어 있고, `run.sh`·CI는 `--require-hashes`로 설치한다(해시가 다른 파일은 설치하지 않는다).
+우리 패키지(`-e .`)는 잠금에 든 `setuptools`·`wheel`로 `--no-build-isolation` 설치한다(빌드 도구를 따로 받지 않게). `run.sh`는 `uv`가 있으면 `uv pip`, 없으면 파이썬 `venv` + `pip`로 같은 파일을 쓴다.
 
-`run.sh`는 둘 다 지원한다:
-- `uv`가 있고 `uv.lock`이 있으면 `uv sync --frozen`
-- `uv`만 있으면 `uv pip install -r requirements.lock`
-- 없으면 파이썬 `venv` + `pip install -r requirements.lock`
+다시 만들기(개발자만, `uv` 필요):
 
-`uv`가 있는 환경에서 `uv lock`으로 `uv.lock`을 만들어 커밋하면 그때부터 `uv` 사용자는 그것을 쓴다(두 잠금은 같은 버전으로 맞춘다).
+```sh
+scripts/lock.sh            # 지금 버전 그대로, 해시만 다시
+scripts/lock.sh --upgrade  # 2주 전(EXCLUDE_NEWER)까지 올라온 최신 버전으로
+```
+
+입력은 `pyproject.toml`과 빌드 도구 목록 `requirements-build.in`이다. 실행 잠금은 개발 잠금의 버전을 따른다(두 파일의 같은 패키지는 같은 버전).
 화면 의존성은 `web/pnpm-lock.yaml`, E2E 의존성은 `e2e/pnpm-lock.yaml`로 고정한다.
+
+### 릴리스
+
+버전은 `pyproject.toml` 하나가 기준이다. 버전을 올려 main에 머지한 뒤 `vX.Y.Z` 태그를 push하면 `.github/workflows/release.yml`이
+태그와 버전을 맞춰 보고(다르면 실패) → CI와 같은 시험 → 묶음 만들기(`scripts/package.sh`) → Node 없이 띄워 보기(`scripts/smoke-bundle.sh`) → GitHub 릴리스에 묶음과 `SHA256SUMS`를 올린다.
+묶음은 커밋된 소스에 빌드한 화면(`src/autoco_agent/static`, `.web-stamp`)과 릴리스 표시 파일(`src/autoco_agent/RELEASE`)을 더한 것이다.
+CI의 `bundle` 잡은 PR마다 macOS·Linux에서 묶음을 만들어 Node 없이 띄워 본다.
 
 ## 라이선스
 
