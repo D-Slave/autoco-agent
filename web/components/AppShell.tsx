@@ -6,7 +6,7 @@ import { useEffect, type MouseEvent, type ReactNode } from "react";
 import { SessionProvider, useApi } from "@/components/SessionProvider";
 import { useInterval, useLoad } from "@/lib/hooks";
 import { confirmLeave } from "@/lib/leaveGuard";
-import type { RunPage } from "@/lib/types";
+import type { AppInfo, RunPage } from "@/lib/types";
 
 /** 화면 안 이동 링크. 저장하지 않은 변경이 있으면 먼저 묻는다. */
 export function GuardedLink({
@@ -84,12 +84,29 @@ function Nav() {
   );
 }
 
+/** 화면 아래 버전 글. git clone이면 개발용임을 덧붙인다. */
+export function versionText(app: AppInfo): string {
+  return app.install === "git" ? `autoco-agent ${app.version} (개발용 git 체크아웃)` : `autoco-agent ${app.version}`;
+}
+
+function Footer() {
+  const api = useApi();
+  const app = useLoad("app-info", () => api.get<AppInfo>("/api/app"));
+  if (!app.data) return null;
+  return (
+    <footer className="app-footer" data-testid="app-version">
+      {versionText(app.data)}
+    </footer>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <SessionProvider>
       <WaitingTitle />
       <Nav />
       <div className="page">{children}</div>
+      <Footer />
     </SessionProvider>
   );
 }

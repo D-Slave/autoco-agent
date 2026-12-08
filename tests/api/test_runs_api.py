@@ -158,3 +158,4 @@ def test_environment_endpoint_shape(api: TestClient) -> None:
         "scopes",
     }
     assert body["app"]["port"] == 7357
+    assert body["app"]["install"] == "git"

@@ -4,6 +4,8 @@ import { fakeGhCalls, openWithKey } from "./helpers";
 
 test("시작하기 띠에서 시작하기 화면을 열고 레포를 미리 점검한다", async ({ page }) => {
   await openWithKey(page);
+  // 화면 아래 버전(P2 태스크 4): E2E는 git 체크아웃에서 띄운다
+  await expect(page.getByTestId("app-version")).toHaveText(/^autoco-agent \d+\.\d+\.\d+\S* \(개발용 git 체크아웃\)$/);
 
   const banner = page.getByTestId("setup-banner");
   await expect(banner).toContainText("남은 할 일");

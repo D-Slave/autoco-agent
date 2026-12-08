@@ -339,13 +339,23 @@ export interface PollerInfo {
   rateLimitedUntil: string | null;
 }
 
+/** 릴리스 묶음이면 `release`, git clone이면 `git`(P2 API 6장). */
+export type InstallKind = "release" | "git";
+
+/** `GET /api/app`: 화면 아래 버전. */
+export interface AppInfo {
+  version: string;
+  install: InstallKind;
+}
+
 export interface EnvironmentInfo {
   os: { name: string; version: string; supported: boolean };
   /** P1. 옛 서버엔 없을 수 있다. */
   sandbox?: SandboxInfo;
   poller?: PollerInfo;
   python: { version: string };
-  app: { version: string; port: number; concurrency: number; retentionDays: number };
+  /** `install`은 P2 태스크 4. 옛 서버엔 없을 수 있다. */
+  app: { version: string; install?: InstallKind; port: number; concurrency: number; retentionDays: number };
   dataDir: { path: string; sizeBytes: number };
   tools: ToolInfo[];
 }

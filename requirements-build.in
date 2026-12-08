@@ -1,0 +1,4 @@
+# 우리 패키지(-e .)를 --no-build-isolation으로 설치할 때 쓰는 빌드 도구(pyproject.toml의 build-system.requires).
+# scripts/lock.sh가 이 파일과 pyproject.toml로 requirements*.lock을 만든다.
+setuptools>=69
+wheel

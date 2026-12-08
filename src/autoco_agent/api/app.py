@@ -10,6 +10,7 @@ from fastapi import APIRouter, FastAPI
 
 from autoco_agent import __version__
 from autoco_agent.api import (
+    routes_app,
     routes_design,
     routes_environment,
     routes_flow_transfer,
@@ -123,6 +124,7 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
     for router in (
         routes_health.router,
         routes_session.router,
+        routes_app.router,
         routes_node_types.router,
         routes_flow_transfer.router,
         routes_flows.router,

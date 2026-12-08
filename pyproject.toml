@@ -36,6 +36,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 autoco_agent = [
+  "RELEASE",
   "static/**/*",
   "db/migrations/*.py",
   "db/migrations/versions/*.py",
