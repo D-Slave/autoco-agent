@@ -549,3 +549,23 @@ export interface DesignRunSummary extends RunSummary {
   design: DesignOptions & { flowId: string };
   skills: DesignRunSkill[];
 }
+
+// ── P2 알림(P2 API 2장). Slack 주소는 어떤 응답에도 없다. ──
+export type NotificationEvent = "waitingHuman" | "failed" | "succeeded" | "rejectedOrCancelled" | "labelTriggered";
+export type SlackProblem = "missing" | "bad_url" | "bad_permissions" | "not_owner" | "symlink" | "too_large";
+
+export interface NotificationSettings {
+  events: Record<NotificationEvent, boolean>;
+  channels: {
+    desktop: { enabled: boolean; available: boolean; tool: string | null; hint: string | null };
+    slack: {
+      enabled: boolean;
+      configured: boolean;
+      source: "env" | "file" | null;
+      suffix: string | null;
+      problem: SlackProblem | null;
+      envFile: string;
+    };
+  };
+  lastFailure: { channel: "desktop" | "slack"; at: string; detail: string } | null;
+}

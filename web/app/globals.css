@@ -1143,4 +1143,10 @@ textarea {
   display: flex;
   justify-content: space-between;
   margin-bottom: 1rem;
+/* 알림 설정(P2) */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.35rem 0;
 }

@@ -1,0 +1,12 @@
+#!/bin/sh
+# 가짜 osascript·notify-send(테스트 전용, 진짜 알림을 띄우지 않는다). 인자를 DIR/notify/<n>/args에 NUL로 나눠 남긴다.
+# DIR/notify-fail이 있으면 그 내용을 stderr로 내고 실패한다.
+set -u
+dir=$(cd "$(dirname "$0")" && pwd -P)
+mkdir -p "$dir/notify"
+n=$(( $(ls "$dir/notify" | wc -l) + 1 ))
+while ! mkdir "$dir/notify/$n" 2>/dev/null; do n=$((n + 1)); done
+printf '%s\n' "$(basename "$0")" > "$dir/notify/$n/tool"
+for a in "$@"; do printf '%s\0' "$a"; done > "$dir/notify/$n/args"
+if [ -f "$dir/notify-fail" ]; then cat "$dir/notify-fail" >&2; exit 1; fi
+exit 0

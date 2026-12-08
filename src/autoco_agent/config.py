@@ -64,6 +64,8 @@ class Settings:
     instance_nonce: str = ""
     # 테스트 전용: 샌드박스에서 더 쓰게 할 폴더(가짜 CLI가 호출 기록을 남기는 곳). E2E는 TEST_SANDBOX_WRITE_ENV로 넣는다
     sandbox_extra_write: tuple[Path, ...] = ()
+    # 같은 알림을 묶는 시간(초). E2E는 0으로 묶지 않는다(앞 테스트의 알림과 묶이지 않게)
+    notify_group_seconds: float = 60.0
 
     @property
     def host(self) -> str:
@@ -144,4 +146,5 @@ def load_settings() -> Settings:
         github_url=_github_url(),
         instance_nonce=instance_nonce(),
         sandbox_extra_write=_test_sandbox_write(),
+        notify_group_seconds=float(_env_int("AUTOCO_AGENT_NOTIFY_GROUP_SECONDS", 60, 0, 3600)),
     )

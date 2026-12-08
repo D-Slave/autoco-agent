@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Callable
 
 
 class EventHub:
     def __init__(self) -> None:
         self._waiters: dict[str, set[asyncio.Event]] = defaultdict(set)
+        # 모든 실행의 새 이벤트를 듣는 쪽(알림기)
+        self._listeners: list[Callable[[str], None]] = []
+
+    def listen(self, callback: Callable[[str], None]) -> None:
+        self._listeners.append(callback)
 
     def subscribe(self, run_id: str) -> asyncio.Event:
         event = asyncio.Event()
@@ -26,3 +32,5 @@ class EventHub:
     def notify(self, run_id: str) -> None:
         for event in self._waiters.get(run_id, ()):
             event.set()
+        for callback in self._listeners:
+            callback(run_id)

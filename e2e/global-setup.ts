@@ -202,6 +202,8 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
     AUTOCO_AGENT_GITHUB_URL: `file://${world.remotes}`,
     // 샌드박스 안에서 도는 노드(설계 v3 등)의 가짜 claude도 호출 기록을 남기게(시험 전용 설정)
     AUTOCO_AGENT_TEST_SANDBOX_WRITE: world.bin,
+    // 테스트마다 알림을 따로 확인한다(1분 묶기를 끈다)
+    AUTOCO_AGENT_NOTIFY_GROUP_SECONDS: "0",
     GH_CONFIG_DIR: join(root, "gh-config"),
     CLAUDE_CONFIG_DIR: join(root, "claude-config"),
     CODEX_HOME: join(root, "codex-home"),
