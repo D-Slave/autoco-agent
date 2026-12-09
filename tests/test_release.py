@@ -89,3 +89,36 @@ def test_package_script_rejects_tag_that_differs_from_version(tmp_path: Path) ->
     assert result.returncode == 1
     assert f"v{pyproject_version()}" in result.stderr
     assert not (tmp_path / "out").exists()
+
+
+def run_script(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(ROOT / "scripts" / args[0]), *args[1:]],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+        cwd=ROOT,
+    )
+
+
+def test_changelog_section_is_the_release_notes(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        "# 변경 기록\n\n## [1.2.0] - 2026-01-02\n\n- 새것\n\n### 고침\n- 하나\n\n## [1.1.0]\n\n- 옛것\n\n## [1.0.0]\n\n",
+        encoding="utf-8",
+    )
+    result = run_script("changelog.sh", "1.2.0", str(changelog))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "- 새것\n\n### 고침\n- 하나\n"
+    assert run_script("changelog.sh", "1.1.0", str(changelog)).stdout == "- 옛것\n"
+    for missing in ("1.0.0", "1.2", "9.9.9"):
+        failed = run_script("changelog.sh", missing, str(changelog))
+        assert failed.returncode == 1 and failed.stdout == "", missing
+
+
+def test_current_version_has_a_changelog_section() -> None:
+    version = pyproject_version()
+    result = run_script("package.sh", "--tag", f"v{version}", "--check-only")
+    assert result.returncode == 0, result.stderr
+    assert f"v{version}" in result.stdout

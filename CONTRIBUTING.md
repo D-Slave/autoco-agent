@@ -1,7 +1,7 @@
 # 기여 안내 (Contributing)
 
 이슈·PR 환영합니다. 보안 문제는 공개 이슈 대신 [`SECURITY.md`](SECURITY.md)의 방법으로 알려 주세요.
-설계 기준은 [`docs/specs/2026-12-06-p0.md`](docs/specs/2026-12-06-p0.md)·[`docs/specs/2026-12-07-p1.md`](docs/specs/2026-12-07-p1.md), 화면과 서버 사이 약속은 [`docs/specs/2026-12-06-p0-api.md`](docs/specs/2026-12-06-p0-api.md)·[`docs/specs/2026-12-07-p1-api.md`](docs/specs/2026-12-07-p1-api.md)입니다.
+설계 기준은 [`docs/specs/2026-12-06-p0.md`](docs/specs/2026-12-06-p0.md)·[`docs/specs/2026-12-07-p1.md`](docs/specs/2026-12-07-p1.md)·[`docs/specs/2026-12-08-p2.md`](docs/specs/2026-12-08-p2.md), 화면과 서버 사이 약속은 [`docs/specs/2026-12-06-p0-api.md`](docs/specs/2026-12-06-p0-api.md)·[`docs/specs/2026-12-07-p1-api.md`](docs/specs/2026-12-07-p1-api.md)·[`docs/specs/2026-12-08-p2-api.md`](docs/specs/2026-12-08-p2-api.md)입니다.
 API 모양을 바꾸면 계약 문서·서버·화면·테스트를 같은 PR에서 함께 고칩니다.
 
 ## 개발 환경
@@ -17,12 +17,12 @@ python3 -m venv .venv
 (cd e2e && pnpm install --frozen-lockfile && pnpm exec playwright install chromium)
 ```
 
-앱 띄우기: `./run.sh`(화면 소스가 바뀌면 다시 빌드한다). 화면만 고칠 때는 `./run.sh --no-browser`로 서버를 띄워 두고 `cd web && pnpm build` 후 다시 띄운다
+git clone으로 받으면 `./run.sh`가 화면을 빌드하므로 Node·pnpm이 필요합니다. 앱 띄우기: `./run.sh`(화면 소스가 바뀌면 다시 빌드한다). 화면만 고칠 때는 `./run.sh --no-browser`로 서버를 띄워 두고 `cd web && pnpm build` 후 다시 띄운다
 (화면은 서버와 같은 출처의 정적 파일이라 `next dev` 프록시를 쓰지 않는다).
 
 ## PR 전에 돌릴 것
 
-CI(`.github/workflows/ci.yml`: macOS의 `backend`·`web`·`e2e`, Ubuntu의 `backend-linux`·`e2e-linux`)와 같습니다. 모두 통과해야 합니다.
+CI(`.github/workflows/ci.yml`: macOS의 `backend`·`web`·`e2e`, Ubuntu의 `backend-linux`·`e2e-linux`, 두 OS의 `bundle`)와 같습니다. 모두 통과해야 합니다.
 
 ```sh
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
@@ -39,8 +39,63 @@ CI(`.github/workflows/ci.yml`: macOS의 `backend`·`web`·`e2e`, Ubuntu의 `back
 - 비밀값(토큰·열쇠)을 커밋·로그·argv·화면에 넣지 않습니다. 자식 프로세스에는 환경변수 허용 목록만 넘깁니다(`runtime/process.py` `child_env`).
 - 이슈·레포·모델 글은 신뢰하지 않는 데이터입니다. 프롬프트에서는 태그로 감싸고(`nodes/common.py` `tag`), 화면에서는 텍스트로만 보입니다(`dangerouslySetInnerHTML` 금지).
 - 오류 메시지는 고정 문구입니다(사용자가 보낸 값을 되풀이하지 않습니다). 덧붙임은 가린 글만.
-- 의존성은 정확한 버전으로 고정하고 잠금 파일(`requirements*.lock`, `web/pnpm-lock.yaml`, `e2e/pnpm-lock.yaml`)을 함께 고칩니다. 파이썬 잠금은 손으로 고치지 말고 `scripts/lock.sh`로 다시 만듭니다(해시 포함, README '잠금 파일').
+- 의존성은 정확한 버전으로 고정하고 잠금 파일(`requirements*.lock`, `web/pnpm-lock.yaml`, `e2e/pnpm-lock.yaml`)을 함께 고칩니다. 파이썬 잠금은 손으로 고치지 말고 `scripts/lock.sh`로 다시 만듭니다(해시 포함, 아래 '잠금 파일').
 - 커밋 메시지는 `feat(…)`·`fix(…)`·`docs:`·`test(…)` 모양, 한국어 설명을 씁니다.
+
+## E2E
+
+Playwright, 헤드리스 Chromium:
+
+```sh
+cd e2e
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium   # Playwright 공식 브라우저(처음 한 번)
+pnpm test:e2e
+```
+
+E2E는 `run.sh`로 앱을 띄운다(임시 데이터 폴더, 빈 포트, `--no-browser`).
+먼저 `gh`·`claude`·`codex`가 PATH에 아예 없는 채로 한 번 띄웠다 꺼서 설치·화면 빌드를 끝내고,
+본 실행은 PATH 맨 앞에 가짜 `claude`·`gh`·`codex`(`tests/fakes/`)를 두고 GitHub 원격은 로컬 bare 레포(`file://`)로 둔다.
+PATH의 다른 폴더에 진짜 `gh`·`claude`·`codex`가 있으면 시작하지 않고, 환경변수는 새로 만들며(사용자의 `GH_HOST`·토큰을 물려받지 않음) 프록시는 닫힌 로컬 포트로 둔다.
+시나리오: 열쇠 주소 → 흐름 편집(끌어 놓기·연결·거절 이유·속성·저장·새로 고침) → 실행·승인 → 설계 PR, 반려, 설계 중 취소, 환경 점검, 틀린 Host·CSRF 없는 쓰기 403,
+설계 페이지(파일 올리기로 스킬 추가 → 가짜 GitHub 검색으로 스킬 설치 → 새 설계에서 두 스킬로 실행 → 가짜 `claude`가 받은 시스템 프롬프트 파일의 스킬 순서 → 설계 기록),
+예제 흐름 v2(설계 승인 → 구현 → 리뷰 지적 → 구현 회차 2(샌드박스 밖 쓰기 시도는 막힘) → 리뷰 통과 → 검사 → 코드 PR, 회차·diff·지적·검사 결과 화면), 흐름 내보내기 → 가져오기,
+승인 대기 데스크톱 알림(가짜 `osascript`)·실행 합계·사용량, 시작하기 띠·레포 미리 점검, 업데이트 띠, PR 리뷰 반영(기다리는 중 표시 → 봇 무시 → 쓰기 권한자 승인).
+시험 전용 환경변수: `AUTOCO_AGENT_TEST_SANDBOX_WRITE`(가짜 CLI가 샌드박스 안에서 호출 기록을 남길 폴더), `AUTOCO_AGENT_NOTIFY_GROUP_SECONDS=0`(알림 묶기 끔), `AUTOCO_AGENT_TEST_GITHUB_POLL_SECONDS`(CI·PR 리뷰 확인 주기를 초로).
+`AUTOCO_E2E_KEEP=1`이면 끝난 뒤 임시 폴더(서버 로그 `run.log` 포함)를 남긴다.
+
+## 구조
+
+`src/autoco_agent/core`(그래프·검증·노드 등록부·상태 규칙, 순수 파이썬), `nodes`(노드 하나 = 모듈 하나),
+`runtime`(실행기·프로세스 실행·작업 폴더·샌드박스·폴러), `db`(SQLModel·Alembic, 시작 때 자동 마이그레이션), `api`(FastAPI·SSE·로컬 보안·정적 화면),
+`web`(Next.js 정적 내보내기), `e2e`(Playwright). 노드를 더하는 방법은 아래 "노드 하나 더하기".
+
+## 잠금 파일
+
+파이썬 의존성은 **`requirements.lock`(실행 + 빌드 도구)·`requirements-dev.lock`(개발·CI)** 두 파일로 고정한다.
+패키지마다 정확한 버전과 **모든 배포 파일의 sha256 해시**가 들어 있고, `run.sh`·CI는 `--require-hashes`로 설치한다(해시가 다른 파일은 설치하지 않는다).
+우리 패키지(`-e .`)는 잠금에 든 `setuptools`·`wheel`로 `--no-build-isolation` 설치한다(빌드 도구를 따로 받지 않게). `run.sh`는 `uv`가 있으면 `uv pip`, 없으면 파이썬 `venv` + `pip`로 같은 파일을 쓴다.
+
+다시 만들기(개발자만, `uv` 필요):
+
+```sh
+scripts/lock.sh            # 지금 버전 그대로, 해시만 다시
+scripts/lock.sh --upgrade  # 2주 전(EXCLUDE_NEWER)까지 올라온 최신 버전으로
+```
+
+입력은 `pyproject.toml`과 빌드 도구 목록 `requirements-build.in`이다. 실행 잠금은 개발 잠금의 버전을 따른다(두 파일의 같은 패키지는 같은 버전).
+화면 의존성은 `web/pnpm-lock.yaml`, E2E 의존성은 `e2e/pnpm-lock.yaml`로 고정한다.
+
+## 릴리스
+
+버전은 `pyproject.toml` 하나가 기준이다. 버전을 올려 main에 머지한 뒤 `vX.Y.Z` 태그를 push하면 `.github/workflows/release.yml`이
+태그와 버전을 맞춰 보고(다르면 실패) → CI와 같은 시험 → 묶음 만들기(`scripts/package.sh`) → Node 없이 띄워 보기(`scripts/smoke-bundle.sh`) → GitHub 릴리스에 묶음과 `SHA256SUMS`를 올린다.
+묶음은 커밋된 소스에 빌드한 화면(`src/autoco_agent/static`, `.web-stamp`)과 릴리스 표시 파일(`src/autoco_agent/RELEASE`)을 더한 것이다.
+CI의 `bundle` 잡은 PR마다 macOS·Linux에서 묶음을 만들어 Node 없이 띄워 본다.
+
+순서: ① `pyproject.toml`의 `version`과 `web/package.json`의 `version`을 올리고 `CHANGELOG.md`에 그 버전 절을 쓴 PR을 머지 ② main에서 `git tag vX.Y.Z && git push origin vX.Y.Z`
+③ 릴리스 워크플로가 끝나면 릴리스 페이지에서 묶음·`SHA256SUMS`를 받아 `shasum -a 256 -c`로 확인하고 띄워 본다.
+버전 규칙: [유의적 버전](https://semver.org/lang/ko/)을 따르되, **0.x 동안은 마이너 버전에도 깨지는 변경이 있을 수 있다**(CHANGELOG에 "깨지는 변경"으로 적는다). `-`가 붙은 버전(`0.3.0-rc.1`)은 사전 릴리스로 올라간다.
 
 ## 노드 하나 더하기
 

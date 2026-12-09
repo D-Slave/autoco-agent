@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 릴리스 묶음을 만든다(설계 docs/specs/2026-12-08-p2.md 6.1).
 #   scripts/package.sh [--tag vX.Y.Z] <출력 폴더>
-#   scripts/package.sh --tag vX.Y.Z --check-only   태그와 버전만 맞춰 본다
+#   scripts/package.sh --tag vX.Y.Z --check-only   태그와 버전(과 CHANGELOG 절)만 맞춰 본다
+# --tag를 주면 CHANGELOG.md의 그 버전 절을 <출력 폴더>/RELEASE_NOTES.md로 쓴다(SHA256SUMS에는 넣지 않는다).
 # 커밋된 소스(HEAD)를 임시 폴더에 풀고, 거기서 화면을 빌드해 src/autoco_agent/static(+ .web-stamp)과
 # 릴리스 표시 파일(src/autoco_agent/RELEASE)을 넣은 autoco-agent-X.Y.Z.tar.gz와 SHA256SUMS를 만든다.
 # 받은 사람은 Node·pnpm 없이 ./run.sh로 띄운다. 버전은 pyproject.toml 하나가 기준이고, --tag가 다르면 실패한다.
@@ -33,6 +34,10 @@ esac
 if [ -n "$TAG" ] && [ "$TAG" != "v$VERSION" ]; then
   echo "태그($TAG)와 pyproject.toml의 버전(v$VERSION)이 다릅니다." >&2
   exit 1
+fi
+if [ -n "$TAG" ]; then
+  # 릴리스는 CHANGELOG.md에 그 버전 절이 있어야 한다(릴리스 노트로 쓴다)
+  NOTES=$(scripts/changelog.sh "$VERSION")
 fi
 if [ "$CHECK_ONLY" = 1 ]; then
   echo "버전 확인: v$VERSION"
@@ -69,6 +74,9 @@ if command -v sha256sum >/dev/null 2>&1; then
   (cd "$OUT" && sha256sum "$NAME.tar.gz" > SHA256SUMS)
 else
   (cd "$OUT" && shasum -a 256 "$NAME.tar.gz" > SHA256SUMS)
+fi
+if [ -n "$TAG" ]; then
+  printf '%s\n' "$NOTES" > "$OUT/RELEASE_NOTES.md"
 fi
 echo "만들었습니다: $OUT/$NAME.tar.gz"
 cat "$OUT/SHA256SUMS"
