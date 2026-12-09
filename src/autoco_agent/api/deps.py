@@ -16,6 +16,7 @@ from autoco_agent.runtime.executor import Executor
 from autoco_agent.runtime.github_api import RepoInfoCache
 from autoco_agent.runtime.notify.notifier import Notifier
 from autoco_agent.runtime.poller import LabelPoller
+from autoco_agent.runtime.update import UpdateChecker
 
 
 @dataclass
@@ -33,6 +34,8 @@ class Services:
     poller: LabelPoller | None = None
     # 알림기(앱이 만든다)
     notifier: Notifier | None = None
+    # 업데이트 확인기(앱이 만든다)
+    updater: UpdateChecker | None = None
 
 
 def services_of(request: Request) -> Services:

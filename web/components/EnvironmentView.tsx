@@ -4,6 +4,7 @@ import { useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox } from "@/components/common";
 import { useApi } from "@/components/SessionProvider";
+import { UpdateSection } from "@/components/UpdateView";
 import { CLAUDE_OUTDATED_HINT, formatBytes, formatTime, outdatedText } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
 import type { EnvironmentInfo, PollerInfo, SandboxInfo, ToolInfo } from "@/lib/types";
@@ -97,6 +98,7 @@ export function EnvironmentView() {
               </div>
             </dl>
           </section>
+          <UpdateSection />
         </>
       )}
     </main>

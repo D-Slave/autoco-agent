@@ -342,6 +342,21 @@ export interface PollerInfo {
 /** 릴리스 묶음이면 `release`, git clone이면 `git`(P2 API 6장). */
 export type InstallKind = "release" | "git";
 
+/** 업데이트 확인이 꺼진 까닭(P2 API 4장). */
+export type UpdateDisabledReason = "setting" | "env" | "git" | "host";
+
+/** `GET /api/update`. 꺼져 있거나 한 번도 못 읽었으면 latest·newer·url은 null. */
+export interface UpdateReport {
+  current: string;
+  latest: string | null;
+  newer: boolean | null;
+  url: string | null;
+  checkedAt: string | null;
+  enabled: boolean;
+  disabledReason: UpdateDisabledReason | null;
+  dismissed: boolean;
+}
+
 /** `GET /api/app`: 화면 아래 버전. */
 export interface AppInfo {
   version: string;

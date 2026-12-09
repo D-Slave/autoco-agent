@@ -71,6 +71,14 @@ def serve_setup_repo(bin_dir: Path) -> None:
     )
 
 
+# 업데이트 안내 E2E: 고정 레포의 최신 릴리스(가짜 gh의 API 응답). 확인은 git 체크아웃이라 화면에서 켜야 돈다
+LATEST_RELEASE_TAG = "v99.0.0"
+
+
+def serve_latest_release(bin_dir: Path) -> None:
+    gh.put(bin_dir, "repos/D-Slave/autoco-agent/releases/latest", {"tag_name": LATEST_RELEASE_TAG})
+
+
 # 설계 단계가 몇 초 걸리게(화면이 SSE로 '실행 중' → '승인 대기'를 실시간으로 보이는지 확인)
 SLOW_DELAY = "#sleep 3"
 
@@ -88,6 +96,7 @@ def main() -> int:
     serve_github_skill(world.bin)
     push_checks_config(world)
     serve_setup_repo(world.bin)
+    serve_latest_release(world.bin)
     print(json.dumps({"bin": str(world.bin), "remotes": str(world.remote.parent.parent)}))
     return 0
 
