@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, type MouseEvent, type ReactNode } from "react";
 import { SessionProvider, useApi } from "@/components/SessionProvider";
+import { UpdateBanner } from "@/components/UpdateView";
 import { useInterval, useLoad } from "@/lib/hooks";
 import { confirmLeave } from "@/lib/leaveGuard";
 import type { AppInfo, RunPage } from "@/lib/types";
@@ -105,7 +106,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     <SessionProvider>
       <WaitingTitle />
       <Nav />
-      <div className="page">{children}</div>
+      <div className="page">
+        <UpdateBanner />
+        {children}
+      </div>
       <Footer />
     </SessionProvider>
   );

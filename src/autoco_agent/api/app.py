@@ -24,6 +24,7 @@ from autoco_agent.api import (
     routes_skill_sources,
     routes_skills,
     routes_step_views,
+    routes_update,
     routes_usage,
 )
 from autoco_agent.api.deps import Services
@@ -42,6 +43,7 @@ from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.executor import Executor
 from autoco_agent.runtime.notify.notifier import Notifier
 from autoco_agent.runtime.poller import LabelPoller
+from autoco_agent.runtime.update import UpdateChecker
 from autoco_agent.seed import seed_example, sync_builtin_skills
 
 
@@ -74,6 +76,7 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
 
     services.poller = LabelPoller(settings, db, start_labeled_run)
     services.notifier = Notifier(settings, db)
+    services.updater = UpdateChecker(settings, db)
     hub.listen(services.notifier.wake)
     services.environment.poller_status = services.poller.status
     return services
@@ -101,9 +104,13 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
         await services.executor.start()
         if services.poller is not None:
             await services.poller.start()
+        if services.updater is not None:
+            await services.updater.start()
         try:
             yield
         finally:
+            if services.updater is not None:
+                await services.updater.stop()
             if services.poller is not None:
                 await services.poller.stop()
             if services.notifier is not None:
@@ -134,6 +141,7 @@ def create_app(settings: Settings, registry: NodeRegistry | None = None) -> Fast
         routes_environment.router,
         routes_notifications.router,
         routes_setup.router,
+        routes_update.router,
         routes_skills.router,
         routes_skill_sources.router,
         routes_design.router,

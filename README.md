@@ -53,6 +53,9 @@ cd autoco-agent
 ```
 
 화면 아래에 버전이 보인다(git clone이면 "개발용 git 체크아웃"이 붙는다).
+릴리스 묶음은 하루 한 번 `gh`로 최신 릴리스 번호만 읽어, 더 새 버전이 있으면 화면 위에 띠와 릴리스 노트 링크를 보인다. 자동으로 받거나 바꾸지 않는다.
+끄려면 환경 점검 화면의 "업데이트 확인"이나 `AUTOCO_AGENT_NO_UPDATE_CHECK=1`. git clone에서는 기본으로 꺼져 있다.
+새 버전은 새 폴더에 풀어 `./run.sh`로 띄우면 된다(데이터 폴더는 그대로 쓰고 시작할 때 마이그레이션한다. 옛 버전으로 되돌리기는 지원하지 않는다).
 
 `run.sh`가 하는 일:
 1. macOS·파이썬(또는 uv)·Node·pnpm을 점검하고, 없으면 설치 방법을 보여 주고 끝낸다. `claude`·`gh` 로그인이 없으면 경고만 한다.
@@ -72,6 +75,7 @@ cd autoco-agent
 | `AUTOCO_AGENT_NO_BROWSER` | | `1`이면 브라우저를 열지 않는다 |
 | `AUTOCO_AGENT_CONCURRENCY` | `1` | 동시에 도는 단계 수(1~16) |
 | `AUTOCO_AGENT_RETENTION_DAYS` | `7` | 끝난 실행의 작업 폴더 보관 일수 |
+| `AUTOCO_AGENT_NO_UPDATE_CHECK` | | `1`이면 새 버전 확인을 하지 않는다 |
 | `AUTOCO_AGENT_GITHUB_URL` | `https://github.com` | GitHub 주소(GitHub Enterprise면 그 주소). `GH_HOST`를 쓴다면 같은 호스트여야 한다 |
 
 ## 첫 흐름 돌려 보기
