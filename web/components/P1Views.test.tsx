@@ -120,6 +120,22 @@ describe("리뷰 지적·검사 결과·PR", () => {
     expect(blocker.querySelector("b")).toBeNull();
   });
 
+  it("GitHub 리뷰 지적은 출처와 글쓴이를 보인다", () => {
+    render(
+      <FeedbackView
+        value={{
+          source: "github",
+          summary: "PR #7 리뷰 지적 1개(alice)",
+          iteration: 0,
+          items: [{ path: "a.py", line: 3, severity: null, author: "alice", text: "이름을 바꾸세요" }],
+        }}
+      />,
+    );
+    const view = screen.getByTestId("feedback-view");
+    expect(view.textContent).toContain("GitHub 리뷰");
+    expect(view.querySelector("li")?.textContent).toContain("a.py:3 alice");
+  });
+
   it("검사 결과는 서버에서 읽어 명령별 통과·실패와 출력 끝을 보인다", async () => {
     const { wrapper } = fakeApi({
       [`GET /api/runs/${RUN}/steps/${STEP}/checks`]: {

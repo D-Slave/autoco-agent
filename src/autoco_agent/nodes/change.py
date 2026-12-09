@@ -89,13 +89,15 @@ class FeedbackItem(BaseModel):
     path: str | None = None
     line: int | None = None
     severity: Literal["blocker", "major", "minor"] | None = None
+    # 글쓴이 GitHub 로그인(출처 github만)
+    author: str | None = None
     text: str
 
 
 class FeedbackValue(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    source: Literal["review", "checks", "human", "ci"]
+    source: Literal["review", "checks", "human", "ci", "github"]
     summary: str = ""
     iteration: int = 0
     items: list[FeedbackItem] = Field(default_factory=list, max_length=FEEDBACK_ITEMS)
@@ -134,7 +136,8 @@ def feedback_prompt(feedback: FeedbackValue) -> str:
     for item in feedback.items:
         where = f"{item.path}:{item.line}" if item.path and item.line else (item.path or "")
         level = f"[{item.severity}] " if item.severity else ""
-        lines.append(f"- {level}{where} {item.text}".rstrip())
+        who = f"({item.author}) " if item.author else ""
+        lines.append(f"- {level}{where} {who}{item.text}".rstrip())
     return tag("feedback", "\n".join(lines))
 
 

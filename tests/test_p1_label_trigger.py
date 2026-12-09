@@ -14,7 +14,8 @@ from autoco_agent.api.app import create_app
 from autoco_agent.api.deps import Services
 from autoco_agent.config import Settings
 from autoco_agent.db import triggers as triggers_repo
-from autoco_agent.runtime.poller import can_write, latest_label_event
+from autoco_agent.runtime.github_api import can_write
+from autoco_agent.runtime.poller import latest_label_event
 from tests.conftest import BASE_URL, login
 from tests.fakes import github as gh
 from tests.fakes.world import World, make_world

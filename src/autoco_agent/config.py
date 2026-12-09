@@ -56,7 +56,7 @@ class Settings:
     cleanup_interval_seconds: float = 3600.0
     # 테스트에서 노드 시간 제한을 줄인다(0이면 노드 선언값)
     timeout_override_seconds: float = 0.0
-    # 테스트에서 CI 확인 주기를 줄인다(0이면 노드 속성값)
+    # 테스트에서 CI·PR 리뷰 확인 주기를 줄인다(0이면 노드 속성값)
     ci_poll_override_seconds: float = 0.0
     # 처음 실행 때 예제 흐름을 넣는다(테스트는 끈다)
     seed_example_flow: bool = True

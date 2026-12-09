@@ -216,7 +216,9 @@ class Executor:
         elif run.status != RunStatus.RUNNING.value:
             run = repo.update_run(self.db, run.id, status=RunStatus.RUNNING.value)
             self._publish_run(run)
-        step = self._set_step(step, StepStatus.RUNNING, attempt=step.attempt + 1, started_at=utcnow())
+        step = self._set_step(
+            step, StepStatus.RUNNING, attempt=step.attempt + 1, started_at=utcnow(), wait_message=None
+        )
         inputs = self._inputs_for(graph, step.node_id, steps)
         task = asyncio.create_task(self._run_step(run, graph, step, inputs), name=f"step-{step.id}")
         self._tasks[step.id] = (run.id, task)
@@ -330,6 +332,7 @@ class Executor:
             permissions=definition.spec.permissions,
             _sink=sink,
             skills=self._frozen_skills(run.id, step.node_id, definition),
+            _wait=functools.partial(self._running_wait, step.id),
         )
         ctx.processes.grace = self.settings.kill_grace_seconds
         ctx.processes.on_change = functools.partial(self._record_processes, step.id)
@@ -343,6 +346,13 @@ class Executor:
             return ()
         rows = skills_repo.run_skills_of(self.db, [run_id], node_id)
         return tuple(skills_repo.frozen_from_run(row) for row in rows)
+
+    def _running_wait(self, step_id: str, text: str | None) -> None:
+        """도는 단계의 기다리는 안내를 바꾼다(같은 글이면 사건을 남기지 않는다)."""
+        current = repo.get_step(self.db, step_id)
+        if current is None or current.status != StepStatus.RUNNING.value or current.wait_message == text:
+            return
+        self._set_step(current, StepStatus.RUNNING, wait_message=text)
 
     def _record_processes(self, step_id: str, records: list[ProcessRecord]) -> None:
         repo.update_step(self.db, step_id, processes_json=json.dumps(records) if records else None)

@@ -28,6 +28,9 @@ OUTPUT_LIMIT = 8 * 1024 * 1024
 REPO_CACHE_SECONDS = 300.0
 _HEADER = re.compile(r"^([A-Za-z0-9-]+):\s?(.*)$")
 _STATUS = re.compile(r"^HTTP/[0-9.]+\s+(\d{3})")
+# 쓰기 권한자 확인(라벨 트리거·PR 리뷰 반영이 같이 쓴다)
+WRITE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
+LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 
 
 class GitHubApiError(Exception):
@@ -103,6 +106,14 @@ def error_of(result: HttpResult) -> GitHubApiError:
     if status == 401:
         return GitHubApiError("unavailable")
     return GitHubApiError("failed")
+
+
+def can_write(permission: Any) -> bool:
+    """`collaborators/<login>/permission` 응답이 write 이상인지."""
+    if not isinstance(permission, dict):
+        return False
+    role = permission.get("role_name")
+    return permission.get("permission") in WRITE_PERMISSIONS or role in WRITE_PERMISSIONS
 
 
 def repo_path(repo: str, *parts: str) -> str:

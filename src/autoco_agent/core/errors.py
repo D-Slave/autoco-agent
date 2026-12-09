@@ -33,6 +33,7 @@ class StepErrorCode(StrEnum):
     SECRET_IN_CHANGE = "SECRET_IN_CHANGE"  # noqa: S105 - 오류 코드 이름
     MERGE_CONDITIONS_UNMET = "MERGE_CONDITIONS_UNMET"
     CI_TIMEOUT = "CI_TIMEOUT"
+    FEEDBACK_TIMEOUT = "FEEDBACK_TIMEOUT"
     INTERNAL = "INTERNAL"
 
 
@@ -64,6 +65,7 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.SECRET_IN_CHANGE: "변경에 비밀값(토큰·키)이 있어 커밋·push하지 않았습니다",
     StepErrorCode.MERGE_CONDITIONS_UNMET: "병합 조건(로컬 검사·GitHub 검사·사람 승인)이 갖춰지지 않았습니다",
     StepErrorCode.CI_TIMEOUT: "GitHub 검사가 시간 제한 안에 끝나지 않았습니다",
+    StepErrorCode.FEEDBACK_TIMEOUT: "기다리는 시간 안에 PR 승인도 지적도 없었습니다",
     StepErrorCode.INTERNAL: "내부 오류로 단계가 실패했습니다",
 }
 

@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -27,13 +26,18 @@ from autoco_agent.db import flows as flows_repo
 from autoco_agent.db import triggers as repo
 from autoco_agent.db.models import FlowRow
 from autoco_agent.nodes.trigger_label import Params as LabelParams
-from autoco_agent.runtime.github_api import GitHubApi, GitHubApiError, repo_path, with_query
+from autoco_agent.runtime.github_api import (
+    LOGIN,
+    GitHubApi,
+    GitHubApiError,
+    can_write,
+    repo_path,
+    with_query,
+)
 
 log = logging.getLogger(__name__)
 
 TRIGGER_TYPE = "trigger.issue_label"
-WRITE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
-LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 ISSUES_PER_POLL = 50
 TICK_SECONDS = 30.0
 
@@ -92,13 +96,6 @@ def latest_label_event(events: Any, label: str, since: datetime) -> LabelEvent |
         if created >= since:
             found.append(LabelEvent(event_id, actor, created))
     return max(found, key=lambda e: (e.created_at, e.event_id), default=None)
-
-
-def can_write(permission: Any) -> bool:
-    if not isinstance(permission, dict):
-        return False
-    role = permission.get("role_name")
-    return permission.get("permission") in WRITE_PERMISSIONS or role in WRITE_PERMISSIONS
 
 
 class LabelPoller:

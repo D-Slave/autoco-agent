@@ -300,6 +300,7 @@ def test_node_types_for_real_nodes(api: TestClient) -> None:
         "check.run",
         "github.pr",
         "github.wait_ci",
+        "github.pr_feedback",
         "github.merge",
     }
     design = types["ai.design"]["paramsSchema"]

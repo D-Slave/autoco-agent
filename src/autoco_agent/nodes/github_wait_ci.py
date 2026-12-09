@@ -119,7 +119,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
             errors += 1
             if error.kind != "rate_limited" and errors >= MAX_ERRORS:
                 return Failed(StepErrorCode.GITHUB_FAILED, "GitHub 검사를 읽지 못했습니다")
-            wait = _rate_wait(error) if error.kind == "rate_limited" else interval
+            wait = rate_wait(error) if error.kind == "rate_limited" else interval
             ctx.log(
                 "worker",
                 "GitHub 한도에 걸려 쉽니다"
@@ -144,7 +144,7 @@ async def _read(api: GitHubApi, pr: PrValue, ignore: frozenset[str]) -> Snapshot
     return summarize(runs, statuses, ignore)
 
 
-def _rate_wait(error: GitHubApiError) -> float:
+def rate_wait(error: GitHubApiError) -> float:
     if error.retry_at is None:
         return 60.0
     return max(5.0, min(900.0, (error.retry_at - datetime.now(UTC)).total_seconds()))
