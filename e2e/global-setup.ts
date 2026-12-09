@@ -204,6 +204,8 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
     AUTOCO_AGENT_TEST_SANDBOX_WRITE: world.bin,
     // 테스트마다 알림을 따로 확인한다(1분 묶기를 끈다)
     AUTOCO_AGENT_NOTIFY_GROUP_SECONDS: "0",
+    // PR 리뷰 반영 노드가 몇 분이 아니라 몇 초마다 리뷰를 읽게(시험 전용)
+    AUTOCO_AGENT_TEST_GITHUB_POLL_SECONDS: "3",
     GH_CONFIG_DIR: join(root, "gh-config"),
     CLAUDE_CONFIG_DIR: join(root, "claude-config"),
     CODEX_HOME: join(root, "codex-home"),

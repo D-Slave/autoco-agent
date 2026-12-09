@@ -17,6 +17,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_PORT = 7357
 TEST_SANDBOX_WRITE_ENV = "AUTOCO_AGENT_TEST_SANDBOX_WRITE"
+# 시험 전용: CI 기다리기·PR 리뷰 반영의 확인 주기(초)를 줄인다. E2E가 쓴다(0이면 노드 속성값)
+TEST_GITHUB_POLL_ENV = "AUTOCO_AGENT_TEST_GITHUB_POLL_SECONDS"
 LOOPBACK_HOST = "127.0.0.1"
 
 
@@ -147,4 +149,5 @@ def load_settings() -> Settings:
         instance_nonce=instance_nonce(),
         sandbox_extra_write=_test_sandbox_write(),
         notify_group_seconds=float(_env_int("AUTOCO_AGENT_NOTIFY_GROUP_SECONDS", 60, 0, 3600)),
+        ci_poll_override_seconds=float(_env_int(TEST_GITHUB_POLL_ENV, 0, 0, 600)),
     )

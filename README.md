@@ -1,22 +1,32 @@
 # autoco-agent
 
 내 컴퓨터에서, 내 Claude/Codex·GitHub 로그인으로 도는 **노드 기반 개발 자동화 에이전트**.
-로컬 서버 하나와 브라우저 화면으로 흐름(이슈 → 설계 → 사람 승인 → PR)을 만들고 돌린다. 서버 호스팅·가입·결제는 없다.
+로컬 서버 하나와 브라우저 화면으로 흐름(이슈 → 설계 → 사람 승인 → 구현 → 리뷰 → 검사 → PR)을 만들고 돌린다. 서버 호스팅·가입·결제는 없다.
 
-A local, node-based development automation agent. Clone it, run `./run.sh`, and build flows in your browser
+A local, node-based development automation agent. Download a release, run `./run.sh`, and build flows in your browser
 that run on your machine with your existing `claude`/`codex` and `gh` logins.
 
-> 상태: P0(뼈대) 구현 완료(2026-12-06). 실제 Claude·GitHub로 끝까지 돌려 보는 확인은 남았다(테스트는 가짜 CLI로만 돈다).
-> 방향은 [`docs/vision.md`](docs/vision.md), 설계는 [`docs/specs/2026-12-06-p0.md`](docs/specs/2026-12-06-p0.md),
-> API 계약은 [`docs/specs/2026-12-06-p0-api.md`](docs/specs/2026-12-06-p0-api.md), 보안은 [`SECURITY.md`](SECURITY.md), 기여는 [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 상태: **v0.2.0**(P2, 첫 공개 릴리스). 바뀐 것은 [`CHANGELOG.md`](CHANGELOG.md), 방향은 [`docs/vision.md`](docs/vision.md),
+> 설계는 [`docs/specs/`](docs/specs/)(최신 [`2026-12-08-p2.md`](docs/specs/2026-12-08-p2.md)), 보안은 [`SECURITY.md`](SECURITY.md), 개발은 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## 무엇을 하나
 
-- 브라우저 캔버스에서 노드를 이어 흐름을 만든다. 포트에는 타입(`이슈`·`레포`·`설계`·`승인`·`PR`)이 있어 맞는 것끼리만 이어진다.
-- P0 노드 5개: **수동 시작**(레포·이슈 번호 → `gh`로 이슈 읽기) → **레포 복제** → **AI 설계**(Claude 또는 Codex, 읽기 전용) →
-  **사람 승인**(화면에서 승인·반려) → **설계 PR**(`docs/agent/issue-<번호>.md`를 새 브랜치에 커밋하고 PR).
+```
+ 브라우저 화면(127.0.0.1)                 내 컴퓨터                          밖
+┌────────────────────────┐   ┌───────────────────────────────────┐
+│ 흐름 캔버스·실행·승인   │──▶│ 로컬 서버(run.sh)                  │──gh──▶ GitHub(이슈·PR·리뷰)
+│ 사용량·알림·시작하기    │◀──│  수동 시작/라벨 → 복제 → AI 설계   │──────▶ 모델 API(claude·codex)
+└────────────────────────┘SSE│  → 사람 승인 → AI 구현(샌드박스)   │──────▶ 데스크톱 알림·Slack(선택)
+                             │  → AI 리뷰 → 검사(샌드박스) → PR   │
+                             └───────────────────────────────────┘
+```
+
+- 브라우저 캔버스에서 노드를 이어 흐름을 만든다. 포트에는 타입(`이슈`·`레포`·`설계`·`승인`·`변경`·`되돌림`·`PR`)이 있어 맞는 것끼리만 이어진다.
+- 노드: 수동 시작·라벨 트리거, 레포 복제, AI 설계(읽기 전용), 사람 승인, AI 구현(샌드박스), AI 리뷰, 검사(레포의 `.autoco-agent.yml`), PR, CI 기다리기, PR 리뷰 반영, 병합.
+- 리뷰 지적·검사 실패·PR 리뷰는 **되돌림** 연결로 앞 노드에 돌아가 고친다(횟수 상한).
 - 실행은 단계별로 화면에 실시간(SSE)으로 보이고, 승인 단계에서 멈춰 기다린다. 서버를 다시 켜도 기다리던 실행은 그대로다.
-- 처음 켜면 예제 흐름 **이슈 → 설계 → 승인 → 설계 PR**이 들어 있다.
+- 실행마다 토큰·비용(추정)·걸린 시간을 모으고(**사용량** 화면), 승인 대기·실행 끝을 **데스크톱 알림**·**Slack**으로 알린다.
+- 처음 켜면 예제 흐름 두 개(**이슈 → 설계 → 승인 → 설계 PR**, **이슈 → 설계 → 승인 → 구현 → 리뷰 → 검사 → PR**)가 들어 있다.
 
 ## 필요한 것 (macOS·Linux)
 
@@ -35,7 +45,7 @@ that run on your machine with your existing `claude`/`codex` and `gh` logins.
 
 ## 설치·실행
 
-릴리스 묶음(Node 필요 없음): [릴리스 페이지](https://github.com/D-Slave/autoco-agent/releases)에서 `autoco-agent-X.Y.Z.tar.gz`와 `SHA256SUMS`를 받는다.
+**릴리스 묶음**(Node 필요 없음): [릴리스 페이지](https://github.com/D-Slave/autoco-agent/releases)에서 `autoco-agent-X.Y.Z.tar.gz`와 `SHA256SUMS`를 받는다.
 
 ```sh
 shasum -a 256 -c SHA256SUMS          # Linux: sha256sum -c SHA256SUMS
@@ -44,18 +54,7 @@ cd autoco-agent-X.Y.Z
 ./run.sh
 ```
 
-개발용(git clone, 화면을 빌드하므로 Node·pnpm이 필요하다):
-
-```sh
-git clone https://github.com/D-Slave/autoco-agent.git
-cd autoco-agent
-./run.sh
-```
-
-화면 아래에 버전이 보인다(git clone이면 "개발용 git 체크아웃"이 붙는다).
-릴리스 묶음은 하루 한 번 `gh`로 최신 릴리스 번호만 읽어, 더 새 버전이 있으면 화면 위에 띠와 릴리스 노트 링크를 보인다. 자동으로 받거나 바꾸지 않는다.
-끄려면 환경 점검 화면의 "업데이트 확인"이나 `AUTOCO_AGENT_NO_UPDATE_CHECK=1`. git clone에서는 기본으로 꺼져 있다.
-새 버전은 새 폴더에 풀어 `./run.sh`로 띄우면 된다(데이터 폴더는 그대로 쓰고 시작할 때 마이그레이션한다. 옛 버전으로 되돌리기는 지원하지 않는다).
+`git clone`은 개발용이다(화면을 빌드하므로 Node·pnpm이 필요하다, [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 `run.sh`가 하는 일:
 1. macOS·파이썬(또는 uv)·Node·pnpm을 점검하고, 없으면 설치 방법을 보여 주고 끝낸다. `claude`·`gh` 로그인이 없으면 경고만 한다.
@@ -76,7 +75,18 @@ cd autoco-agent
 | `AUTOCO_AGENT_CONCURRENCY` | `1` | 동시에 도는 단계 수(1~16) |
 | `AUTOCO_AGENT_RETENTION_DAYS` | `7` | 끝난 실행의 작업 폴더 보관 일수 |
 | `AUTOCO_AGENT_NO_UPDATE_CHECK` | | `1`이면 새 버전 확인을 하지 않는다 |
+| `AUTOCO_AGENT_SLACK_WEBHOOK_URL` | | Slack 알림 웹훅 주소(비밀값, [알림](#알림)). 데이터 폴더의 `env` 파일에도 둘 수 있다 |
 | `AUTOCO_AGENT_GITHUB_URL` | `https://github.com` | GitHub 주소(GitHub Enterprise면 그 주소). `GH_HOST`를 쓴다면 같은 호스트여야 한다 |
+
+## 시작하기 화면
+
+처음 띄우면 흐름 목록 위에 **시작하기** 띠가 보인다(할 일이 남았을 때만). 누르면 처음 쓰는 사람 순서로 점검을 묶어 보인다:
+`claude` 로그인·버전 → `gh` 로그인·토큰 범위 → 샌드박스 → git 사용자 → 레포 미리 점검 → 알림.
+
+- 칸마다 상태와 **고치는 명령**(복사 단추)이 있다. 명령은 화면이 실행하지 않는다. 터미널에 붙여 넣어 실행한 뒤 다시 점검한다.
+- **레포 미리 점검**: `owner/name`을 넣으면 복제하지 않고 GitHub API로만 레포가 있는지, 내 권한(push 이상), 기본 브랜치,
+  기본 브랜치의 `.autoco-agent.yml`(있는지·모양이 맞는지), 라벨 트리거에 쓸 라벨이 있는지를 본다.
+- 같은 점검은 **환경 점검** 화면에도 있다(도구별 버전·로그인, 데이터 폴더 크기, 업데이트 확인).
 
 ## 첫 흐름 돌려 보기
 
@@ -186,6 +196,41 @@ checks:                       # 하나 이상
 흐름 편집의 **내보내기**는 저장한 버전을 JSON 파일로 받는다. 흐름 목록의 **가져오기**는 그 파일(256KB까지)로 **새 흐름**을 만든다(이름 뒤 "(가져옴)", 라벨 트리거는 꺼진 채).
 추가 지시와 스킬은 모델 지시문이 되니 **가져온 흐름은 실행 전에 노드마다 읽어 본다**. 스킬은 내 스킬 중 이름·출처가 같은 것으로만 맞추고, 없으면 빠졌다고 알린다.
 
+## 실행 기록과 사용량
+
+- **실행** 목록: 실행마다 토큰·비용·걸린 시간 합계. 흐름·상태·기간(오늘·7일·30일·전체)으로 거른다(주소에 남는다).
+- 실행 상세 위에 그 실행의 합계 한 줄(사람을 기다린 시간은 따로).
+- **사용량** 화면: 최근 7·30·90일의 날짜별 막대(토큰 또는 비용)와 흐름별·노드 종류별 표. 날짜는 UTC로 나눈다.
+- **비용은 추정값이다.** Claude CLI가 API 가격으로 셈한 값이라 구독(Pro·Max)으로 쓰면 실제로 내는 돈이 아니다. Codex는 토큰만 준다.
+
+## 알림
+
+**알림** 화면에서 사건과 채널을 켜고 끈다. 기본으로 켜진 사건: 사람 승인 대기, 실행 실패, 실행 성공(반려·취소·라벨 시작은 꺼짐).
+
+- **데스크톱**: macOS `osascript`, Linux `notify-send`(없으면 설치 안내). macOS는 처음 보낼 때 "스크립트 편집기" 알림 허용을 물을 수 있다.
+- **Slack**: 내가 만든 들어오는 웹훅(Incoming Webhook) 주소 하나. 주소는 비밀값이라 **화면에 넣지 않는다.** 둘 중 한 곳에 두고 앞의 것이 이긴다.
+  1. 서버를 띄운 셸의 환경변수 `AUTOCO_AGENT_SLACK_WEBHOOK_URL`
+  2. 데이터 폴더의 환경변수 파일(권한 600이어야 읽는다)
+
+     ```sh
+     echo 'AUTOCO_AGENT_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/…' >> ~/.autoco-agent/env
+     chmod 600 ~/.autoco-agent/env
+     ```
+
+  `https://hooks.slack.com/services/`로 시작하는 주소만 받는다. 파일은 보낼 때마다 다시 읽으므로 서버를 다시 켤 필요가 없다. 화면에는 "설정됨"과 끝 4자만 보인다. **시험 보내기**로 확인한다.
+- 알림 글에는 흐름 이름·레포·이슈 번호·사건·PR 번호·이 컴퓨터의 실행 주소만 넣는다. **이슈 제목·본문, 모델이 쓴 글, 파일 이름은 넣지 않는다.**
+- 같은 사건은 한 번만 보내고, 1분 안에 몰린 같은 사건은 `N건` 하나로 묶는다. 보내기에 실패해도 실행에는 영향이 없다(알림 화면에 마지막 실패).
+- 브라우저 탭 제목에 승인 대기 수가 붙는다.
+
+## 업데이트
+
+화면 아래에 버전이 보인다(git clone이면 "개발용 git 체크아웃"이 붙는다).
+릴리스 묶음은 하루 한 번 `gh`로 최신 릴리스 번호만 읽어, 더 새 버전이 있으면 화면 위에 띠와 릴리스 노트 링크를 보인다. **자동으로 받거나 바꾸지 않는다.** 띠는 그 버전에 대해 닫을 수 있다.
+
+- 끄려면 환경 점검 화면 아래 **업데이트 확인**이나 `AUTOCO_AGENT_NO_UPDATE_CHECK=1`. git clone에서는 기본으로 꺼져 있다. github.com이 아닌 GitHub 호스트에서는 확인하지 않는다.
+- 새 버전은 새 폴더에 받아 확인·풀고 `./run.sh`로 띄운다. 데이터 폴더는 그대로 쓰고 시작할 때 마이그레이션한다. **옛 버전으로 되돌리기는 지원하지 않는다**(마이그레이션된 데이터 폴더를 옛 버전이 읽지 못할 수 있다).
+- 0.x 동안은 마이너 버전(0.2 → 0.3)에도 깨지는 변경이 있을 수 있다. [`CHANGELOG.md`](CHANGELOG.md)를 먼저 읽는다.
+
 ## 설계 페이지와 스킬
 
 상단 **설계** 메뉴는 이슈 하나를 넣고 바로 설계를 돌리는 화면이다(흐름 편집 없이). 왼쪽 하위 메뉴 넷:
@@ -210,10 +255,11 @@ checks:                       # 하나 이상
 |---|---|
 | `data.db`(+ `-wal`·`-shm`) | SQLite(흐름·실행·단계·로그). 시작 때 마이그레이션을 자동으로 적용한다 |
 | `key` | 브라우저 열쇠 |
+| `env` | (선택) Slack 웹훅 주소를 담는 환경변수 파일. 직접 만들고 600으로 둔다 |
 | `runs/<실행 id>/` | 실행 작업 폴더(복제한 레포 등). 실행이 끝나고 보관 기간(기본 7일) 뒤 지운다 |
 | `logs/` | 로그 |
 
-비밀값(GitHub·Claude 토큰)은 저장하지 않는다. 로그·단계 결과는 저장 전에 토큰 모양을 가린다.
+GitHub·Claude 토큰은 저장하지 않는다(Slack 주소는 직접 만든 `env` 파일에만). 로그·단계 결과는 저장 전에 토큰 모양을 가린다.
 처음부터 다시 시작하려면 서버를 끄고 데이터 폴더를 지운다(`rm -rf ~/.autoco-agent`). 흐름·실행 기록도 함께 사라진다.
 
 ## 열쇠 바꾸기
@@ -291,63 +337,9 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap
 - git에 넘기는 GitHub 토큰은 `https` + 설정한 GitHub 호스트에만 준다. 로그·화면·단계 결과는 저장 전에 토큰 모양을 가린다.
 - 위협 모델과 알려진 한계: [`SECURITY.md`](SECURITY.md).
 
-## 개발·테스트
+## 개발
 
-```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements-dev.lock && .venv/bin/pip install --no-deps -e .
-.venv/bin/ruff check . && .venv/bin/ruff format --check .
-.venv/bin/mypy
-.venv/bin/pytest -q
-(cd web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build)
-```
-
-E2E(Playwright, 헤드리스 Chromium):
-
-```sh
-cd e2e
-pnpm install --frozen-lockfile
-pnpm exec playwright install chromium   # Playwright 공식 브라우저(처음 한 번)
-pnpm test:e2e
-```
-
-E2E는 `run.sh`로 앱을 띄운다(임시 데이터 폴더, 빈 포트, `--no-browser`).
-먼저 `gh`·`claude`·`codex`가 PATH에 아예 없는 채로 한 번 띄웠다 꺼서 설치·화면 빌드를 끝내고,
-본 실행은 PATH 맨 앞에 가짜 `claude`·`gh`·`codex`(`tests/fakes/`)를 두고 GitHub 원격은 로컬 bare 레포(`file://`)로 둔다.
-PATH의 다른 폴더에 진짜 `gh`·`claude`·`codex`가 있으면 시작하지 않고, 환경변수는 새로 만들며(사용자의 `GH_HOST`·토큰을 물려받지 않음) 프록시는 닫힌 로컬 포트로 둔다.
-시나리오: 열쇠 주소 → 흐름 편집(끌어 놓기·연결·거절 이유·속성·저장·새로 고침) → 실행·승인 → 설계 PR, 반려, 설계 중 취소, 환경 점검, 틀린 Host·CSRF 없는 쓰기 403,
-설계 페이지(파일 올리기로 스킬 추가 → 가짜 GitHub 검색으로 스킬 설치 → 새 설계에서 두 스킬로 실행 → 가짜 `claude`가 받은 시스템 프롬프트 파일의 스킬 순서 → 설계 기록),
-예제 흐름 v2(설계 승인 → 구현 → 리뷰 지적 → 구현 회차 2(샌드박스 밖 쓰기 시도는 막힘) → 리뷰 통과 → 검사 → 코드 PR, 회차·diff·지적·검사 결과 화면), 흐름 내보내기 → 가져오기.
-`AUTOCO_E2E_KEEP=1`이면 끝난 뒤 임시 폴더(서버 로그 `run.log` 포함)를 남긴다.
-
-**테스트(pytest·vitest·E2E)는 실제 Claude·GitHub를 부르지 않는다.**
-
-구조: `src/autoco_agent/core`(그래프·검증·노드 등록부·상태 규칙, 순수 파이썬), `nodes`(노드 하나 = 모듈 하나),
-`runtime`(실행기·프로세스 실행·작업 폴더·샌드박스·폴러), `db`(SQLModel·Alembic, 시작 때 자동 마이그레이션), `api`(FastAPI·SSE·로컬 보안·정적 화면),
-`web`(Next.js 정적 내보내기), `e2e`(Playwright). 노드를 더하는 방법은 [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-### 잠금 파일
-
-파이썬 의존성은 **`requirements.lock`(실행 + 빌드 도구)·`requirements-dev.lock`(개발·CI)** 두 파일로 고정한다.
-패키지마다 정확한 버전과 **모든 배포 파일의 sha256 해시**가 들어 있고, `run.sh`·CI는 `--require-hashes`로 설치한다(해시가 다른 파일은 설치하지 않는다).
-우리 패키지(`-e .`)는 잠금에 든 `setuptools`·`wheel`로 `--no-build-isolation` 설치한다(빌드 도구를 따로 받지 않게). `run.sh`는 `uv`가 있으면 `uv pip`, 없으면 파이썬 `venv` + `pip`로 같은 파일을 쓴다.
-
-다시 만들기(개발자만, `uv` 필요):
-
-```sh
-scripts/lock.sh            # 지금 버전 그대로, 해시만 다시
-scripts/lock.sh --upgrade  # 2주 전(EXCLUDE_NEWER)까지 올라온 최신 버전으로
-```
-
-입력은 `pyproject.toml`과 빌드 도구 목록 `requirements-build.in`이다. 실행 잠금은 개발 잠금의 버전을 따른다(두 파일의 같은 패키지는 같은 버전).
-화면 의존성은 `web/pnpm-lock.yaml`, E2E 의존성은 `e2e/pnpm-lock.yaml`로 고정한다.
-
-### 릴리스
-
-버전은 `pyproject.toml` 하나가 기준이다. 버전을 올려 main에 머지한 뒤 `vX.Y.Z` 태그를 push하면 `.github/workflows/release.yml`이
-태그와 버전을 맞춰 보고(다르면 실패) → CI와 같은 시험 → 묶음 만들기(`scripts/package.sh`) → Node 없이 띄워 보기(`scripts/smoke-bundle.sh`) → GitHub 릴리스에 묶음과 `SHA256SUMS`를 올린다.
-묶음은 커밋된 소스에 빌드한 화면(`src/autoco_agent/static`, `.web-stamp`)과 릴리스 표시 파일(`src/autoco_agent/RELEASE`)을 더한 것이다.
-CI의 `bundle` 잡은 PR마다 macOS·Linux에서 묶음을 만들어 Node 없이 띄워 본다.
+개발 환경·테스트·E2E·잠금 파일·릴리스 만들기는 [`CONTRIBUTING.md`](CONTRIBUTING.md). **테스트(pytest·vitest·E2E)는 실제 Claude·GitHub를 부르지 않는다.**
 
 ## 라이선스
 

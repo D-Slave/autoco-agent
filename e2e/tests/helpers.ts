@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -132,4 +132,16 @@ export function rawRequest(
     if (body !== undefined) req.write(body);
     req.end();
   });
+}
+
+/** 가짜 gh의 `gh api <path>` 응답을 둔다(tests/fakes/github.py `put`과 같은 파일 모양). */
+export function putFakeApi(path: string, body: unknown): void {
+  const folder = join(state().fakeBin, "api");
+  mkdirSync(folder, { recursive: true });
+  const text = `HTTP/2.0 200 OK\nContent-Type: application/json; charset=utf-8\n\n${JSON.stringify(body, null, 2)}\n`;
+  writeFileSync(join(folder, path.split("?")[0].replaceAll("/", "__")), text);
+}
+
+export function removeFakeApi(path: string): void {
+  rmSync(join(state().fakeBin, "api", path.split("?")[0].replaceAll("/", "__")), { force: true });
 }
