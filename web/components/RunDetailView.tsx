@@ -24,6 +24,7 @@ import {
 } from "@/lib/types";
 
 const WAIT_CI = "github.wait_ci";
+const PR_FEEDBACK = "github.pr_feedback";
 const CHECK_RUN = "check.run";
 
 /** 사람 승인 단계가 무엇을 승인하는지: 그 단계 입력에 이어진 앞 단계 출력(설계·변경·PR). */
@@ -272,6 +273,7 @@ function StepTable({ steps, onSelect }: { steps: Step[]; onSelect: (nodeId: stri
             {(step.iteration ?? 0) > 0 && <span className="iteration-tag">회차 {(step.iteration ?? 0) + 1}</span>}
             {step.skippedBranch && <span className="muted small"> 갈래가 아니라 건너뜀</span>}
             {step.nodeType === WAIT_CI && step.status === "RUNNING" && <span className="muted small"> CI 기다리는 중…</span>}
+            {step.nodeType === PR_FEEDBACK && step.status === "RUNNING" && <span className="muted small"> PR 리뷰 기다리는 중…</span>}
             {step.errorMessage && <div className="field-error small">{step.errorMessage}</div>}
           </li>
         ))}
@@ -344,6 +346,11 @@ function StepBody({
       {step.nodeType === WAIT_CI && step.status === "RUNNING" && (
         <p className="small" data-testid="ci-waiting">
           GitHub 검사가 모두 끝나기를 기다리는 중입니다. 서버를 다시 켜도 이어서 기다립니다.
+        </p>
+      )}
+      {step.nodeType === PR_FEEDBACK && step.status === "RUNNING" && (
+        <p className="small" data-testid="review-waiting">
+          {step.waitMessage ?? "PR 리뷰를 기다리는 중입니다."} 쓰기 권한자의 승인이면 다음으로, 지적이면 구현으로 되돌아갑니다.
         </p>
       )}
       <dl className="kv small">

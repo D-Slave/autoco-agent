@@ -251,6 +251,7 @@ const FEEDBACK_SOURCES: Record<string, string> = {
   checks: "검사",
   human: "사람",
   ci: "CI",
+  github: "GitHub 리뷰",
 };
 
 const SEVERITY: Record<string, { label: string; tone: string }> = {
@@ -278,6 +279,7 @@ export function FeedbackView({ value }: { value: Record<string, unknown> }) {
             return (
               <li key={i} data-severity={str(item.severity) || undefined}>
                 {severity && <span className={`badge tone-${severity.tone}`}>{severity.label}</span>} {where && <code>{where}</code>}
+                {str(item.author) && <span className="muted small"> {str(item.author)}</span>}
                 <pre className="pre-block small">{str(item.text)}</pre>
               </li>
             );

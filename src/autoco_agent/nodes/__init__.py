@@ -11,6 +11,7 @@ from autoco_agent.nodes import (
     github_clone,
     github_merge,
     github_pr,
+    github_pr_feedback,
     github_pr_v3,
     github_wait_ci,
     human_approval,
@@ -30,6 +31,7 @@ ALL = (
     github_pr,
     github_pr_v3,
     github_wait_ci,
+    github_pr_feedback,
     github_merge,
 )
 
