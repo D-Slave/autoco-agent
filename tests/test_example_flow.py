@@ -1,4 +1,4 @@
-"""예제 흐름 끝까지(이슈 → 복제 → 설계 → 승인 → 설계 PR): 가짜 claude·gh, 로컬 bare 원격. 실제 Claude·GitHub는 부르지 않는다."""
+"""예제 흐름 끝까지(이슈 → 레포 가져오기 → 설계 → 승인 → 설계 PR): 가짜 claude·gh, 로컬 bare 원격. 실제 Claude·GitHub는 부르지 않는다."""
 
 from __future__ import annotations
 

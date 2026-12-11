@@ -181,7 +181,7 @@ async def _execute(
     ):
         return Failed(StepErrorCode.INVALID_INPUT, "이슈·레포 입력이 올바르지 않습니다")
     if not (ctx.work_dir / "repo").is_dir():
-        return Failed(StepErrorCode.INVALID_INPUT, "복제한 레포가 작업 폴더에 없습니다")
+        return Failed(StepErrorCode.INVALID_INPUT, "가져온 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.MODEL)
     language = params.language if isinstance(params, Params) else "auto"
     prompt = build_prompt(issue, repo, params.extraInstructions, language, feedback)

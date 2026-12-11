@@ -58,7 +58,7 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
   await expect(canvasNode(page, "pr")).toBeVisible();
   await expect(page.locator(".editor-toolbar")).toContainText("버전 1");
 
-  // 팔레트에서 복제 노드를 캔버스 빈 곳으로 끌어 놓는다
+  // 팔레트에서 레포 가져오기 노드를 캔버스 빈 곳으로 끌어 놓는다
   const canvas = page.getByTestId("flow-canvas");
   const box = await canvas.boundingBox();
   if (!box) throw new Error("canvas not visible");
@@ -69,7 +69,7 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
   await expect(canvasNode(page, "clone-2")).toBeVisible();
   await expect(page.locator(".editor-toolbar .badge")).toHaveText("저장 안 됨");
 
-  // 맞는 연결: 시작(이슈) → 새 복제 노드(이슈)
+  // 맞는 연결: 시작(이슈) → 새 레포 가져오기 노드(이슈)
   await connect(page, handle(page, "trigger", "out:issue"), handle(page, "clone-2", "in:issue"));
   await expect(page.locator(".react-flow__edge").filter({ has: page.locator("path") })).toHaveCount(8);
 
