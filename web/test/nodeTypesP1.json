@@ -662,7 +662,7 @@
   {
    "type": "github.clone",
    "typeVersion": 1,
-   "title": "레포 복제",
+   "title": "레포 가져오기",
    "description": "기본 브랜치를 실행 작업 폴더에 얕게 복제한다",
    "category": "github",
    "inputs": [
@@ -694,7 +694,7 @@
    "human": false,
    "paramsSchema": {
     "type": "object",
-    "title": "복제",
+    "title": "레포 가져오기",
     "properties": {},
     "required": [],
     "additionalProperties": false

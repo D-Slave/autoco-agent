@@ -83,6 +83,8 @@ export function fakeNotifications(): { title: string; body: string }[] {
   if (!existsSync(folder)) return [];
   return readdirSync(folder)
     .sort((x, y) => Number(x) - Number(y))
+    // 가짜가 아직 쓰는 중인 호출(폴더만 있고 args가 없음)은 세지 않는다
+    .filter((name) => existsSync(join(folder, name, "args")))
     .map((name) => readFileSync(join(folder, name, "args"), "utf8").split("\0").slice(0, -1))
     .map((args) => ({ title: args[args.length - 2] ?? "", body: args[args.length - 1] ?? "" }));
 }

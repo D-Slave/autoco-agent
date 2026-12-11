@@ -133,7 +133,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     change, spec = checked
     repo_dir = ctx.work_dir / "repo"
     if not repo_dir.is_dir():
-        return Failed(StepErrorCode.INVALID_INPUT, "복제한 레포가 작업 폴더에 없습니다")
+        return Failed(StepErrorCode.INVALID_INPUT, "가져온 레포가 작업 폴더에 없습니다")
     issue = _issue_number(ctx)
     doc: str | None = None
     if params.docPath:

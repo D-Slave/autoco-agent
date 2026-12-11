@@ -142,7 +142,7 @@ async def execute(ctx: StepContext, params: Params | ParamsV1, inputs: dict[str,
     number = int(ctx.run_inputs.get("issue") or 0)
     repo_dir = ctx.work_dir / "repo"
     if number < 1 or not repo_dir.is_dir():
-        return Failed(StepErrorCode.INVALID_INPUT, "이슈 번호나 복제한 레포가 없습니다")
+        return Failed(StepErrorCode.INVALID_INPUT, "이슈 번호나 가져온 레포가 없습니다")
     branch = f"{params.branchPrefix.rstrip('/')}/issue-{number}-{ctx.run_id[:8]}"
     template = params.docPath if isinstance(params, Params) else DEFAULT_DOC_PATH
     try:

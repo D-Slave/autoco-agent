@@ -45,6 +45,7 @@ def calls(bin_dir: Path) -> list[list[str]]:
     return [
         (p / "args").read_bytes().decode().split("\0")[:-1]
         for p in sorted(root.iterdir(), key=lambda p: int(p.name))
+        if (p / "args").exists()  # 가짜가 아직 쓰는 중인 호출은 세지 않는다
     ]
 
 
