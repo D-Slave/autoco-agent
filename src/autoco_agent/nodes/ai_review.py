@@ -25,6 +25,7 @@ from autoco_agent.nodes.readonly import run_readonly
 from autoco_agent.runtime.claude import ModelRun
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.github import GitHub, GitHubError
+from autoco_agent.runtime.runners import RUNNER_TITLES, RunnerId
 
 SKILL = Path(__file__).parent / "skills" / "review" / "SKILL.md"
 SEVERITIES = ("blocker", "major", "minor")
@@ -58,10 +59,10 @@ RESULT_SCHEMA: dict[str, Any] = {
 class Params(BaseModel):
     model_config = ConfigDict(extra="forbid", title="AI 코드 리뷰")
 
-    runner: Literal["claude", "codex"] = Field(
+    runner: RunnerId = Field(
         default="claude",
         title="실행기",
-        json_schema_extra={"x-widget": "select", "x-enum-titles": ["Claude", "Codex"]},
+        json_schema_extra={"x-widget": "select", "x-enum-titles": [*RUNNER_TITLES]},
     )
     model: str = Field(default="", title="모델", description="비우면 CLI 기본 모델", pattern=MODEL_PATTERN)
     skills: list[SkillId] = Field(

@@ -28,9 +28,9 @@ from autoco_agent.core.skills import ID_PATTERN, MAX_SKILLS_PER_NODE, compose_sy
 from autoco_agent.nodes.change import FeedbackValue, feedback_prompt
 from autoco_agent.nodes.common import IssueValue, RepoValue, SpecValue, parse_input, tag
 from autoco_agent.nodes.readonly import run_readonly
-from autoco_agent.runtime.claude import ModelRun, run_claude
-from autoco_agent.runtime.codex import run_codex
+from autoco_agent.runtime.claude import ModelRun
 from autoco_agent.runtime.context import StepContext
+from autoco_agent.runtime.runners import RUNNER_TITLES, RunnerId, get_runner
 
 SKILL = Path(__file__).parent / "skills" / "design" / "SKILL.md"
 
@@ -71,11 +71,11 @@ LANGUAGE_LINES = {
 class ParamsV1(BaseModel):
     model_config = ConfigDict(extra="forbid", title="AI 설계")
 
-    runner: Literal["claude", "codex"] = Field(
+    runner: RunnerId = Field(
         default="claude",
         title="실행기",
         description="설계를 맡길 CLI(이 컴퓨터에 로그인된 것). Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있어 기본은 Claude",
-        json_schema_extra={"x-widget": "select", "x-enum-titles": ["Claude", "Codex"]},
+        json_schema_extra={"x-widget": "select", "x-enum-titles": [*RUNNER_TITLES]},
     )
     model: str = Field(
         default="",
@@ -96,7 +96,7 @@ class ParamsV1(BaseModel):
 class Params(BaseModel):
     model_config = ConfigDict(extra="forbid", title="AI 설계")
 
-    runner: Literal["claude", "codex"] = ParamsV1.model_fields["runner"]  # type: ignore[assignment]
+    runner: RunnerId = ParamsV1.model_fields["runner"]  # type: ignore[assignment]
     model: str = ParamsV1.model_fields["model"]  # type: ignore[assignment]
     skills: list[SkillId] = Field(
         default=[],
@@ -195,8 +195,7 @@ async def _execute(
     if sandboxed:
         result = await run_readonly(ctx, params.runner, prompt, RESULT_SCHEMA, system_prompt, params.model)
     else:
-        runner = run_codex if params.runner == "codex" else run_claude
-        result = await runner(ctx, prompt, RESULT_SCHEMA, system_prompt, params.model)
+        result = await get_runner(params.runner).run(ctx, prompt, RESULT_SCHEMA, system_prompt, params.model)
     return _to_result(result, params.runner)
 
 
