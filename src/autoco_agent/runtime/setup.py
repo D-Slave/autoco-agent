@@ -25,6 +25,7 @@ from autoco_agent.runtime.environment import ToolCheck, _run, install_hint
 from autoco_agent.runtime.github_api import GitHubApiError, repo_path, with_query
 from autoco_agent.runtime.notify.notifier import put_value
 from autoco_agent.runtime.poller import label_params
+from autoco_agent.runtime.runners import RUNNERS, RunnerSpec
 
 Status = Literal["ok", "action", "optional"]
 CHECKED_KEY = "setup.checkedRepos"
@@ -69,19 +70,31 @@ def _linux() -> bool:
     return sys.platform.startswith("linux")
 
 
-def claude_item(tool: dict[str, Any]) -> dict[str, Any]:
-    title = "Claude Code 설치·로그인"
+def runner_item(spec: RunnerSpec, tool: dict[str, Any]) -> dict[str, Any]:
+    """실행기 하나(설계 P3 6장). 준비되지 않았으면 action(다른 실행기가 준비됐는지는 `runner_items`가 본다)."""
+    title = f"{spec.title} 설치·로그인(실행기)"
     if not tool.get("installed"):
-        return _item(
-            "claude", "action", title, "claude CLI를 찾을 수 없습니다. Claude Code를 설치하세요", None
-        )
+        return _item(spec.id, "action", title, spec.hint_missing, None)
     if tool.get("outdated"):
-        return _item("claude", "action", title, tool.get("hint"), "claude update")
+        return _item(spec.id, "action", title, tool.get("hint"), spec.fix_update)
     if tool.get("loggedIn") is False:
-        return _item(
-            "claude", "action", title, "로그인돼 있지 않습니다. claude를 실행해 로그인하세요", "claude"
-        )
-    return _item("claude", "ok", title, tool.get("version"))
+        return _item(spec.id, "action", title, "로그인돼 있지 않습니다", spec.fix_login)
+    return _item(spec.id, "ok", title, tool.get("version"))
+
+
+def runner_items(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """실행기마다 한 줄. 실행기는 하나 이상 준비되면 되니, 하나라도 됐으면 나머지는 선택으로 보인다(설계 P3 2장)."""
+    items = [runner_item(spec, _tool(snapshot, spec.id)) for spec in RUNNERS.values()]
+    ready = [spec.title for spec, item in zip(RUNNERS.values(), items, strict=True) if item["status"] == "ok"]
+    if not ready:
+        return items
+    note = f"{'·'.join(ready)}를 쓸 수 있어 없어도 됩니다"
+    return [
+        item
+        if item["status"] == "ok"
+        else {**item, "status": "optional", "detail": f"{item['detail'] or ''} ({note})".strip()}
+        for item in items
+    ]
 
 
 def gh_item(tool: dict[str, Any], host: str | None) -> dict[str, Any]:
@@ -165,7 +178,7 @@ def setup_report(
     notifications: dict[str, Any],
 ) -> dict[str, Any]:
     items = [
-        claude_item(_tool(snapshot, "claude")),
+        *runner_items(snapshot),
         gh_item(_tool(snapshot, "gh"), settings.github_host),
         sandbox_item(snapshot.get("sandbox") or {}),
         git_item(_tool(snapshot, "git"), identity),

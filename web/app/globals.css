@@ -20,6 +20,7 @@
   --cat-ai: #1d7a8c;
   --cat-human: #c26a00;
   --cat-check: #5a7d1a;
+  --cat-runner: #b0306e;
   color-scheme: light;
 }
 
@@ -45,6 +46,7 @@
     --cat-ai: #4fb8cc;
     --cat-human: #f0a24a;
     --cat-check: #9fcc5a;
+    --cat-runner: #ec7fb5;
     color-scheme: dark;
   }
 }
@@ -499,6 +501,9 @@ textarea {
 .cat-human {
   border-left-color: var(--cat-human);
 }
+.cat-runner {
+  border-left-color: var(--cat-runner);
+}
 
 .canvas {
   background: var(--surface);
@@ -614,6 +619,9 @@ textarea {
 }
 .port-handle.port-pr {
   background: #1f7a3d !important;
+}
+.port-handle.port-runner {
+  background: var(--cat-runner) !important;
 }
 .port-row-in .port-handle {
   left: -0.55rem !important;
@@ -1208,4 +1216,27 @@ textarea {
 }
 .setup-checks li {
   margin: 0.25rem 0;
+}
+
+/* 실행기 노드(설계 P3 6장): 고른 실행기·모델과 환경 점검 상태 */
+.canvas-node-runner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.5rem;
+  margin: 0.2rem 0;
+}
+.runner-state-ok {
+  color: var(--ok);
+}
+.runner-state-login,
+.runner-state-outdated {
+  color: var(--warn);
+}
+.runner-state-missing {
+  color: var(--bad);
+}
+.runner-model {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
 }

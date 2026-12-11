@@ -41,7 +41,12 @@ def test_values_are_the_same_as_before() -> None:
     assert claude.readonly_in_box and not codex.readonly_in_box
     assert claude.usage_cost and not codex.usage_cost
     assert all(spec.readonly and spec.sandbox_write and spec.usage_tokens for spec in RUNNERS.values())
-    assert claude.required and not codex.required
+    assert (claude.fix_login, claude.fix_update, codex.fix_login, codex.fix_update) == (
+        "claude",
+        "claude update",
+        "codex login",
+        None,
+    )
 
 
 def test_too_old() -> None:
@@ -66,12 +71,15 @@ def test_environment_checks_come_from_registry(tmp_path: Path) -> None:
     tools = EnvironmentProbe(settings).tools()
     assert [t.name for t in tools] == ["claude", "codex", "gh", "git"]
     claude, codex = tools[0], tools[1]
-    assert (claude.command, claude.required, claude.login_args) == (
+    # 실행기는 하나 이상 준비되면 된다: 하나하나는 필수가 아니고 runner로 표시한다(설계 P3 2장)
+    assert (claude.command, claude.required, claude.runner, claude.login_args) == (
         "my-claude",
+        False,
         True,
         ["auth", "status", "--json"],
     )
-    assert (codex.command, codex.required, codex.login_args) == ("my-codex", False, ["login", "status"])
+    assert (codex.command, codex.required, codex.runner) == ("my-codex", False, True)
+    assert not any(t.runner for t in tools[2:]) and all(t.required for t in tools[2:])
     assert claude.pass_env == CLAUDE_PASS_ENV and codex.pass_env == ("CODEX_HOME",)
 
 

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
-import { ErrorBox, Notice, useNodeTypes, useSandboxUnavailable } from "@/components/common";
+import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavailable } from "@/components/common";
 import { FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
 import { RunStartDialog } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
@@ -13,6 +13,7 @@ import { useApi } from "@/components/SessionProvider";
 import { ApiError, errorText } from "@/lib/api";
 import {
   addNode,
+  convertToRunnerNodes,
   edgeKey,
   groupByCategory,
   indexIssues,
@@ -22,6 +23,7 @@ import {
   portTypeTitle,
   removeEdge,
   removeNode,
+  runnerUpgradeOf,
   setLoopMax,
   setParams,
   specOf,
@@ -30,9 +32,10 @@ import {
 } from "@/lib/graph";
 import { useLeaveGuard, useLoad } from "@/lib/hooks";
 import { setLeaveGuard } from "@/lib/leaveGuard";
+import { RUNNER_STATE_TEXT, runnerState, runnerSummary } from "@/lib/runners";
 import { skillIdsFrom } from "@/lib/skills";
 import { defaultsOf, parseFormSchema, stringListFrom, validateValues, valuesFrom } from "@/lib/schema";
-import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, Validation } from "@/lib/types";
+import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, ToolInfo, Validation } from "@/lib/types";
 
 const PERMISSION_TITLES: Record<string, string> = {
   READ_REPO: "레포 읽기",
@@ -110,10 +113,13 @@ function EditorBody({
   const [conflict, setConflict] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [showRun, setShowRun] = useState(false);
+  const [fitKey, setFitKey] = useState(0);
   const validateSeq = useRef(0);
 
   useLeaveGuard(dirty);
   const sandboxUnavailable = useSandboxUnavailable(graph.nodes.some((n) => specOf(index, n)?.sandboxed === true));
+  const tools = useEnvironmentTools(graph.nodes.some((n) => specOf(index, n)?.source === true));
+  const upgradable = graph.nodes.filter((n) => runnerUpgradeOf(index, n) !== undefined).length;
   const labelTrigger = saved.trigger === LABEL_TRIGGER;
 
   // 노드와 연결 중 하나만 골라 오른쪽에 속성을 보인다
@@ -246,8 +252,30 @@ function EditorBody({
   };
 
   const addByClick = (spec: NodeTypeSpec) => {
+    if (spec.source === true) {
+      // 실행기 노드는 AI 작업 노드 앞(위)에 놓이도록 흐름 아래 왼쪽에
+      const minX = graph.nodes.reduce((m, n) => Math.min(m, n.position.x), Infinity);
+      const maxY = graph.nodes.reduce((m, n) => Math.max(m, n.position.y), -200);
+      dropType(typeKey(spec.type, spec.typeVersion), { x: Number.isFinite(minX) ? minX : 0, y: maxY + 200 });
+      return;
+    }
     const maxX = graph.nodes.reduce((m, n) => Math.max(m, n.position.x), -260);
     dropType(typeKey(spec.type, spec.typeVersion), { x: maxX + 260, y: 0 });
+  };
+
+  const convertRunners = () => {
+    const result = convertToRunnerNodes(graph, index);
+    if (!result.ok) {
+      setBanner({ tone: "warn", text: result.reason });
+      return;
+    }
+    changeGraph(() => result.graph);
+    setSelected(null);
+    setFitKey((k) => k + 1);
+    setBanner({
+      tone: "ok",
+      text: `AI 작업 노드 ${result.converted}개를 새 버전으로 바꾸고 실행기 노드 ${result.added}개를 이었습니다. 확인하고 저장하세요.`,
+    });
   };
 
   const selectedNode = graph.nodes.find((n) => n.id === selected) ?? null;
@@ -321,6 +349,17 @@ function EditorBody({
           가져온 흐름입니다. 추가 지시·스킬은 모델 지시문이 되니 노드마다 읽어 보고 저장하세요. 저장하면 이 표시가 사라집니다.
         </Notice>
       )}
+      {upgradable > 0 && (
+        <div className="alert alert-info" data-testid="runner-upgrade">
+          <span>
+            옛 AI 작업 노드 {upgradable}개가 속성에서 실행기·모델을 고릅니다. 그대로도 돌지만, 실행기 노드로 바꾸면 실행기를 노드 하나에서 바꿀 수
+            있습니다.
+          </span>
+          <button type="button" className="btn btn-small" onClick={convertRunners}>
+            실행기 노드로 바꾸기
+          </button>
+        </div>
+      )}
       {labelTrigger && !saved.active && (
         <p className="muted small">라벨 트리거 흐름은 사람이 실행하지 않습니다. 저장한 뒤 켜 두면 라벨이 붙을 때 실행됩니다.</p>
       )}
@@ -350,6 +389,8 @@ function EditorBody({
           selectedEdge={selectedEdge}
           onSelectEdge={setSelectedEdge}
           sandboxUnavailable={sandboxUnavailable}
+          tools={tools}
+          fitKey={fitKey}
           issues={issues}
           onGraphChange={changeGraph}
           onReject={(reason) => setBanner({ tone: "warn", text: reason })}
@@ -363,6 +404,7 @@ function EditorBody({
               graph={graph}
               index={index}
               portTypes={portTypes}
+              tools={tools}
               issues={issues.byNode.get(selectedNode.id) ?? []}
               onChange={changeGraph}
               onRemove={() => {
@@ -445,6 +487,7 @@ function NodeProperties({
   graph,
   index,
   portTypes,
+  tools,
   issues,
   onChange,
   onRemove,
@@ -453,6 +496,7 @@ function NodeProperties({
   graph: Graph;
   index: NodeTypeIndex;
   portTypes: PortTypeInfo[];
+  tools: ToolInfo[] | undefined;
   issues: Issue[];
   onChange: (update: (g: Graph) => Graph) => void;
   onRemove: () => void;
@@ -471,6 +515,9 @@ function NodeProperties({
   const skillValues: Record<string, string[]> = {};
   for (const field of parsed?.skillFields ?? []) skillValues[field.name] = skillIdsFrom(node.params[field.name]);
   for (const field of parsed?.listFields ?? []) skillValues[field.name] = stringListFrom(node.params[field.name]);
+  // 실행기 노드: 고른 실행기가 이 컴퓨터에 준비됐는지(고를 수는 있되 경고, 설계 P3 3.1)
+  const runner = spec ? runnerSummary(spec, { ...node, params: { ...node.params, ...values } }) : null;
+  const state = runner ? runnerState(tools, runner.runner) : null;
 
   return (
     <section className="node-props" data-testid="node-properties">
@@ -521,6 +568,17 @@ function NodeProperties({
         />
       ) : (
         <p className="muted">이 노드의 속성 스키마를 읽지 못했습니다.</p>
+      )}
+      {runner && state && (
+        <p className={state === "ok" ? "ok-text small" : "warn-text small"} data-testid="runner-state">
+          {runner.title}: {RUNNER_STATE_TEXT[state]}
+          {state !== "ok" && (
+            <>
+              {" "}
+              — 이대로 실행하면 이 노드에서 멈춥니다. <GuardedLink href="/environment/">환경 점검</GuardedLink>에서 고치는 방법을 보세요.
+            </>
+          )}
+        </p>
       )}
       {parsed?.skillFields.map((field) => (
         <SkillPickerField

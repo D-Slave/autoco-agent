@@ -150,6 +150,7 @@ def test_environment_endpoint_shape(api: TestClient) -> None:
     assert set(body["tools"][0]) == {
         "name",
         "required",
+        "runner",
         "installed",
         "version",
         "loggedIn",
@@ -157,5 +158,11 @@ def test_environment_endpoint_shape(api: TestClient) -> None:
         "hint",
         "scopes",
     }
+    assert [(t["runner"], t["required"]) for t in body["tools"]] == [
+        (True, False),
+        (True, False),
+        (False, True),
+        (False, True),
+    ]
     assert body["app"]["port"] == 7357
     assert body["app"]["install"] == "git"

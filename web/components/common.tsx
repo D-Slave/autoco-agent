@@ -6,7 +6,7 @@ import { errorText } from "@/lib/api";
 import { statusLabel, toneOf } from "@/lib/format";
 import { indexNodeTypes, type NodeTypeIndex } from "@/lib/graph";
 import { useLoad } from "@/lib/hooks";
-import type { EnvironmentInfo, NodeTypesResponse } from "@/lib/types";
+import type { EnvironmentInfo, NodeTypesResponse, ToolInfo } from "@/lib/types";
 
 export function StatusBadge({ status }: { status: string }) {
   return (
@@ -54,6 +54,13 @@ export function useNodeTypes() {
     cachedNodeTypes = { response, index: indexNodeTypes(response.nodeTypes) };
     return cachedNodeTypes;
   });
+}
+
+/** 환경 점검의 도구 목록(실행기 노드의 설치·로그인 표시용). `needed`일 때만 묻는다. 모르면 undefined. */
+export function useEnvironmentTools(needed: boolean): ToolInfo[] | undefined {
+  const api = useApi();
+  const env = useLoad<EnvironmentInfo>(needed ? "environment" : null, () => api.get<EnvironmentInfo>("/api/environment"));
+  return needed ? env.data?.tools : undefined;
 }
 
 /** 샌드박스를 못 쓰는지(환경 점검). `needed`일 때만 묻는다. 모르면(불러오는 중·오류·옛 서버) false. */

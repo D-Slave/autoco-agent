@@ -1,7 +1,11 @@
 "use client";
 
-import { coerceInput, enumOptions, widgetOf, type ParsedSchema } from "@/lib/schema";
-import type { FieldSchema, FieldValue, FormValues } from "@/lib/types";
+import { useState } from "react";
+import { coerceInput, enumOptions, modelsFor, widgetOf, withFieldValue, type ParsedSchema } from "@/lib/schema";
+import type { FieldSchema, FieldValue, FormValues, ModelChoice } from "@/lib/types";
+
+/** 모델 고르기의 "직접 입력" 값. 모델 이름 모양(`MODEL_PATTERN`)에 없는 글자라 실제 이름과 겹치지 않는다. */
+const CUSTOM_MODEL = "*custom";
 
 /**
  * 속성 스키마(계약 2.1)로 그린 입력 칸. 값·오류 표시는 부모가 들고 있다.
@@ -25,12 +29,7 @@ export function SchemaForm({
   const { schema, unsupported } = parsed;
   const names = Object.keys(schema.properties);
 
-  const update = (name: string, value: FieldValue | undefined) => {
-    const next: FormValues = { ...values };
-    if (value === undefined) delete next[name];
-    else next[name] = value;
-    onChange(next);
-  };
+  const update = (name: string, value: FieldValue | undefined) => onChange(withFieldValue(schema, values, name, value));
 
   if (names.length === 0 && unsupported.length === 0) {
     return <p className="muted">설정할 속성이 없습니다.</p>;
@@ -46,6 +45,8 @@ export function SchemaForm({
           field={schema.properties[name]}
           required={schema.required.includes(name)}
           value={values[name]}
+          models={modelsFor(schema.properties[name], values)}
+          runner={String(values[schema.properties[name]["x-runner-field"] ?? ""] ?? "")}
           error={errors[name]}
           disabled={disabled}
           onChange={(value) => update(name, value)}
@@ -66,6 +67,8 @@ function SchemaField({
   field,
   required,
   value,
+  models,
+  runner,
   error,
   disabled,
   onChange,
@@ -75,6 +78,9 @@ function SchemaField({
   field: FieldSchema;
   required: boolean;
   value: FieldValue | undefined;
+  /** 모델 칸(`runner-model`)만: 고른 실행기와 그 알려진 모델 */
+  models: ModelChoice[];
+  runner: string;
   error: string | undefined;
   disabled: boolean;
   onChange: (value: FieldValue | undefined) => void;
@@ -119,6 +125,20 @@ function SchemaField({
       );
       break;
     }
+    case "runner-model":
+      // 실행기를 바꾸면 직접 입력 상태도 처음부터(모델 칸은 withFieldValue가 비운다)
+      control = (
+        <RunnerModelControl
+          key={runner}
+          common={common}
+          field={field}
+          label={label}
+          models={models}
+          value={typeof value === "string" ? value : ""}
+          onChange={onChange}
+        />
+      );
+      break;
     case "textarea":
       control = (
         <textarea
@@ -186,6 +206,63 @@ function SchemaField({
         <p id={`${id}-error`} className="field-error">
           {error}
         </p>
+      )}
+    </div>
+  );
+}
+
+/** 실행기 노드의 모델: 고른 실행기의 알려진 모델 + 직접 입력(설계 P3 3.1). 비우면 CLI 기본 모델. */
+function RunnerModelControl({
+  common,
+  field,
+  label,
+  models,
+  value,
+  onChange,
+}: {
+  common: { id: string; name: string; disabled: boolean; "aria-invalid": true | undefined; "aria-describedby": string | undefined };
+  field: FieldSchema;
+  label: string;
+  models: ModelChoice[];
+  value: string;
+  onChange: (value: FieldValue | undefined) => void;
+}) {
+  const [custom, setCustom] = useState(value !== "" && !models.some((m) => m.id === value));
+  return (
+    <div className="runner-model">
+      <select
+        {...common}
+        value={custom ? CUSTOM_MODEL : value}
+        onChange={(e) => {
+          if (e.target.value === CUSTOM_MODEL) {
+            setCustom(true);
+            return;
+          }
+          setCustom(false);
+          onChange(e.target.value);
+        }}
+      >
+        <option value="">CLI 기본 모델</option>
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.title}
+          </option>
+        ))}
+        <option value={CUSTOM_MODEL}>직접 입력…</option>
+      </select>
+      {custom && (
+        <input
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={`${label} 이름`}
+          disabled={common.disabled}
+          aria-invalid={common["aria-invalid"]}
+          maxLength={field.maxLength}
+          placeholder="모델 이름"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
       )}
     </div>
   );

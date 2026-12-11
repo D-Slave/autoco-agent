@@ -34,7 +34,8 @@ import {
   type IssueIndex,
   type NodeTypeIndex,
 } from "@/lib/graph";
-import type { Graph, GraphEdge, GraphNode, LoopUse, NodeTypeSpec, PortSpec, PortTypeInfo, StepStatus } from "@/lib/types";
+import { RUNNER_STATE_TEXT, runnerState, runnerSummary } from "@/lib/runners";
+import type { Graph, GraphEdge, GraphNode, LoopUse, NodeTypeSpec, PortSpec, PortTypeInfo, StepStatus, ToolInfo } from "@/lib/types";
 
 /** 팔레트에서 끌어 오는 항목의 dataTransfer 종류(값은 노드 종류 키 `type@version`). */
 export const PALETTE_MIME = "application/x-autoco-agent-node";
@@ -47,6 +48,8 @@ interface CanvasNodeData extends Record<string, unknown> {
   issueCount: number;
   iteration: number;
   sandboxWarning: boolean;
+  /** 실행기 노드: 고른 실행기·모델과 환경 점검 상태(모르면 null) */
+  runner: { title: string; model: string; state: ReturnType<typeof runnerState> } | null;
 }
 
 type CanvasNode = Node<CanvasNodeData, "step">;
@@ -80,7 +83,7 @@ function PortRow({ port, side, portTypes }: { port: PortSpec; side: "in" | "out"
 
 /** 노드 하나. 내용은 텍스트뿐이다(이름·속성은 HTML로 그리지 않는다). */
 function StepNodeView({ id, data, selected }: NodeProps<CanvasNode>) {
-  const { node, spec, status, issueCount, portTypes, iteration, sandboxWarning } = data;
+  const { node, spec, status, issueCount, portTypes, iteration, sandboxWarning, runner } = data;
   // React Flow는 노드 크기를 우리가 넘긴 노드 객체(`measured`)에서만 가져온다. 잰 직후 크기를 저장하기 전의 노드 목록이
   // 적용되면 크기와 연결점 위치(handleBounds)가 지워지고, 화면 크기가 그대로라 다시 재지 않아 노드가 숨거나 연결선이
   // 하나도 그려지지 않는다(Linux CI에서 가끔). 크기나 연결점이 비면 다시 재게 한다. 포트가 바뀔 때도 다시 잰다
@@ -109,6 +112,18 @@ function StepNodeView({ id, data, selected }: NodeProps<CanvasNode>) {
         {node.id}
         {iteration > 0 && <span className="iteration-tag">회차 {iteration + 1}</span>}
       </div>
+      {runner && (
+        <div className="canvas-node-runner small" data-testid="runner-summary">
+          <span>
+            {runner.title} · {runner.model}
+          </span>
+          {runner.state && (
+            <span className={`runner-state runner-state-${runner.state}`} data-runner-state={runner.state}>
+              {RUNNER_STATE_TEXT[runner.state]}
+            </span>
+          )}
+        </div>
+      )}
       {!spec && <div className="field-error small">알 수 없는 노드 종류</div>}
       {sandboxWarning && <div className="warn-text small">샌드박스를 쓸 수 없어 시작하지 않습니다</div>}
       {issueCount > 0 && <div className="field-error small">문제 {issueCount}개</div>}
@@ -129,6 +144,11 @@ function StepNodeView({ id, data, selected }: NodeProps<CanvasNode>) {
 }
 
 const NODE_TYPES = { step: StepNodeView };
+
+function canvasRunner(spec: NodeTypeSpec | undefined, node: GraphNode, tools: ToolInfo[] | undefined): CanvasNodeData["runner"] {
+  const summary = spec ? runnerSummary(spec, node) : null;
+  return summary ? { title: summary.title, model: summary.model, state: runnerState(tools, summary.runner) } : null;
+}
 
 /** 연결 글: 갈래 포트에서 나가면 그 갈래 이름, 되돌림이면 ↺와 상한(실행 상세는 쓴 횟수/상한). */
 export function edgeLabel(edge: GraphEdge, graph: Graph, index: NodeTypeIndex, use?: LoopUse): string {
@@ -154,6 +174,8 @@ export interface FlowCanvasProps {
   loops?: LoopUse[];
   /** 환경 점검의 샌드박스를 못 쓸 때 샌드박스 노드에 경고를 단다 */
   sandboxUnavailable?: boolean;
+  /** 환경 점검의 도구 목록: 실행기 노드에 설치·로그인 상태를 단다 */
+  tools?: ToolInfo[];
   /** 고른 연결(edgeKey). 주면 부모가 들고 있다 */
   selectedEdge?: string | null;
   onSelectEdge?: (key: string | null) => void;
@@ -162,6 +184,8 @@ export interface FlowCanvasProps {
   onReject?: (reason: string) => void;
   onDropType?: (typeKey: string, position: { x: number; y: number }) => void;
   height?: string;
+  /** 바뀌면 흐름 전체가 보이게 다시 맞춘다(실행기 노드로 바꾸기처럼 노드가 한꺼번에 늘 때) */
+  fitKey?: number;
 }
 
 function CanvasInner({
@@ -175,14 +199,22 @@ function CanvasInner({
   iterationByNode,
   loops,
   sandboxUnavailable,
+  tools,
   selectedEdge: controlledEdge,
   onSelectEdge,
   issues,
   onGraphChange,
   onReject,
   onDropType,
+  fitKey,
 }: FlowCanvasProps) {
   const flow = useReactFlow<CanvasNode, Edge>();
+  useEffect(() => {
+    if (!fitKey) return;
+    // 새 노드를 재고 나서 맞춘다
+    const timer = window.setTimeout(() => void flow.fitView({ padding: 0.2 }), 50);
+    return () => window.clearTimeout(timer);
+  }, [fitKey, flow]);
   const [ownEdge, setOwnEdge] = useState<string | null>(null);
   // 노드는 늘 새 객체로 넘긴다(제어 모드). 잰 크기를 들고 있다가 함께 넘기지 않으면, 실행 상태가 바뀌어 다시 그릴 때
   // React Flow가 크기를 잃고 노드를 숨긴 채 둔다(visibility: hidden)
@@ -197,6 +229,7 @@ function CanvasInner({
     data: {
       node,
       spec: specOf(index, node),
+      runner: canvasRunner(specOf(index, node), node, tools),
       portTypes,
       status: statusByNode?.[node.id],
       issueCount: issues?.byNode.get(node.id)?.length ?? 0,

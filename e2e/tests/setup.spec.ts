@@ -1,4 +1,4 @@
-// 시작하기(P2 설계 4장): 첫 화면의 띠 → 시작하기 화면(순서대로 여섯 칸) → 레포 미리 점검(가짜 gh의 API 응답) → 완료로 바뀜.
+// 시작하기(P2 설계 4장): 첫 화면의 띠 → 시작하기 화면(순서대로 일곱 칸, 실행기마다 한 칸: P3) → 레포 미리 점검(가짜 gh의 API 응답) → 완료로 바뀜.
 import { expect, test } from "@playwright/test";
 import { fakeGhCalls, openWithKey } from "./helpers";
 
@@ -14,9 +14,11 @@ test("시작하기 띠에서 시작하기 화면을 열고 레포를 미리 점�
 
   const list = page.getByTestId("setup-list");
   const cards = list.locator(":scope > li");
-  await expect(cards).toHaveCount(6);
+  await expect(cards).toHaveCount(7);
   await expect(cards.nth(0)).toHaveAttribute("data-key", "claude");
-  await expect(cards.nth(5)).toHaveAttribute("data-key", "notifications");
+  await expect(cards.nth(1)).toHaveAttribute("data-key", "codex");
+  await expect(cards.nth(1)).toContainText("Codex 설치·로그인(실행기)");
+  await expect(cards.nth(6)).toHaveAttribute("data-key", "notifications");
   await expect(list.locator('[data-key="gh"]')).toHaveAttribute("data-status", "ok");
   const repoCard = list.locator('[data-key="repoCheck"]');
   await expect(repoCard).toHaveAttribute("data-status", "action");
