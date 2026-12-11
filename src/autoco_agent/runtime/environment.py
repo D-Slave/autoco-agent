@@ -20,8 +20,9 @@ from typing import Any
 
 from autoco_agent import __version__, install_kind
 from autoco_agent.config import Settings
-from autoco_agent.runtime.claude import MIN_CLAUDE_VERSION, claude_too_old, parse_version, version_text
+from autoco_agent.runtime.claude import parse_version
 from autoco_agent.runtime.process import ProcessStartError, child_env, run_process
+from autoco_agent.runtime.runners import RUNNERS, RunnerSpec
 from autoco_agent.runtime.sandbox import SandboxStatus, current_status
 
 PROBE_TIMEOUT = 10.0
@@ -29,10 +30,6 @@ CACHE_SECONDS = 30.0
 SIZE_LIMIT_FILES = 200_000
 _SCOPES = re.compile(r"Token scopes:\s*(.*)")
 _QUOTED = re.compile(r"'([^']{1,100})'")
-CLAUDE_OUTDATED_HINT = (
-    f"Claude Code가 너무 오래됐습니다({version_text(MIN_CLAUDE_VERSION)} 이상 필요: 읽기 전용 실행 옵션 --restricted). "
-    "터미널에서 `claude update`를 실행하세요"
-)
 
 
 @dataclass(frozen=True)
@@ -135,25 +132,10 @@ class EnvironmentProbe:
 
     def tools(self) -> list[ToolCheck]:
         s = self.settings
+        # 실행기는 등록부에서(설계 P3 2장), 그 뒤에 gh·git
+        runners = [_runner_check(spec, s) for spec in RUNNERS.values()]
         return [
-            ToolCheck(
-                "claude",
-                s.claude_command,
-                True,
-                ["auth", "status", "--json"],
-                "Claude Code(claude CLI)를 설치하고 터미널에서 로그인하세요",
-                "터미널에서 claude를 실행해 로그인하세요",
-                ("CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"),
-            ),
-            ToolCheck(
-                "codex",
-                s.codex_command,
-                False,
-                ["login", "status"],
-                "Codex를 쓰려면 설치하고 터미널에서 `codex login`을 실행하세요",
-                "터미널에서 `codex login`을 실행하세요",
-                ("CODEX_HOME",),
-            ),
+            *runners,
             ToolCheck(
                 "gh",
                 s.gh_command,
@@ -206,11 +188,12 @@ class EnvironmentProbe:
         if code == 127:
             return self._tool_json(tool, False, None, None, None, tool.hint_missing)
         version = output.strip().splitlines()[0][:100] if code == 0 and output.strip() else None
-        outdated = claude_too_old(parse_version(version or "")) if tool.name == "claude" else None
+        runner = RUNNERS.get(tool.name)
+        outdated = runner.too_old(parse_version(version or "")) if runner is not None else None
         logged_in, scopes = await self._logged_in(tool)
         hint = tool.hint_logged_out if logged_in is False else None
-        if outdated:
-            hint = CLAUDE_OUTDATED_HINT
+        if outdated and runner is not None and runner.hint_outdated:
+            hint = runner.hint_outdated
         return self._tool_json(tool, True, version, logged_in, outdated, hint, scopes)
 
     async def _logged_in(self, tool: ToolCheck) -> tuple[bool | None, list[str] | None]:
@@ -260,6 +243,18 @@ class EnvironmentProbe:
                 except OSError:
                     continue
         return total
+
+
+def _runner_check(spec: RunnerSpec, settings: Settings) -> ToolCheck:
+    return ToolCheck(
+        spec.id,
+        spec.command(settings),
+        spec.required,
+        list(spec.login_args),
+        spec.hint_missing,
+        spec.hint_logged_out,
+        spec.probe_env,
+    )
 
 
 def _sandbox_json(status: SandboxStatus) -> dict[str, Any]:

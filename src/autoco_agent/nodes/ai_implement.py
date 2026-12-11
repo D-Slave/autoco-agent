@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,10 +34,10 @@ from autoco_agent.nodes.change import (
     sensitive_paths,
 )
 from autoco_agent.nodes.common import ApprovalValue, RepoValue, SpecValue, github_failure, parse_input, tag
-from autoco_agent.runtime.claude import CLAUDE_HOSTS, WRITE_TOOLS, ModelRun, run_claude
-from autoco_agent.runtime.codex import CODEX_HOSTS, run_codex
+from autoco_agent.runtime.claude import ModelRun
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.github import GitHub, GitHubError
+from autoco_agent.runtime.runners import RUNNER_TITLES, RunnerId, get_runner
 from autoco_agent.runtime.sandbox import current_status, sandbox_session
 
 SKILL = Path(__file__).parent / "skills" / "implement" / "SKILL.md"
@@ -57,11 +57,11 @@ RESULT_SCHEMA: dict[str, Any] = {
 class Params(BaseModel):
     model_config = ConfigDict(extra="forbid", title="AI 구현")
 
-    runner: Literal["claude", "codex"] = Field(
+    runner: RunnerId = Field(
         default="claude",
         title="실행기",
         description="구현을 맡길 CLI(이 컴퓨터에 로그인된 것). 샌드박스 안에서 돈다",
-        json_schema_extra={"x-widget": "select", "x-enum-titles": ["Claude", "Codex"]},
+        json_schema_extra={"x-widget": "select", "x-enum-titles": [*RUNNER_TITLES]},
     )
     model: str = Field(default="", title="모델", description="비우면 CLI 기본 모델", pattern=MODEL_PATTERN)
     skills: list[SkillId] = Field(
@@ -164,28 +164,26 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
 
 
 async def _run_model(ctx: StepContext, params: Params, prompt: str, system: Path) -> ModelRun:
-    hosts = CODEX_HOSTS if params.runner == "codex" else CLAUDE_HOSTS
+    spec = get_runner(params.runner)
     async with sandbox_session(
         work_dir=ctx.work_dir,
         step_tmp=ctx.work_dir / "steps" / ctx.step_id,
         home=Path.home(),
         data_dir=ctx.settings.data_dir,
-        allowed_hosts=hosts,
+        allowed_hosts=spec.hosts,
         on_event=lambda kind, host: (
             ctx.log("worker", f"네트워크 {kind}: {host}") if kind != "connected" else None
         ),
         deny_write=(ctx.work_dir / "repo" / ".git", ctx.work_dir / "prompts"),
         extra_write=ctx.settings.sandbox_extra_write,
     ) as box:
-        if params.runner == "codex":
-            return await run_codex(ctx, prompt, RESULT_SCHEMA, system, params.model, write=True, sandbox=box)
-        return await run_claude(
+        return await spec.run(
             ctx,
             prompt,
             RESULT_SCHEMA,
             system,
             params.model,
-            tools=WRITE_TOOLS,
+            write=True,
             sandbox=box,
             max_turns=params.maxTurns,
         )
