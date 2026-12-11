@@ -42,6 +42,8 @@ class ToolCheck:
     hint_logged_out: str | None
     pass_env: tuple[str, ...] = ()
     fixed_env: tuple[tuple[str, str], ...] = ()
+    # 실행기(등록부). 실행기는 하나 이상 준비되면 되므로 하나하나는 필수가 아니다(설계 P3 2장)
+    runner: bool = False
 
 
 async def _run(command: str, args: list[str], settings: Settings, tool: ToolCheck) -> tuple[int, str]:
@@ -226,6 +228,7 @@ class EnvironmentProbe:
         return {
             "name": tool.name,
             "required": tool.required,
+            "runner": tool.runner,
             "installed": installed,
             "version": version,
             "loggedIn": logged_in,
@@ -253,11 +256,12 @@ def _runner_check(spec: RunnerSpec, settings: Settings) -> ToolCheck:
     return ToolCheck(
         spec.id,
         spec.command(settings),
-        spec.required,
+        False,
         list(spec.login_args),
         spec.hint_missing,
         spec.hint_logged_out,
         spec.probe_env,
+        runner=True,
     )
 
 

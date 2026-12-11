@@ -80,8 +80,9 @@ class RunnerSpec:
     # 환경 점검(버전·로그인)에 넘길 환경변수
     probe_env: tuple[str, ...]
     login_args: tuple[str, ...]
-    # 환경 점검에서 꼭 있어야 하는 도구로 보이는가
-    required: bool
+    # 시작하기 화면에 보일 고치는 명령: 로그인, 버전이 낮을 때(설계 P3 6장). 실행기는 하나 이상 준비되면 된다(2장)
+    fix_login: str
+    fix_update: str | None
     hint_missing: str
     hint_logged_out: str
     hint_outdated: str | None
@@ -147,7 +148,8 @@ CLAUDE = RunnerSpec(
     hosts=CLAUDE_HOSTS,
     probe_env=CLAUDE_PASS_ENV,
     login_args=("auth", "status", "--json"),
-    required=True,
+    fix_login="claude",
+    fix_update="claude update",
     hint_missing="Claude Code(claude CLI)를 설치하고 터미널에서 로그인하세요",
     hint_logged_out="터미널에서 claude를 실행해 로그인하세요",
     hint_outdated=(
@@ -177,7 +179,8 @@ CODEX = RunnerSpec(
     hosts=CODEX_HOSTS,
     probe_env=("CODEX_HOME",),
     login_args=("login", "status"),
-    required=False,
+    fix_login="codex login",
+    fix_update=None,
     hint_missing="Codex를 쓰려면 설치하고 터미널에서 `codex login`을 실행하세요",
     hint_logged_out="터미널에서 `codex login`을 실행하세요",
     hint_outdated=None,

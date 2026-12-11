@@ -103,9 +103,13 @@ export function checkConnection(
   return { ok: true, edge };
 }
 
-/** 노드 종류에서 새 id를 만든다(`ai.design` → `design`, 겹치면 `design-2`). */
-export function nextNodeId(graph: Graph, type: string): string {
-  const last = type.split(".").pop() ?? "node";
+/**
+ * 노드 종류에서 새 id를 만든다(`ai.design` → `design`, 겹치면 `design-2`).
+ * 실행기 노드처럼 입력 없이 도는 노드는 앞 이름을 쓴다(`runner.select` → `runner`).
+ */
+export function nextNodeId(graph: Graph, type: string, source = false): string {
+  const parts = type.split(".");
+  const last = (source ? parts[0] : parts.pop()) ?? "node";
   const base = last.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 56) || "node";
   const used = new Set(graph.nodes.map((n) => n.id));
   if (!used.has(base)) return base;
@@ -128,7 +132,7 @@ export function addNode(
     return { ok: false, reason: "시작(트리거) 노드는 흐름에 하나만 둘 수 있습니다" };
   }
   const parsed = parseFormSchema(spec.paramsSchema);
-  const id = nextNodeId(graph, spec.type);
+  const id = nextNodeId(graph, spec.type, spec.source === true);
   const node: GraphNode = {
     id,
     type: spec.type,
@@ -194,12 +198,13 @@ export function indexIssues(issues: Issue[]): IssueIndex {
   return { byNode, byEdge, general };
 }
 
-/** 팔레트 묶음 순서(계약 2장). 모르는 묶음은 뒤에. */
-export const CATEGORY_ORDER = ["trigger", "github", "ai", "check", "human"];
+/** 팔레트 묶음 순서(계약 2장, 실행기는 맨 위: 설계 P3 6장). 모르는 묶음은 뒤에. */
+export const CATEGORY_ORDER = ["runner", "trigger", "github", "ai", "check", "human"];
 export const CATEGORY_TITLES: Record<string, string> = {
+  runner: "실행기",
   trigger: "시작",
   github: "GitHub",
-  ai: "AI",
+  ai: "AI 작업",
   check: "검사",
   human: "사람",
 };
@@ -217,6 +222,95 @@ export function groupByCategory(types: NodeTypeSpec[]): { category: string; titl
   return [...groups.entries()]
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
     .map(([category, list]) => ({ category, title: CATEGORY_TITLES[category] ?? category, types: list }));
+}
+
+/** 실행기 노드 종류(입력 없이 돌고 실행기를 내는 노드, 옛 버전 아님). */
+export function runnerNodeSpec(index: NodeTypeIndex): NodeTypeSpec | undefined {
+  let best: NodeTypeSpec | undefined;
+  for (const spec of index.values()) {
+    if (spec.source !== true || spec.deprecated === true || !spec.outputs.some((p) => p.type === "runner")) continue;
+    if (!best || spec.typeVersion > best.typeVersion) best = spec;
+  }
+  return best;
+}
+
+/**
+ * 옛 AI 작업 노드(속성에 실행기가 있고 실행기 입력이 없음)면, 실행기 입력을 받는 가장 새 버전(설계 P3 5장). 아니면 undefined.
+ */
+export function runnerUpgradeOf(index: NodeTypeIndex, node: GraphNode): NodeTypeSpec | undefined {
+  const spec = specOf(index, node);
+  if (!spec || spec.inputs.some((p) => p.type === "runner")) return undefined;
+  if (!parseFormSchema(spec.paramsSchema)?.schema.properties.runner) return undefined;
+  let best: NodeTypeSpec | undefined;
+  for (const candidate of index.values()) {
+    if (candidate.type !== node.type || candidate.deprecated === true || candidate.typeVersion <= node.typeVersion) continue;
+    if (!candidate.inputs.some((p) => p.type === "runner")) continue;
+    if (!best || candidate.typeVersion > best.typeVersion) best = candidate;
+  }
+  return best;
+}
+
+export type ConvertResult = { ok: true; graph: Graph; converted: number; added: number } | { ok: false; reason: string };
+
+/**
+ * "실행기 노드로 바꾸기"(설계 P3 5장): 옛 AI 작업 노드마다 실행기·모델 조합의 실행기 노드를 잇고(조합이 같으면 하나를 같이 쓴다,
+ * 같은 조합의 실행기 노드가 이미 있으면 그것을), 노드를 새 버전으로 올린다. 새 버전에 없는 속성(실행기·모델)은 뺀다.
+ * 저장은 사용자가 한다.
+ */
+export function convertToRunnerNodes(graph: Graph, index: NodeTypeIndex): ConvertResult {
+  const runnerSpec = runnerNodeSpec(index);
+  const output = runnerSpec?.outputs.find((p) => p.type === "runner");
+  if (!runnerSpec || !output) return { ok: false, reason: "이 서버에는 실행기 노드가 없습니다" };
+  const targets = graph.nodes.flatMap((node) => {
+    const target = runnerUpgradeOf(index, node);
+    return target ? [{ node, target }] : [];
+  });
+  if (targets.length === 0) return { ok: false, reason: "바꿀 옛 AI 작업 노드가 없습니다" };
+
+  const comboKey = (runner: unknown, model: unknown) => `${String(runner)}\u0000${typeof model === "string" ? model : ""}`;
+  const runnerIds = new Map<string, string>();
+  for (const node of graph.nodes) {
+    if (node.type === runnerSpec.type && node.typeVersion === runnerSpec.typeVersion) {
+      const key = comboKey(node.params.runner, node.params.model);
+      if (!runnerIds.has(key)) runnerIds.set(key, node.id);
+    }
+  }
+  const next: Graph = { nodes: [...graph.nodes], edges: [...graph.edges] };
+  let added = 0;
+  for (const { node, target } of targets) {
+    const oldParsed = parseFormSchema(specOf(index, node)?.paramsSchema);
+    const old = { ...(oldParsed ? defaultsOf(oldParsed.schema) : {}), ...node.params };
+    const runner = typeof old.runner === "string" ? old.runner : "";
+    const model = typeof old.model === "string" ? old.model : "";
+    const key = comboKey(runner, model);
+    let runnerId = runnerIds.get(key);
+    if (runnerId === undefined) {
+      if (next.nodes.length >= RULE_NODE_LIMIT) return { ok: false, reason: `노드는 ${RULE_NODE_LIMIT}개까지라 실행기 노드를 더할 수 없습니다` };
+      runnerId = nextNodeId(next, runnerSpec.type, true);
+      next.nodes.push({
+        id: runnerId,
+        type: runnerSpec.type,
+        typeVersion: runnerSpec.typeVersion,
+        params: { runner, model },
+        position: { x: node.position.x, y: node.position.y + 220 },
+      });
+      runnerIds.set(key, runnerId);
+      added += 1;
+    }
+    const parsed = parseFormSchema(target.paramsSchema);
+    const keep = new Set([
+      ...Object.keys(parsed?.schema.properties ?? {}),
+      ...(parsed?.skillFields ?? []).map((f) => f.name),
+      ...(parsed?.listFields ?? []).map((f) => f.name),
+    ]);
+    const params = Object.fromEntries(Object.entries(node.params).filter(([name]) => keep.has(name)));
+    next.nodes = next.nodes.map((n) => (n.id === node.id ? { ...n, typeVersion: target.typeVersion, params } : n));
+    const input = target.inputs.find((p) => p.type === "runner");
+    if (input && !next.edges.some((e) => e.to.node === node.id && e.to.port === input.name)) {
+      next.edges.push({ from: { node: runnerId, port: output.name }, to: { node: node.id, port: input.name } });
+    }
+  }
+  return { ok: true, graph: next, converted: targets.length, added };
 }
 
 /** 처음 실행 때 서버가 넣는 예제 흐름과 같은 모양(지웠을 때 다시 만들기용). */

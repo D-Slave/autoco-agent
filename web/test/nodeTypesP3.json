@@ -1,0 +1,1287 @@
+{
+ "portTypes": [
+  {
+   "type": "repo",
+   "title": "레포"
+  },
+  {
+   "type": "issue",
+   "title": "이슈"
+  },
+  {
+   "type": "spec",
+   "title": "설계"
+  },
+  {
+   "type": "approval",
+   "title": "승인"
+  },
+  {
+   "type": "pr",
+   "title": "PR"
+  },
+  {
+   "type": "flow",
+   "title": "순서"
+  },
+  {
+   "type": "change",
+   "title": "변경"
+  },
+  {
+   "type": "feedback",
+   "title": "되돌림"
+  },
+  {
+   "type": "runner",
+   "title": "실행기"
+  }
+ ],
+ "nodeTypes": [
+  {
+   "type": "ai.design",
+   "typeVersion": 1,
+   "title": "AI 설계",
+   "description": "이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 설계",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "description": "설계를 맡길 CLI(이 컴퓨터에 로그인된 것). Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있어 기본은 Claude",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string"
+     },
+     "extraInstructions": {
+      "default": "",
+      "description": "흐름 작성자의 추가 지시(설계 범위·문서 언어 등)",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": null,
+   "deprecated": true,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "ai.design",
+   "typeVersion": 2,
+   "title": "AI 설계",
+   "description": "이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 설계",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "description": "설계를 맡길 CLI(이 컴퓨터에 로그인된 것). Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있어 기본은 Claude",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string"
+     },
+     "skills": {
+      "default": [],
+      "description": "내장 기본 설계 뒤에 붙일 스킬(순서대로, 최대 8개). 외부 스킬은 모델 지시문이 된다",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "design",
+      "x-widget": "skill-picker"
+     },
+     "language": {
+      "default": "auto",
+      "description": "추가 지시 앞에 붙는 한 줄",
+      "enum": [
+       "auto",
+       "ko",
+       "en"
+      ],
+      "title": "문서 언어",
+      "type": "string",
+      "x-enum-titles": [
+       "자동",
+       "한국어",
+       "영어"
+      ],
+      "x-widget": "select"
+     },
+     "extraInstructions": {
+      "default": "",
+      "description": "흐름 작성자의 추가 지시(설계 범위·문서 언어 등)",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "design",
+   "deprecated": true,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "ai.design",
+   "typeVersion": 3,
+   "title": "AI 설계",
+   "description": "이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다(지적을 받으면 반영해 다시)",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "feedback",
+     "type": "feedback",
+     "title": "되돌림",
+     "required": false,
+     "branch": false,
+     "loopTarget": true
+    }
+   ],
+   "outputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 설계",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "description": "설계를 맡길 CLI(이 컴퓨터에 로그인된 것). Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있어 기본은 Claude",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string"
+     },
+     "skills": {
+      "default": [],
+      "description": "내장 기본 설계 뒤에 붙일 스킬(순서대로, 최대 8개). 외부 스킬은 모델 지시문이 된다",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "design",
+      "x-widget": "skill-picker"
+     },
+     "language": {
+      "default": "auto",
+      "description": "추가 지시 앞에 붙는 한 줄",
+      "enum": [
+       "auto",
+       "ko",
+       "en"
+      ],
+      "title": "문서 언어",
+      "type": "string",
+      "x-enum-titles": [
+       "자동",
+       "한국어",
+       "영어"
+      ],
+      "x-widget": "select"
+     },
+     "extraInstructions": {
+      "default": "",
+      "description": "흐름 작성자의 추가 지시(설계 범위·문서 언어 등)",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "design",
+   "deprecated": true,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "ai.design",
+   "typeVersion": 4,
+   "title": "AI 설계",
+   "description": "이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다(지적을 받으면 반영해 다시)",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "runner",
+     "type": "runner",
+     "title": "실행기",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "feedback",
+     "type": "feedback",
+     "title": "되돌림",
+     "required": false,
+     "branch": false,
+     "loopTarget": true
+    }
+   ],
+   "outputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 설계",
+    "properties": {
+     "skills": {
+      "default": [],
+      "description": "내장 기본 설계 뒤에 붙일 스킬(순서대로, 최대 8개). 외부 스킬은 모델 지시문이 된다",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "design",
+      "x-widget": "skill-picker"
+     },
+     "language": {
+      "default": "auto",
+      "description": "추가 지시 앞에 붙는 한 줄",
+      "enum": [
+       "auto",
+       "ko",
+       "en"
+      ],
+      "title": "문서 언어",
+      "type": "string",
+      "x-enum-titles": [
+       "자동",
+       "한국어",
+       "영어"
+      ],
+      "x-widget": "select"
+     },
+     "extraInstructions": {
+      "default": "",
+      "description": "흐름 작성자의 추가 지시(설계 범위·문서 언어 등)",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "design",
+   "deprecated": false,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": "readonly"
+  },
+  {
+   "type": "ai.implement",
+   "typeVersion": 1,
+   "title": "AI 구현",
+   "description": "승인된 설계대로 샌드박스 안에서 코드를 고치고 커밋한다(되돌림 지적을 받으면 이어서 고친다)",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "feedback",
+     "type": "feedback",
+     "title": "되돌림",
+     "required": false,
+     "branch": false,
+     "loopTarget": true
+    },
+    {
+     "name": "approval",
+     "type": "approval",
+     "title": "승인",
+     "required": false,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "change",
+     "type": "change",
+     "title": "변경",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO",
+    "WRITE_REPO"
+   ],
+   "timeoutSeconds": 3600,
+   "retrySafe": false,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 구현",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "description": "구현을 맡길 CLI(이 컴퓨터에 로그인된 것). 샌드박스 안에서 돈다",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델",
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string"
+     },
+     "skills": {
+      "default": [],
+      "description": "내장 기본 구현 뒤에 붙일 스킬. 외부 스킬은 '구현' 단계 신뢰를 켠 것만 고를 수 있다",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "implement",
+      "x-widget": "skill-picker"
+     },
+     "extraInstructions": {
+      "default": "",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     },
+     "maxTurns": {
+      "default": 80,
+      "maximum": 200,
+      "minimum": 1,
+      "title": "최대 턴",
+      "type": "integer"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "implement",
+   "deprecated": true,
+   "executesCommands": true,
+   "sandboxed": true,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "ai.implement",
+   "typeVersion": 2,
+   "title": "AI 구현",
+   "description": "승인된 설계대로 샌드박스 안에서 코드를 고치고 커밋한다(되돌림 지적을 받으면 이어서 고친다)",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "runner",
+     "type": "runner",
+     "title": "실행기",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "feedback",
+     "type": "feedback",
+     "title": "되돌림",
+     "required": false,
+     "branch": false,
+     "loopTarget": true
+    },
+    {
+     "name": "approval",
+     "type": "approval",
+     "title": "승인",
+     "required": false,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "change",
+     "type": "change",
+     "title": "변경",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO",
+    "WRITE_REPO"
+   ],
+   "timeoutSeconds": 3600,
+   "retrySafe": false,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 구현",
+    "properties": {
+     "skills": {
+      "default": [],
+      "description": "내장 기본 구현 뒤에 붙일 스킬. 외부 스킬은 '구현' 단계 신뢰를 켠 것만 고를 수 있다",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "implement",
+      "x-widget": "skill-picker"
+     },
+     "extraInstructions": {
+      "default": "",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     },
+     "maxTurns": {
+      "default": 80,
+      "maximum": 200,
+      "minimum": 1,
+      "title": "최대 턴",
+      "type": "integer"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "implement",
+   "deprecated": false,
+   "executesCommands": true,
+   "sandboxed": true,
+   "source": false,
+   "runnerNeeds": "sandbox_write"
+  },
+  {
+   "type": "ai.review",
+   "typeVersion": 1,
+   "title": "AI 코드 리뷰",
+   "description": "변경을 설계에 비춰 읽기 전용으로 리뷰한다. 막는 지적이 있으면 되돌림으로, 없으면 통과로",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "change",
+     "type": "change",
+     "title": "변경",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "approved",
+     "type": "change",
+     "title": "통과",
+     "required": true,
+     "branch": true,
+     "loopTarget": false
+    },
+    {
+     "name": "changes",
+     "type": "feedback",
+     "title": "지적",
+     "required": true,
+     "branch": true,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 코드 리뷰",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델",
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string"
+     },
+     "skills": {
+      "default": [],
+      "description": "내장 기본 리뷰 뒤에 붙일 스킬(읽기 전용 단계)",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "review",
+      "x-widget": "skill-picker"
+     },
+     "blockOn": {
+      "default": "blocker",
+      "description": "이 심각도 이상 지적이 있으면 구현으로 되돌린다",
+      "enum": [
+       "blocker",
+       "major"
+      ],
+      "title": "되돌릴 심각도",
+      "type": "string",
+      "x-enum-titles": [
+       "blocker만",
+       "major 이상"
+      ],
+      "x-widget": "select"
+     },
+     "extraInstructions": {
+      "default": "",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "review",
+   "deprecated": true,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "ai.review",
+   "typeVersion": 2,
+   "title": "AI 코드 리뷰",
+   "description": "변경을 설계에 비춰 읽기 전용으로 리뷰한다. 막는 지적이 있으면 되돌림으로, 없으면 통과로",
+   "category": "ai",
+   "inputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "change",
+     "type": "change",
+     "title": "변경",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "runner",
+     "type": "runner",
+     "title": "실행기",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "approved",
+     "type": "change",
+     "title": "통과",
+     "required": true,
+     "branch": true,
+     "loopTarget": false
+    },
+    {
+     "name": "changes",
+     "type": "feedback",
+     "title": "지적",
+     "required": true,
+     "branch": true,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "MODEL",
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 1800,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "AI 코드 리뷰",
+    "properties": {
+     "skills": {
+      "default": [],
+      "description": "내장 기본 리뷰 뒤에 붙일 스킬(읽기 전용 단계)",
+      "items": {
+       "pattern": "^[0-9a-f]{32}$",
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "스킬",
+      "type": "array",
+      "x-skill-stage": "review",
+      "x-widget": "skill-picker"
+     },
+     "blockOn": {
+      "default": "blocker",
+      "description": "이 심각도 이상 지적이 있으면 구현으로 되돌린다",
+      "enum": [
+       "blocker",
+       "major"
+      ],
+      "title": "되돌릴 심각도",
+      "type": "string",
+      "x-enum-titles": [
+       "blocker만",
+       "major 이상"
+      ],
+      "x-widget": "select"
+     },
+     "extraInstructions": {
+      "default": "",
+      "maxLength": 4000,
+      "title": "추가 지시",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": "review",
+   "deprecated": false,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": "readonly"
+  },
+  {
+   "type": "github.clone",
+   "typeVersion": 1,
+   "title": "레포 가져오기",
+   "description": "기본 브랜치를 실행 작업 폴더에 얕게 복제한다",
+   "category": "github",
+   "inputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "repo",
+     "type": "repo",
+     "title": "레포",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 600,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "레포 가져오기",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": null,
+   "deprecated": false,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "human.approval",
+   "typeVersion": 1,
+   "title": "사람 승인",
+   "description": "실행을 멈추고 화면에서 승인하거나 반려한다",
+   "category": "human",
+   "inputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "approval",
+     "type": "approval",
+     "title": "승인",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [],
+   "timeoutSeconds": 60,
+   "retrySafe": true,
+   "trigger": false,
+   "human": true,
+   "paramsSchema": {
+    "type": "object",
+    "title": "사람 승인",
+    "properties": {
+     "instructions": {
+      "default": "설계를 읽고 승인하거나 반려하세요",
+      "description": "승인하는 사람에게 보일 안내",
+      "maxLength": 2000,
+      "title": "안내",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": null,
+   "deprecated": true,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "human.approval",
+   "typeVersion": 2,
+   "title": "사람 승인",
+   "description": "실행을 멈추고 설계·변경·PR을 보여 승인받는다. 반려를 되돌림으로 이으면 앞 노드가 다시 한다",
+   "category": "human",
+   "inputs": [
+    {
+     "name": "spec",
+     "type": "spec",
+     "title": "설계",
+     "required": false,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "change",
+     "type": "change",
+     "title": "변경",
+     "required": false,
+     "branch": false,
+     "loopTarget": false
+    },
+    {
+     "name": "pr",
+     "type": "pr",
+     "title": "PR",
+     "required": false,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "outputs": [
+    {
+     "name": "approved",
+     "type": "approval",
+     "title": "승인",
+     "required": true,
+     "branch": true,
+     "loopTarget": false
+    },
+    {
+     "name": "rejected",
+     "type": "feedback",
+     "title": "반려",
+     "required": true,
+     "branch": true,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [],
+   "timeoutSeconds": 60,
+   "retrySafe": true,
+   "trigger": false,
+   "human": true,
+   "paramsSchema": {
+    "type": "object",
+    "title": "사람 승인",
+    "properties": {
+     "message": {
+      "default": "내용을 확인하고 승인하거나 반려하세요. 반려 메모는 되돌림 지적이 됩니다",
+      "description": "승인하는 사람에게 보일 안내",
+      "maxLength": 2000,
+      "title": "안내",
+      "type": "string",
+      "x-widget": "textarea"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": null,
+   "deprecated": false,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  },
+  {
+   "type": "runner.select",
+   "typeVersion": 1,
+   "title": "실행기",
+   "description": "AI 작업(설계·구현·리뷰)을 맡길 실행기와 모델을 고른다. 이은 AI 작업 노드가 이것으로 돈다",
+   "category": "runner",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "runner",
+     "type": "runner",
+     "title": "실행기",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [],
+   "timeoutSeconds": 60,
+   "retrySafe": true,
+   "trigger": false,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "실행기",
+    "properties": {
+     "runner": {
+      "default": "claude",
+      "description": "AI 작업을 맡길 CLI(이 컴퓨터에 설치·로그인된 것)",
+      "enum": [
+       "claude",
+       "codex"
+      ],
+      "title": "실행기",
+      "type": "string",
+      "x-enum-titles": [
+       "Claude",
+       "Codex"
+      ],
+      "x-widget": "select"
+     },
+     "model": {
+      "default": "",
+      "description": "비우면 CLI 기본 모델. 목록에 없는 이름은 직접 입력",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._\\[\\]-]{0,64}$",
+      "title": "모델",
+      "type": "string",
+      "x-models": {
+       "claude": [
+        {
+         "id": "opus",
+         "title": "Opus(최신)"
+        },
+        {
+         "id": "sonnet",
+         "title": "Sonnet(최신)"
+        },
+        {
+         "id": "haiku",
+         "title": "Haiku(최신)"
+        }
+       ],
+       "codex": []
+      },
+      "x-runner-field": "runner",
+      "x-widget": "runner-model"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": null,
+   "skillStage": null,
+   "deprecated": false,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": true,
+   "runnerNeeds": null
+  },
+  {
+   "type": "trigger.manual",
+   "typeVersion": 1,
+   "title": "수동 시작",
+   "description": "실행할 때 레포와 이슈 번호를 받아 이슈 제목·본문을 읽는다",
+   "category": "trigger",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "issue",
+     "type": "issue",
+     "title": "이슈",
+     "required": true,
+     "branch": false,
+     "loopTarget": false
+    }
+   ],
+   "permissions": [
+    "READ_REPO"
+   ],
+   "timeoutSeconds": 120,
+   "retrySafe": true,
+   "trigger": true,
+   "human": false,
+   "paramsSchema": {
+    "type": "object",
+    "title": "수동 시작",
+    "properties": {
+     "defaultRepo": {
+      "default": "",
+      "description": "실행할 때 레포를 비워 두면 쓰는 owner/name",
+      "maxLength": 140,
+      "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$",
+      "title": "기본 레포",
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "runInputsSchema": {
+    "type": "object",
+    "title": "실행 입력",
+    "properties": {
+     "repo": {
+      "default": "",
+      "description": "owner/name (비우면 기본 레포)",
+      "maxLength": 140,
+      "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$",
+      "title": "레포",
+      "type": "string"
+     },
+     "issue": {
+      "maximum": 1000000000,
+      "minimum": 1,
+      "title": "이슈 번호",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "issue"
+    ],
+    "additionalProperties": false
+   },
+   "skillStage": null,
+   "deprecated": false,
+   "executesCommands": false,
+   "sandboxed": false,
+   "source": false,
+   "runnerNeeds": null
+  }
+ ]
+}

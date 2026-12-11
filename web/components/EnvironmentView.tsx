@@ -7,6 +7,7 @@ import { useApi } from "@/components/SessionProvider";
 import { UpdateSection } from "@/components/UpdateView";
 import { CLAUDE_OUTDATED_HINT, formatBytes, formatTime, outdatedText } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
+import { noRunnerReady, toolReady } from "@/lib/runners";
 import type { EnvironmentInfo, PollerInfo, SandboxInfo, ToolInfo } from "@/lib/types";
 
 const SANDBOX_KINDS: Record<string, string> = {
@@ -22,9 +23,14 @@ export const SANDBOX_CHECK_TITLES: Record<string, string> = {
   network: "바깥 연결이 막힘",
 };
 
-/** 빨간 표시: 필수인데 없거나 로그인이 안 됐거나 버전이 너무 낮음(계약 5장). */
-export function toolProblem(tool: ToolInfo): boolean {
-  return tool.required && (!tool.installed || tool.loggedIn === false || tool.outdated === true);
+/** 꼭 있어야 하는 도구인가: 필수 도구, 또는 실행기가 하나도 준비되지 않았을 때의 실행기(설계 P3 2장). */
+export function toolNeeded(tool: ToolInfo, tools: ToolInfo[] = [tool]): boolean {
+  return tool.runner === true ? noRunnerReady(tools) : tool.required;
+}
+
+/** 빨간 표시: 꼭 있어야 하는데 없거나 로그인이 안 됐거나 버전이 너무 낮음(계약 5장). */
+export function toolProblem(tool: ToolInfo, tools: ToolInfo[] = [tool]): boolean {
+  return toolNeeded(tool, tools) && !toolReady(tool);
 }
 
 /** 안내 글: 서버가 준 고정 문구. 버전이 낮은데 문구가 없으면 화면의 안내. */
@@ -107,6 +113,23 @@ export function EnvironmentView() {
 
 export function ToolTable({ tools }: { tools: ToolInfo[] }) {
   return (
+    <>
+      {noRunnerReady(tools) && (
+        <p className="field-error" data-testid="no-runner">
+          실행기({tools
+            .filter((t) => t.runner === true)
+            .map((t) => t.name)
+            .join("·")}
+          )가 하나도 준비되지 않았습니다. 하나 이상 설치하고 로그인하세요.
+        </p>
+      )}
+      <ToolRows tools={tools} />
+    </>
+  );
+}
+
+function ToolRows({ tools }: { tools: ToolInfo[] }) {
+  return (
     <table className="table" data-testid="tool-table">
       <thead>
         <tr>
@@ -120,19 +143,21 @@ export function ToolTable({ tools }: { tools: ToolInfo[] }) {
         </tr>
       </thead>
       <tbody>
-        {tools.map((tool) => (
-          <tr key={tool.name} className={toolProblem(tool) ? "row-bad" : undefined} data-tool={tool.name}>
+        {tools.map((tool) => {
+          const needed = toolNeeded(tool, tools);
+          return (
+          <tr key={tool.name} className={toolProblem(tool, tools) ? "row-bad" : undefined} data-tool={tool.name}>
             <td>
               <code>{tool.name}</code>
             </td>
-            <td>{tool.required ? "필수" : "선택"}</td>
+            <td>{tool.runner === true ? "실행기(하나 이상)" : tool.required ? "필수" : "선택"}</td>
             <td>
-              {tool.installed ? <span className="badge tone-ok">있음</span> : <span className={`badge ${tool.required ? "tone-bad" : "tone-muted"}`}>없음</span>}
+              {tool.installed ? <span className="badge tone-ok">있음</span> : <span className={`badge ${needed ? "tone-bad" : "tone-muted"}`}>없음</span>}
             </td>
             <td className="small">{tool.version ?? "-"}</td>
             <td data-testid="tool-outdated">
               {tool.outdated === true ? (
-                <span className={`badge ${tool.required ? "tone-bad" : "tone-warn"}`}>{outdatedText(true)}</span>
+                <span className={`badge ${needed ? "tone-bad" : "tone-warn"}`}>{outdatedText(true)}</span>
               ) : tool.outdated === false ? (
                 <span className="badge tone-ok">{outdatedText(false)}</span>
               ) : (
@@ -141,7 +166,7 @@ export function ToolTable({ tools }: { tools: ToolInfo[] }) {
             </td>
             <td>
               {tool.loggedIn === false ? (
-                <span className={`badge ${tool.required ? "tone-bad" : "tone-warn"}`}>{loginText(tool.loggedIn)}</span>
+                <span className={`badge ${needed ? "tone-bad" : "tone-warn"}`}>{loginText(tool.loggedIn)}</span>
               ) : tool.loggedIn === true ? (
                 <span className="badge tone-ok">{loginText(tool.loggedIn)}</span>
               ) : (
@@ -150,7 +175,8 @@ export function ToolTable({ tools }: { tools: ToolInfo[] }) {
             </td>
             <td className="small">{toolHint(tool)}</td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
   );

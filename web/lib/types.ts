@@ -34,6 +34,14 @@ export interface FieldSchema {
   pattern?: string;
   "x-widget"?: string;
   "x-enum-titles"?: string[];
+  /** `x-widget: runner-model`(P3 API 1.3): 같은 노드의 실행기 칸 이름과 실행기별 알려진 모델. */
+  "x-runner-field"?: string;
+  "x-models"?: Record<string, ModelChoice[]>;
+}
+
+export interface ModelChoice {
+  id: string;
+  title: string;
 }
 
 export interface FormSchema {
@@ -72,6 +80,10 @@ export interface NodeTypeSpec {
   executesCommands?: boolean;
   /** 샌드박스 안에서 도는 노드. 환경 점검의 샌드박스를 못 쓰면 경고를 단다. */
   sandboxed?: boolean;
+  /** 입력 없이 실행 시작 때 도는 노드(실행기 노드, P3 API 1.2). */
+  source?: boolean;
+  /** AI 작업 노드가 `runner` 입력의 실행기에 바라는 능력(P3 API 1.2). */
+  runnerNeeds?: "readonly" | "sandbox_write" | null;
 }
 
 export interface NodeTypesResponse {
@@ -314,6 +326,8 @@ export interface LogEvent {
 export interface ToolInfo {
   name: string;
   required: boolean;
+  /** 실행기(P3). 실행기는 하나 이상 준비되면 되므로 하나하나는 `required`가 아니다. 옛 서버엔 없다. */
+  runner?: boolean;
   installed: boolean;
   version: string | null;
   loggedIn: boolean | null;

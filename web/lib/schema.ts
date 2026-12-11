@@ -1,7 +1,7 @@
 // 속성 스키마(계약 2.1, JSON Schema의 작은 부분집합)를 읽고 값을 검사한다. 서버가 같은 모델로 다시 검사한다.
 
 import { isRecord } from "@/lib/api";
-import type { FieldSchema, FieldType, FieldValue, FormSchema, FormValues, SkillStage } from "@/lib/types";
+import type { FieldSchema, FieldType, FieldValue, FormSchema, FormValues, ModelChoice, SkillStage } from "@/lib/types";
 
 const FIELD_TYPES: readonly FieldType[] = ["string", "integer", "number", "boolean"];
 
@@ -34,7 +34,21 @@ export function parseField(raw: unknown): FieldSchema | null {
   if (Array.isArray(raw["x-enum-titles"])) {
     field["x-enum-titles"] = raw["x-enum-titles"].filter((t): t is string => typeof t === "string");
   }
+  field["x-runner-field"] = optionalString(raw["x-runner-field"]);
+  if (isRecord(raw["x-models"])) field["x-models"] = parseModels(raw["x-models"]);
   return field;
+}
+
+/** 실행기별 알려진 모델(`x-models`). 모양이 틀린 항목은 버린다. */
+function parseModels(raw: Record<string, unknown>): Record<string, ModelChoice[]> {
+  const models: Record<string, ModelChoice[]> = {};
+  for (const [runner, list] of Object.entries(raw)) {
+    if (!Array.isArray(list)) continue;
+    models[runner] = list.filter(
+      (m): m is ModelChoice => isRecord(m) && typeof m.id === "string" && typeof m.title === "string",
+    );
+  }
+  return models;
 }
 
 /** 스킬 고르기 칸(`type: array`, `x-widget: skill-picker`, 설계 페이지 API 6장). */
@@ -141,6 +155,28 @@ export function pickFields(parsed: ParsedSchema, names: readonly string[]): Pars
   };
 }
 
+/** 고른 실행기의 알려진 모델(실행기 노드의 모델 칸). 실행기를 모르면 빈 목록. */
+export function modelsFor(field: FieldSchema, values: FormValues): ModelChoice[] {
+  const runnerField = field["x-runner-field"];
+  const runner = runnerField ? values[runnerField] : undefined;
+  return typeof runner === "string" ? (field["x-models"]?.[runner] ?? []) : [];
+}
+
+/**
+ * 칸 하나를 바꾼 값. 실행기 칸을 바꾸면 거기에 딸린 모델 칸을 비운다(맞지 않는 조합을 만들지 않는다, 설계 P3 1장).
+ */
+export function withFieldValue(schema: FormSchema, values: FormValues, name: string, value: FieldValue | undefined): FormValues {
+  const next: FormValues = { ...values };
+  if (value === undefined) delete next[name];
+  else next[name] = value;
+  if (values[name] !== value) {
+    for (const [other, field] of Object.entries(schema.properties)) {
+      if (field["x-widget"] === "runner-model" && field["x-runner-field"] === name) next[other] = "";
+    }
+  }
+  return next;
+}
+
 /** 기본값으로 채운 값. 기본값이 없는 칸은 비워 둔다. */
 export function defaultsOf(schema: FormSchema): FormValues {
   const values: FormValues = {};
@@ -165,10 +201,11 @@ export function enumOptions(field: FieldSchema): { value: FieldValue; label: str
   return (field.enum ?? []).map((value, index) => ({ value, label: titles[index] ?? String(value) }));
 }
 
-export type WidgetKind = "checkbox" | "select" | "textarea" | "number" | "text";
+export type WidgetKind = "checkbox" | "select" | "textarea" | "number" | "text" | "runner-model";
 
 export function widgetOf(field: FieldSchema): WidgetKind {
   if (field.type === "boolean") return "checkbox";
+  if (field.type === "string" && field["x-widget"] === "runner-model" && field["x-runner-field"]) return "runner-model";
   if ((field.enum && field.enum.length > 0) || field["x-widget"] === "select") return "select";
   if (field.type === "integer" || field.type === "number") return "number";
   if (field["x-widget"] === "textarea") return "textarea";

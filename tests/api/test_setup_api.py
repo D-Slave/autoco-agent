@@ -16,6 +16,7 @@ from autoco_agent.config import Settings
 from autoco_agent.runtime import setup
 from autoco_agent.runtime.environment import gh_scopes
 from autoco_agent.runtime.github_api import GitHubApiError
+from autoco_agent.runtime.runners import get_runner
 from tests.conftest import BASE_URL, login
 from tests.fakes import github as gh
 from tests.fakes.world import World, make_world
@@ -74,9 +75,9 @@ def items_of(api: TestClient) -> dict[str, dict[str, Any]]:
 def test_setup_lists_items_in_order(api: TestClient) -> None:
     body = api.get("/api/setup").json()
     keys = [item["key"] for item in body["items"]]
-    assert keys == ["claude", "gh", "sandbox", "gitIdentity", "repoCheck", "notifications"]
+    assert keys == ["claude", "codex", "gh", "sandbox", "gitIdentity", "repoCheck", "notifications"]
     items = {item["key"]: item for item in body["items"]}
-    assert items["claude"]["status"] == "ok"
+    assert items["claude"]["status"] == items["codex"]["status"] == "ok"
     assert items["gh"]["status"] == "ok"
     assert items["gitIdentity"]["status"] == "optional"
     assert items["gitIdentity"]["fix"] == 'git config --global user.email "me@example.com"'
@@ -194,7 +195,12 @@ def test_gh_scopes_and_items() -> None:
         setup.gh_item({**tool, "loggedIn": False}, "ghe.example.com")["fix"]
         == "gh auth login -h ghe.example.com"
     )
-    assert setup.claude_item({"installed": True, "outdated": True, "hint": "old"})["fix"] == "claude update"
+    claude, codex = get_runner("claude"), get_runner("codex")
+    assert (
+        setup.runner_item(claude, {"installed": True, "outdated": True, "hint": "old"})["fix"]
+        == "claude update"
+    )
+    assert setup.runner_item(codex, {"installed": True, "loggedIn": False})["fix"] == "codex login"
     assert setup.git_item({"installed": True}, None)["status"] == "optional"
     assert setup.git_item({"installed": True}, setup.GitIdentity(True, True))["status"] == "ok"
 
@@ -227,3 +233,15 @@ async def test_git_identity_reads_presence_only(
     assert await setup.git_identity(settings) == setup.GitIdentity(name=True, email=True)
     missing = replace(settings, git_command="autoco-no-such-git")
     assert await setup.git_identity(missing) is None
+
+
+def test_one_ready_runner_is_enough() -> None:
+    """실행기는 하나 이상 준비되면 된다(설계 P3 2장): 나머지는 선택, 하나도 없으면 모두 할 일."""
+    codex_only = {"tools": [{"name": "codex", "installed": True, "loggedIn": True, "version": "codex 1"}]}
+    items = {i["key"]: i for i in setup.runner_items(codex_only)}
+    assert (items["codex"]["status"], items["claude"]["status"]) == ("ok", "optional")
+    assert items["claude"]["detail"].endswith("(Codex를 쓸 수 있어 없어도 됩니다)")
+    logged_out = {"tools": [{"name": "claude", "installed": True, "loggedIn": False}]}
+    items = {i["key"]: i for i in setup.runner_items(logged_out)}
+    assert (items["claude"]["status"], items["claude"]["fix"]) == ("action", "claude")
+    assert items["codex"]["status"] == "action"
