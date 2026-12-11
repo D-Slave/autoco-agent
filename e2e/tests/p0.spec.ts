@@ -1,5 +1,6 @@
 // P0 끝까지: 열쇠 주소 → 흐름 편집 → 실행(승인 → 설계 PR) · 반려 · 취소 → 환경 점검, 그리고 로컬 보안 검사.
 // 가짜 claude·gh·codex와 로컬 bare 원격만 쓴다(global-setup.ts). 실제 Claude·GitHub는 부르지 않는다.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -197,36 +198,30 @@ test("AI 설계 중 취소하면 CANCELLED, 가짜 claude 프로세스 트리도
     await startExampleRun(page, 1);
     await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "RUNNING", { timeout: 30_000 });
 
-    // 가짜 claude가 손자 프로세스(sleep)를 띄울 때까지 기다린다
-    let childPid = 0;
+    // 가짜 claude가 손자 프로세스(sleep <표식>)를 띄울 때까지 기다린다. 설계는 샌드박스 안이라(Linux는 프로세스 번호를
+    // 따로 매김) 번호가 아니라 표식으로 찾는다
+    let marker = "";
     await expect
       .poll(() => {
         const call = fakeClaudeCalls().find((dir) => !before.has(dir));
-        if (!call) return 0;
+        if (!call) return "";
         try {
-          childPid = Number(readFileSync(`${call}/child.pid`, "utf8").trim());
+          marker = readFileSync(`${call}/child.marker`, "utf8").trim();
         } catch {
-          childPid = 0;
+          marker = "";
         }
-        return childPid;
+        return marker;
       })
-      .toBeGreaterThan(0);
+      .not.toBe("");
+    const running = () => spawnSync("pgrep", ["-f", `^sleep ${marker}$`]).status === 0;
+    expect(running()).toBe(true);
 
     await page.getByRole("button", { name: "취소", exact: true }).click();
     await expect(runStatus(page)).toHaveAttribute("data-status", "CANCELLED", { timeout: 30_000 });
     await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "CANCELLED");
     await expect(canvasNode(page, "approve")).not.toHaveAttribute("data-status", "WAITING_HUMAN");
 
-    await expect
-      .poll(() => {
-        try {
-          process.kill(childPid, 0);
-          return "alive";
-        } catch {
-          return "gone";
-        }
-      })
-      .toBe("gone");
+    await expect.poll(() => (running() ? "alive" : "gone")).toBe("gone");
   } finally {
     setClaudeScenario("design-slow");
   }

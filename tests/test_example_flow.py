@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -234,29 +235,34 @@ def test_design_failures(api: TestClient, world: World, scenario: str, code: str
 
 
 def test_cancel_kills_hanging_claude(api: TestClient, world: World) -> None:
+    """취소하면 가짜 claude가 띄운 손자 프로세스까지 끝난다(AI 설계는 샌드박스 안).
+
+    샌드박스(Linux bubblewrap)는 프로세스 번호를 따로 매기므로 번호가 아니라 표식(`sleep <표식>`)으로 찾는다.
+    """
     world.scenario("hang")
     run = start_example(api)
     deadline = time.monotonic() + 20
-    pid_file: Path | None = None
-    while time.monotonic() < deadline and pid_file is None:
+    marker_file: Path | None = None
+    while time.monotonic() < deadline and marker_file is None:
         calls = world.calls("claude")
-        if calls and (calls[0] / "child.pid").exists():
-            pid_file = calls[0] / "child.pid"
+        if calls and (calls[0] / "child.marker").exists():
+            marker_file = calls[0] / "child.marker"
         time.sleep(0.05)
-    assert pid_file is not None
-    child = int(pid_file.read_text())
+    assert marker_file is not None
+    pattern = f"^sleep {marker_file.read_text().strip()}$"
+    assert _running(pattern), "손자 프로세스를 찾지 못했다"
     assert api.post(f"/api/runs/{run['id']}/cancel").status_code == 202
     done = wait_status(api, run["id"], "CANCELLED")
     assert step(done, "design")["status"] == "CANCELLED"
-    import os
-
     for _ in range(100):
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
+        if not _running(pattern):
             return
         time.sleep(0.05)
     raise AssertionError("claude grandchild survived cancel")
+
+
+def _running(pattern: str) -> bool:
+    return subprocess.run(["pgrep", "-f", pattern], capture_output=True, check=False).returncode == 0
 
 
 def test_old_claude_fails_fast(api: TestClient, world: World) -> None:
