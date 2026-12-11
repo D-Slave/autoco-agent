@@ -105,7 +105,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     if spec is None or change is None:
         return Failed(StepErrorCode.INVALID_INPUT, "설계·변경 입력이 올바르지 않습니다")
     if not repo_dir.is_dir():
-        return Failed(StepErrorCode.INVALID_INPUT, "복제한 레포가 작업 폴더에 없습니다")
+        return Failed(StepErrorCode.INVALID_INPUT, "가져온 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.MODEL)
     github = GitHub(ctx)
     try:

@@ -134,7 +134,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     if raw_approval is not None and (approval is None or not approval.approved):
         return Failed(StepErrorCode.INVALID_INPUT, "승인되지 않은 설계는 구현하지 않습니다")
     if not repo_dir.is_dir() or not (repo_dir / ".git").is_dir():
-        return Failed(StepErrorCode.INVALID_INPUT, "복제한 레포가 작업 폴더에 없습니다")
+        return Failed(StepErrorCode.INVALID_INPUT, "가져온 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.WRITE_REPO)
     status = await current_status(ctx.settings.child_path)
     if not status.available:

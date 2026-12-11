@@ -17,7 +17,7 @@ from autoco_agent.runtime.github import GitHub, GitHubError
 
 
 class Params(BaseModel):
-    model_config = ConfigDict(extra="forbid", title="복제")
+    model_config = ConfigDict(extra="forbid", title="레포 가져오기")
 
 
 async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> NodeResult:
@@ -41,7 +41,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
         branch = (await github.git(["symbolic-ref", "--short", "HEAD"], target)).text.strip()
     except GitHubError as error:
         return github_failure(error)
-    ctx.log("worker", f"{branch} 브랜치를 복제했습니다({commit[:12]})")
+    ctx.log("worker", f"{branch} 브랜치를 가져왔습니다({commit[:12]})")
     return Succeeded({"repo": {"repo": issue.repo, "defaultBranch": branch, "commit": commit}})
 
 
@@ -49,7 +49,7 @@ DEFINITION = NodeDefinition(
     NodeSpec(
         type="github.clone",
         type_version=1,
-        title="레포 복제",
+        title="레포 가져오기",
         description="기본 브랜치를 실행 작업 폴더에 얕게 복제한다",
         category="github",
         inputs=(Port("issue", PortType.ISSUE, "이슈"),),
