@@ -1,6 +1,8 @@
 """예제 흐름을 한 번씩 넣는다(meta에 기록): "이슈 → 설계 → 승인 → 설계 PR"(P0)과 코드 PR 예제 v2(설계 P1 9장).
 
 v2는 이미 쓰던 데이터 폴더에도 다음 시작 때 한 번 더해진다. 지운 예제는 다시 넣지 않는다.
+P3부터 두 예제 모두 실행기 노드를 쓰는 새 모양이다(설계 P3 5장). 이미 넣은 예제는 바꾸지 않는다: 편집기의
+"실행기 노드로 바꾸기"로 바꾼다.
 
 내장 스킬 행은 시작 때마다 코드의 파일과 맞춘다(`sync_builtin_skills`)."""
 
@@ -33,15 +35,24 @@ EXAMPLE_V2_NAME = "이슈 → 설계 → 승인 → 구현 → 리뷰 → 검사
 
 
 def _node(
-    node_id: str, node_type: str, x: float, params: dict[str, Any] | None = None, version: int = 1
+    node_id: str,
+    node_type: str,
+    x: float,
+    params: dict[str, Any] | None = None,
+    version: int = 1,
+    y: float = 0,
 ) -> dict[str, Any]:
     return {
         "id": node_id,
         "type": node_type,
         "typeVersion": version,
         "params": params or {},
-        "position": {"x": x, "y": 0},
+        "position": {"x": x, "y": y},
     }
+
+
+# 실행기 노드(설계 P3 3.1): 레포 가져오기 아래. 기본은 Claude, 모델은 CLI 기본
+RUNNER = _node("runner", "runner.select", 260, {"runner": "claude", "model": ""}, y=220)
 
 
 def _edge(src: str, src_port: str, dst: str, dst_port: str, loop: int | None = None) -> dict[str, Any]:
@@ -57,7 +68,8 @@ def example_graph() -> Graph:
             "nodes": [
                 _node("trigger", "trigger.manual", 0),
                 _node("clone", "github.clone", 260),
-                _node("design", "ai.design", 520, version=2),
+                RUNNER,
+                _node("design", "ai.design", 520, version=4),
                 _node("approve", "human.approval", 780),
                 _node("pr", "github.pr", 1040, version=2),
             ],
@@ -65,6 +77,7 @@ def example_graph() -> Graph:
                 _edge("trigger", "issue", "clone", "issue"),
                 _edge("trigger", "issue", "design", "issue"),
                 _edge("clone", "repo", "design", "repo"),
+                _edge("runner", "runner", "design", "runner"),
                 _edge("design", "spec", "approve", "spec"),
                 _edge("clone", "repo", "pr", "repo"),
                 _edge("design", "spec", "pr", "spec"),
@@ -76,16 +89,17 @@ def example_graph() -> Graph:
 
 def example_graph_v2() -> Graph:
     """수동 시작 → 레포 가져오기 → 설계 → 승인 ─(반려)↺ 설계, (승인) → 구현 → 리뷰 ─(지적)↺ 구현, (통과) → 검사 ─(실패)↺ 구현,
-    (통과) → 코드 PR. 병합은 넣지 않는다(설계 P1 13장 1)."""
+    (통과) → 코드 PR. 병합은 넣지 않는다(설계 P1 13장 1). 실행기 노드 하나를 설계·구현·리뷰가 같이 쓴다."""
     return Graph.model_validate(
         {
             "nodes": [
                 _node("trigger", "trigger.manual", 0),
                 _node("clone", "github.clone", 260),
-                _node("design", "ai.design", 520, version=3),
+                RUNNER,
+                _node("design", "ai.design", 520, version=4),
                 _node("approve", "human.approval", 780, version=2),
-                _node("implement", "ai.implement", 1040),
-                _node("review", "ai.review", 1300),
+                _node("implement", "ai.implement", 1040, version=2),
+                _node("review", "ai.review", 1300, version=2),
                 _node("check", "check.run", 1560),
                 _node("pr", "github.pr", 1820, version=3),
             ],
@@ -104,6 +118,9 @@ def example_graph_v2() -> Graph:
                 _edge("review", "approved", "check", "change"),
                 _edge("check", "failed", "implement", "feedback", loop=2),
                 _edge("check", "passed", "pr", "change"),
+                _edge("runner", "runner", "design", "runner"),
+                _edge("runner", "runner", "implement", "runner"),
+                _edge("runner", "runner", "review", "runner"),
                 _edge("design", "spec", "pr", "spec"),
                 _edge("approve", "approved", "pr", "approval"),
             ],

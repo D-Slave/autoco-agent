@@ -290,3 +290,28 @@ def test_usage_defaults_to_last_30_days(api: TestClient) -> None:
     }
     assert report["byFlow"] == []
     assert report["byNodeType"] == []
+    assert report["byRunner"] == []
+
+
+def test_usage_by_runner_and_model(api: TestClient) -> None:
+    """실행기·모델별(설계 P3 3.2): 단계 usage의 runner·model로 묶는다. P3 전 단계는 null로 따로."""
+    db = engine_of(api)
+    day = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    sonnet = {**CLAUDE, "runner": "claude", "model": "sonnet"}
+    default = {**CLAUDE, "runner": "claude", "model": None}
+    codex = {**CODEX, "runner": "codex", "model": None}
+    add_run(
+        db,
+        day,
+        [{"usage": sonnet}, {"usage": sonnet}, {"usage": default}, {"usage": codex}, {"usage": CLAUDE}],
+    )
+    report = api.get("/api/usage?from=2026-12-02T00:00:00Z&to=2026-12-02T23:59:59Z").json()
+    rows = [(r["runner"], r["model"], r["steps"], r["inputTokens"], r["costUsd"]) for r in report["byRunner"]]
+    assert rows == [
+        ("claude", "sonnet", 2, 200, 0.5),
+        ("claude", None, 1, 100, 0.25),
+        (None, None, 1, 100, 0.25),  # 실행기를 남기기 전 단계는 뒤에
+        ("codex", None, 1, 50, None),
+    ]
+    codex_row = report["byRunner"][-1]
+    assert codex_row["costComplete"] is False

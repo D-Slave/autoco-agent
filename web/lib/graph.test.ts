@@ -19,6 +19,7 @@ const PORT_TYPES: PortTypeInfo[] = [
   { type: "spec", title: "설계" },
   { type: "approval", title: "승인" },
   { type: "pr", title: "PR" },
+  { type: "runner", title: "실행기" },
 ];
 
 function port(name: string, type: string): PortSpec {
@@ -51,7 +52,10 @@ const TYPES = [
     paramsSchema: { type: "object", properties: { defaultRepo: { type: "string", default: "" } }, required: [] },
   }),
   spec("github.clone", "github", [port("issue", "issue")], [port("repo", "repo")]),
-  spec("ai.design", "ai", [port("issue", "issue"), port("repo", "repo")], [port("spec", "spec")], { typeVersion: 2 }),
+  spec("runner.select", "runner", [], [port("runner", "runner")], { source: true }),
+  spec("ai.design", "ai", [port("issue", "issue"), port("repo", "repo"), port("runner", "runner")], [port("spec", "spec")], {
+    typeVersion: 4,
+  }),
   spec("human.approval", "human", [port("spec", "spec")], [port("approval", "approval")], { human: true }),
   spec("github.pr", "github", [port("repo", "repo"), port("spec", "spec"), port("approval", "approval")], [port("pr", "pr")], {
     typeVersion: 2,
@@ -150,7 +154,7 @@ describe("graph edits", () => {
   });
 
   it("groups the palette by category in contract order", () => {
-    expect(groupByCategory(TYPES).map((g) => g.category)).toEqual(["trigger", "github", "ai", "human"]);
+    expect(groupByCategory(TYPES).map((g) => g.category)).toEqual(["runner", "trigger", "github", "ai", "human"]);
   });
 
   it("example graph only connects matching port types", () => {
@@ -161,12 +165,13 @@ describe("graph edits", () => {
     }
   });
 
-  it("example graph uses the same node versions as the server seed (design and PR at v2)", () => {
+  it("example graph uses the same node versions as the server seed (runner node, design v4, PR v2)", () => {
     const versions = Object.fromEntries(exampleGraph().nodes.map((n) => [n.type, n.typeVersion]));
     expect(versions).toEqual({
       "trigger.manual": 1,
       "github.clone": 1,
-      "ai.design": 2,
+      "runner.select": 1,
+      "ai.design": 4,
       "human.approval": 1,
       "github.pr": 2,
     });

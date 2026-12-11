@@ -102,6 +102,13 @@ class RunnerSpec:
         return version < self.min_version
 
 
+def _tagged(result: ModelRun, runner: str, model: str) -> ModelRun:
+    """사용량에 실행기·모델 이름을 남긴다(사용량 화면의 실행기·모델별 표, 설계 P3 3.2). 모델을 비우면 null(CLI 기본)."""
+    if result.usage is not None:
+        result.usage = {**result.usage, "runner": runner, "model": model or None}
+    return result
+
+
 async def _run_claude(
     ctx: StepContext,
     prompt: str,
@@ -114,10 +121,11 @@ async def _run_claude(
     max_turns: int | None = None,
 ) -> ModelRun:
     if not write:
-        return await run_claude(ctx, prompt, schema, system, model, sandbox=sandbox)
-    return await run_claude(
+        return _tagged(await run_claude(ctx, prompt, schema, system, model, sandbox=sandbox), "claude", model)
+    result = await run_claude(
         ctx, prompt, schema, system, model, tools=WRITE_TOOLS, sandbox=sandbox, max_turns=max_turns
     )
+    return _tagged(result, "claude", model)
 
 
 async def _run_codex(
@@ -132,7 +140,8 @@ async def _run_codex(
     max_turns: int | None = None,
 ) -> ModelRun:
     # codex exec에는 턴 상한 인자가 없다(P1 그대로)
-    return await run_codex(ctx, prompt, schema, system, model, write=write, sandbox=sandbox)
+    result = await run_codex(ctx, prompt, schema, system, model, write=write, sandbox=sandbox)
+    return _tagged(result, "codex", model)
 
 
 CLAUDE = RunnerSpec(

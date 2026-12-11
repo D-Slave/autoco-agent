@@ -317,13 +317,20 @@ export function convertToRunnerNodes(graph: Graph, index: NodeTypeIndex): Conver
 export const EXAMPLE_FLOW_NAME = "이슈 → 설계 → 승인 → 설계 PR";
 
 export function exampleGraph(): Graph {
-  const node = (id: string, type: string, x: number, typeVersion = 1): GraphNode => ({ id, type, typeVersion, params: {}, position: { x, y: 0 } });
+  const node = (id: string, type: string, x: number, typeVersion = 1, params: Record<string, unknown> = {}, y = 0): GraphNode => ({
+    id,
+    type,
+    typeVersion,
+    params,
+    position: { x, y },
+  });
   const edge = (a: string, ap: string, b: string, bp: string): GraphEdge => ({ from: { node: a, port: ap }, to: { node: b, port: bp } });
   return {
     nodes: [
       node("trigger", "trigger.manual", 0),
       node("clone", "github.clone", 260),
-      node("design", "ai.design", 520, 2),
+      node("runner", "runner.select", 260, 1, { runner: "claude", model: "" }, 220),
+      node("design", "ai.design", 520, 4),
       node("approve", "human.approval", 780),
       node("pr", "github.pr", 1040, 2),
     ],
@@ -331,6 +338,7 @@ export function exampleGraph(): Graph {
       edge("trigger", "issue", "clone", "issue"),
       edge("trigger", "issue", "design", "issue"),
       edge("clone", "repo", "design", "repo"),
+      edge("runner", "runner", "design", "runner"),
       edge("design", "spec", "approve", "spec"),
       edge("clone", "repo", "pr", "repo"),
       edge("design", "spec", "pr", "spec"),

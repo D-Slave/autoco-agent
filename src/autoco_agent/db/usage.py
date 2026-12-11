@@ -229,6 +229,16 @@ def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, A
                 select(col(FlowRow.id), col(FlowRow.name)).where(col(FlowRow.id).in_(list(runs_by_flow)))
             ).all()
         )
+        runner, model = _json("runner"), _json("model")
+        by_runner = [
+            {"runner": row[0], "model": row[1], **_sums_json(row[2:])}
+            for row in session.execute(
+                select(runner, model, *_step_sums())
+                .join(RunRow, joined)
+                .where(*where, col(StepRow.usage_json).is_not(None))
+                .group_by(runner, model)
+            )
+        ]
         by_type = [
             {"nodeType": row[0], **_sums_json(row[1:])}
             for row in session.execute(
@@ -262,6 +272,9 @@ def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, A
     ]
     by_flow.sort(key=lambda item: (-(item["costUsd"] or 0), -item["runs"], item["flowName"]))
     by_type.sort(key=lambda item: (-(item["costUsd"] or 0), -item["steps"], item["nodeType"]))
+    by_runner.sort(
+        key=lambda item: (-(item["costUsd"] or 0), -item["steps"], item["runner"] or "~", item["model"] or "")
+    )
     return {
         "from": _iso(period.start),
         "to": _iso(period.end),
@@ -269,6 +282,8 @@ def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, A
         "buckets": buckets,
         "byFlow": by_flow,
         "byNodeType": by_type,
+        # 실행기·모델별(설계 P3 3.2). 실행기를 남기기 전(P3 이전)의 단계는 runner·model이 null
+        "byRunner": by_runner,
     }
 
 

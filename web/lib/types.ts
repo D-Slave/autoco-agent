@@ -224,6 +224,8 @@ export interface UsageReport {
   buckets: (BucketTotals & { start: string; runs: number })[];
   byFlow: (BucketTotals & { flowId: string; flowName: string; runs: number })[];
   byNodeType: (BucketTotals & { nodeType: string; steps: number })[];
+  /** 실행기·모델별(P3). 실행기를 남기기 전 단계는 runner·model이 null. 옛 서버엔 없다. */
+  byRunner?: (BucketTotals & { runner: string | null; model: string | null; steps: number })[];
 }
 
 export interface Usage {

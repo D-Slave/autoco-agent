@@ -30,7 +30,7 @@ from autoco_agent.runtime.skill_apply import SkillUnavailable, freeze_skills
 from autoco_agent.seed import example_graph
 from tests.conftest import BASE_URL, login
 from tests.fakes.world import World, args_of, make_world
-from tests.test_example_flow import example_flow
+from tests.test_example_flow import example_flow, without_runner
 
 
 @pytest.fixture
@@ -169,7 +169,7 @@ def test_design_run_with_two_skills_end_to_end(api: TestClient, world: World) ->
 
 
 def test_v1_flow_still_runs(api: TestClient, world: World) -> None:
-    graph = example_graph().to_json()
+    graph = without_runner(example_graph().to_json(), design_version=1)
     for node in graph["nodes"]:
         node["typeVersion"] = 1
     flow = api.post("/api/flows", json={"name": "옛 흐름", "graph": graph}).json()

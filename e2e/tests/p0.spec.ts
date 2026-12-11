@@ -71,12 +71,12 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
 
   // 맞는 연결: 시작(이슈) → 새 레포 가져오기 노드(이슈)
   await connect(page, handle(page, "trigger", "out:issue"), handle(page, "clone-2", "in:issue"));
-  await expect(page.locator(".react-flow__edge").filter({ has: page.locator("path") })).toHaveCount(8);
+  await expect(page.locator(".react-flow__edge").filter({ has: page.locator("path") })).toHaveCount(9);
 
   // 틀린 연결: 레포 출력 → 승인의 설계 입력 → 막고 이유를 보인다
   await connect(page, handle(page, "clone-2", "out:repo"), handle(page, "approve", "in:spec"));
   await expect(page.getByText("포트 타입이 다릅니다: 레포 → 설계")).toBeVisible();
-  await expect(page.locator(".react-flow__edge")).toHaveCount(8);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(9);
 
   // 속성 고치기: AI 설계의 추가 지시
   await canvasNode(page, "design").click();
@@ -99,7 +99,7 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
   await canvasNode(page, "design").click();
   await expect(page.locator("#param-design-extraInstructions")).toHaveValue("README만 고치는 작은 설계로");
 
-  // 예제 흐름 모양으로 되돌려 저장(버전 3): 아래 실행들이 원래 5단계로 돈다
+  // 예제 흐름 모양으로 되돌려 저장(버전 3): 아래 실행들이 원래 6단계(실행기 포함)로 돈다
   await canvasNode(page, "clone-2").click();
   await page.getByRole("button", { name: "노드 지우기" }).click();
   await page.getByRole("button", { name: "저장" }).click();
@@ -167,6 +167,8 @@ test("실행 → 설계(SSE 실시간) → 승인 → 설계 PR까지 성공", a
   await expect(page.getByTestId("usage-totals")).toBeVisible();
   await expect(page.getByTestId("usage-chart").locator(".usage-bar")).toHaveCount(30);
   await expect(page.getByTestId("usage-node-types")).toContainText("ai.design");
+  // 실행기·모델별(P3): 예제의 실행기 노드는 Claude, 모델은 CLI 기본
+  await expect(page.getByTestId("usage-runners").locator('tr[data-runner="claude"]')).toContainText("CLI 기본 모델");
 });
 
 test("반려하면 실행은 REJECTED로 끝난다", async ({ page }) => {

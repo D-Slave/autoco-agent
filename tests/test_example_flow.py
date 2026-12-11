@@ -48,7 +48,23 @@ ALLOWED_ENV = {
     "SHLVL",
     "OLDPWD",
     "_",
+    # 예제의 AI 설계(v3부터)는 바깥 샌드박스 안에서 돈다: 프록시·임시 폴더 값이 더해진다
+    "ALL_PROXY",
+    "TMP",
+    "TEMP",
+    "CLAUDE_CODE_TMPDIR",
 }
+
+
+def without_runner(graph: dict[str, Any], design_version: int = 3) -> dict[str, Any]:
+    """새 모양 예제에서 실행기 노드를 빼고 AI 설계를 옛 버전(속성에 실행기)으로: P3 전 흐름이 그대로 도는지 볼 때."""
+    graph = json.loads(json.dumps(graph))
+    graph["nodes"] = [n for n in graph["nodes"] if n["type"] != "runner.select"]
+    graph["edges"] = [e for e in graph["edges"] if e["from"]["node"] != "runner"]
+    for node in graph["nodes"]:
+        if node["type"] == "ai.design":
+            node["typeVersion"] = design_version
+    return graph
 
 
 @pytest.fixture
@@ -247,9 +263,11 @@ def test_old_claude_fails_fast(api: TestClient, world: World) -> None:
     (world.bin / "version").write_text("2.1.100 (Claude Code)\n")
     run = start_example(api)
     done = wait_status(api, run["id"], "FAILED", "WAITING_HUMAN")
-    design = step(done, "design")
-    assert (done["status"], design["errorCode"]) == ("FAILED", "CLAUDE_TOO_OLD")
-    assert "2.1.248" in design["errorMessage"]
+    # 실행기 노드가 실행 시작 때 버전을 보고 멈춘다(설계 P3 3.1): 설계는 시작하지 않는다
+    runner = step(done, "runner")
+    assert (done["status"], runner["errorCode"]) == ("FAILED", "CLAUDE_TOO_OLD")
+    assert "2.1.248" in runner["errorMessage"]
+    assert step(done, "design")["status"] in ("PENDING", "SKIPPED")
     assert world.calls("claude") == []  # 설계 실행(-p)은 시작하지 않았다
 
 
@@ -338,8 +356,8 @@ def test_codex_runner(api: TestClient, world: World) -> None:
     flow = example_flow(api)
     full = api.get(f"/api/flows/{flow['id']}").json()
     for node in full["graph"]["nodes"]:
-        if node["id"] == "design":
-            node["params"] = {"runner": "codex"}
+        if node["id"] == "runner":
+            node["params"] = {"runner": "codex", "model": ""}
     saved = api.put(
         f"/api/flows/{flow['id']}",
         json={"name": full["name"], "graph": full["graph"], "version": full["version"]},

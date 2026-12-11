@@ -217,6 +217,8 @@ def test_design_uses_runner_node_choice(api: TestClient, world: World) -> None:
     assert waiting["status"] == "WAITING_HUMAN", json.dumps(waiting["steps"], ensure_ascii=False)[:2000]
     assert step(waiting, "runner")["outputs"] == {"runner": {"runner": "claude", "model": "sonnet"}}
     assert step(waiting, "design")["outputs"]["spec"]["runner"] == "claude"
+    usage = step(waiting, "design")["usage"]
+    assert (usage["runner"], usage["model"]) == ("claude", "sonnet")  # 사용량 화면의 실행기·모델별 표에 쓴다
     (call,) = world.calls("claude")
     args = args_of(call)
     assert args[args.index("--model") + 1] == "sonnet"
