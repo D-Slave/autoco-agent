@@ -150,6 +150,10 @@ class EnvironmentProbe:
             ToolCheck("git", s.git_command, True, None, install_hint("git"), None),
         ]
 
+    async def check_runner(self, spec: RunnerSpec) -> dict[str, Any]:
+        """실행기 하나의 설치·버전·로그인(실행기 노드가 실행 때 부른다, 설계 P3 3.1). 기억하지 않는다."""
+        return await self._check(_runner_check(spec, self.settings))
+
     async def snapshot(self, refresh: bool = False) -> dict[str, Any]:
         async with self._lock:
             now = time.monotonic()

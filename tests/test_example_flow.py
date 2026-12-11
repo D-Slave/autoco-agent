@@ -302,10 +302,17 @@ def test_node_types_for_real_nodes(api: TestClient) -> None:
         "github.wait_ci",
         "github.pr_feedback",
         "github.merge",
+        "runner.select",
     }
+    # 같은 종류는 마지막(가장 높은 버전): AI 작업 노드는 실행기를 입력으로 받는다(설계 P3 3.2)
     design = types["ai.design"]["paramsSchema"]
-    assert design["properties"]["runner"]["enum"] == ["claude", "codex"]
+    assert "runner" not in design["properties"] and "model" not in design["properties"]
     assert design["properties"]["extraInstructions"]["x-widget"] == "textarea"
+    runner = types["runner.select"]
+    assert runner["paramsSchema"]["properties"]["runner"]["enum"] == ["claude", "codex"]
+    assert (runner["source"], runner["inputs"], runner["outputs"][0]["type"]) == (True, [], "runner")
+    needs = {t: types[t]["runnerNeeds"] for t in ("ai.design", "ai.implement", "ai.review")}
+    assert needs == {"ai.design": "readonly", "ai.implement": "sandbox_write", "ai.review": "readonly"}
     assert types["trigger.manual"]["runInputsSchema"]["required"] == ["issue"]
     assert types["trigger.issue_label"]["runInputsSchema"] is None
     assert types["github.pr"]["retrySafe"] is False

@@ -41,6 +41,7 @@ class IssueCode(StrEnum):
     LOOP_LIMIT_INVALID = "LOOP_LIMIT_INVALID"
     TOO_MANY_LOOPS = "TOO_MANY_LOOPS"
     LOOP_INPUT_NOT_LOOP = "LOOP_INPUT_NOT_LOOP"
+    RUNNER_INCAPABLE = "RUNNER_INCAPABLE"
 
 
 ISSUE_MESSAGES: dict[IssueCode, str] = {
@@ -63,6 +64,7 @@ ISSUE_MESSAGES: dict[IssueCode, str] = {
     IssueCode.LOOP_LIMIT_INVALID: f"되돌림 횟수 상한은 1~{MAX_LOOP_ITERATIONS}입니다",
     IssueCode.TOO_MANY_LOOPS: f"되돌림 연결은 흐름 하나에 {MAX_LOOPS}개까지 둘 수 있습니다",
     IssueCode.LOOP_INPUT_NOT_LOOP: "되돌림 입력에는 되돌림 연결만 둘 수 있습니다",
+    IssueCode.RUNNER_INCAPABLE: "이 실행기로는 할 수 없는 노드입니다(설계·리뷰는 읽기 전용, 구현은 샌드박스 안 쓰기가 필요)",
 }
 
 
@@ -93,6 +95,7 @@ def validate_graph(graph: Graph, registry: NodeRegistry) -> list[ValidationIssue
     if edge_issues:
         return issues
     issues += _check_required_inputs(graph, definitions)
+    issues += _check_runner_capabilities(graph, definitions)
     cycle = _has_cycle(graph)
     if cycle:
         return [*issues, ValidationIssue(IssueCode.CYCLE)]
@@ -223,6 +226,24 @@ def _check_required_inputs(graph: Graph, definitions: dict[str, NodeDefinition])
     return issues
 
 
+def _check_runner_capabilities(graph: Graph, definitions: dict[str, NodeDefinition]) -> list[ValidationIssue]:
+    nodes = {n.id: n for n in graph.nodes}
+    issues: list[ValidationIssue] = []
+    for index, edge in enumerate(graph.edges):
+        source, target = definitions.get(edge.source.node), definitions.get(edge.target.node)
+        if source is None or target is None:
+            continue
+        capabilities, needs = source.spec.runner_capabilities, target.spec.runner_needs
+        if capabilities is None or needs is None:
+            continue
+        provided = capabilities(nodes[edge.source.node].params)
+        if provided is not None and needs not in provided:
+            issues.append(
+                ValidationIssue(IssueCode.RUNNER_INCAPABLE, edge_index=index, node_id=edge.target.node)
+            )
+    return issues
+
+
 def _has_cycle(graph: Graph) -> bool:
     indegree = {n.id: 0 for n in graph.nodes}
     children: dict[str, list[str]] = {n.id: [] for n in graph.nodes}
@@ -245,8 +266,10 @@ def _check_reachable(graph: Graph, definitions: dict[str, NodeDefinition]) -> li
     starts = [n.id for n in graph.nodes if (d := definitions.get(n.id)) is not None and d.spec.trigger]
     if not starts:
         return []
-    reached = set(starts[:1])
-    queue = deque(starts[:1])
+    # 실행기 노드처럼 입력 없이 도는 노드도 시작점이다
+    sources = [n.id for n in graph.nodes if (d := definitions.get(n.id)) is not None and d.spec.source]
+    reached = {starts[0], *sources}
+    queue = deque([starts[0], *sources])
     while queue:
         current = queue.popleft()
         for edge in graph.forward_edges():

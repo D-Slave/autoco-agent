@@ -26,11 +26,21 @@ from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
 from autoco_agent.core.skills import ID_PATTERN, MAX_SKILLS_PER_NODE, compose_system_prompt
 from autoco_agent.nodes.change import FeedbackValue, feedback_prompt
-from autoco_agent.nodes.common import IssueValue, RepoValue, SpecValue, parse_input, tag
+from autoco_agent.nodes.common import (
+    RUNNER_INPUT_INVALID,
+    IssueValue,
+    RepoValue,
+    RunnerValue,
+    SpecValue,
+    parse_input,
+    runner_of_inputs,
+    runner_of_params,
+    tag,
+)
 from autoco_agent.nodes.readonly import run_readonly
 from autoco_agent.runtime.claude import ModelRun
 from autoco_agent.runtime.context import StepContext
-from autoco_agent.runtime.runners import RUNNER_TITLES, RunnerId, get_runner
+from autoco_agent.runtime.runners import MODEL_PATTERN, READONLY, RUNNER_TITLES, RunnerId, get_runner
 
 SKILL = Path(__file__).parent / "skills" / "design" / "SKILL.md"
 
@@ -60,7 +70,6 @@ RESULT_SCHEMA: dict[str, Any] = {
 }
 
 
-MODEL_PATTERN = r"^[A-Za-z0-9._\[\]-]{0,64}$"
 SkillId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
 LANGUAGE_LINES = {
     "ko": "설계 문서(title·markdown·tasks)는 한국어로 쓰세요.",
@@ -158,16 +167,45 @@ def write_system_prompt(ctx: StepContext) -> Path:
     return path
 
 
+class ParamsV4(BaseModel):
+    """v4: 실행기·모델은 `runner` 입력(실행기 노드)에서 온다(설계 P3 3.2)."""
+
+    model_config = ConfigDict(extra="forbid", title="AI 설계")
+
+    skills: list[SkillId] = Params.model_fields["skills"]  # type: ignore[assignment]
+    language: Literal["auto", "ko", "en"] = Params.model_fields["language"]  # type: ignore[assignment]
+    extraInstructions: str = ParamsV1.model_fields["extraInstructions"]  # type: ignore[assignment]
+
+    @field_validator("skills")
+    @classmethod
+    def _unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("duplicate skill")
+        return value
+
+
 async def execute(ctx: StepContext, params: Params | ParamsV1, inputs: dict[str, Any]) -> NodeResult:
-    return await _execute(ctx, params, inputs, sandboxed=False)
+    return await _execute(ctx, params, inputs, runner_of_params(params), sandboxed=False)
 
 
 async def execute_v3(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> NodeResult:
-    return await _execute(ctx, params, inputs, sandboxed=True)
+    return await _execute(ctx, params, inputs, runner_of_params(params), sandboxed=True)
+
+
+async def execute_v4(ctx: StepContext, params: ParamsV4, inputs: dict[str, Any]) -> NodeResult:
+    choice = runner_of_inputs(inputs)
+    if choice is None:
+        return Failed(StepErrorCode.INVALID_INPUT, RUNNER_INPUT_INVALID)
+    return await _execute(ctx, params, inputs, choice, sandboxed=True)
 
 
 async def _execute(
-    ctx: StepContext, params: Params | ParamsV1, inputs: dict[str, Any], *, sandboxed: bool
+    ctx: StepContext,
+    params: Params | ParamsV1 | ParamsV4,
+    inputs: dict[str, Any],
+    choice: RunnerValue,
+    *,
+    sandboxed: bool,
 ) -> NodeResult:
     issue = parse_input(IssueValue, inputs.get("issue"))
     repo = parse_input(RepoValue, inputs.get("repo"))
@@ -183,20 +221,20 @@ async def _execute(
     if not (ctx.work_dir / "repo").is_dir():
         return Failed(StepErrorCode.INVALID_INPUT, "가져온 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.MODEL)
-    language = params.language if isinstance(params, Params) else "auto"
+    language = params.language if isinstance(params, Params | ParamsV4) else "auto"
     prompt = build_prompt(issue, repo, params.extraInstructions, language, feedback)
     system_prompt = write_system_prompt(ctx)
     if ctx.skills:
         names = ", ".join(f"{s.name}({s.content_hash[:12]})" for s in ctx.skills)
         ctx.log("worker", f"추가 스킬 {len(ctx.skills)}개를 붙입니다: {names}")
     ctx.log(
-        "worker", f"{params.runner}로 읽기 전용 설계를 시작합니다" + (" (되돌림 반영)" if feedback else "")
+        "worker", f"{choice.runner}로 읽기 전용 설계를 시작합니다" + (" (되돌림 반영)" if feedback else "")
     )
     if sandboxed:
-        result = await run_readonly(ctx, params.runner, prompt, RESULT_SCHEMA, system_prompt, params.model)
+        result = await run_readonly(ctx, choice.runner, prompt, RESULT_SCHEMA, system_prompt, choice.model)
     else:
-        result = await get_runner(params.runner).run(ctx, prompt, RESULT_SCHEMA, system_prompt, params.model)
-    return _to_result(result, params.runner)
+        result = await get_runner(choice.runner).run(ctx, prompt, RESULT_SCHEMA, system_prompt, choice.model)
+    return _to_result(result, choice.runner)
 
 
 def _to_result(result: ModelRun, runner: str) -> NodeResult:
@@ -208,7 +246,7 @@ def _to_result(result: ModelRun, runner: str) -> NodeResult:
     return Succeeded({"spec": spec.model_dump(mode="json")}, usage=result.usage)
 
 
-DEFINITION = NodeDefinition(
+DEFINITION_V3 = NodeDefinition(
     NodeSpec(
         type="ai.design",
         type_version=3,
@@ -226,15 +264,31 @@ DEFINITION = NodeDefinition(
         timeout_seconds=1800,
         retry_safe=True,
         skill_stage="design",
+        deprecated=True,
     ),
     execute_v3,
 )
+DEFINITION = NodeDefinition(
+    replace(
+        DEFINITION_V3.spec,
+        type_version=4,
+        inputs=(
+            *DEFINITION_V3.spec.inputs[:2],
+            Port("runner", PortType.RUNNER, "실행기"),
+            DEFINITION_V3.spec.inputs[2],
+        ),
+        params_model=ParamsV4,
+        deprecated=False,
+        runner_needs=READONLY,
+    ),
+    execute_v4,
+)
 DEFINITION_V2 = NodeDefinition(
     replace(
-        DEFINITION.spec,
+        DEFINITION_V3.spec,
         type_version=2,
         description="이슈와 레포를 읽기 전용으로 읽고 설계 문서와 태스크 목록을 만든다",
-        inputs=DEFINITION.spec.inputs[:2],
+        inputs=DEFINITION_V3.spec.inputs[:2],
         deprecated=True,
     ),
     execute,
@@ -243,4 +297,4 @@ DEFINITION_V1 = NodeDefinition(
     replace(DEFINITION_V2.spec, type_version=1, params_model=ParamsV1, skill_stage=None),
     execute,
 )
-DEFINITIONS = (DEFINITION, DEFINITION_V2, DEFINITION_V1)
+DEFINITIONS = (DEFINITION, DEFINITION_V3, DEFINITION_V2, DEFINITION_V1)

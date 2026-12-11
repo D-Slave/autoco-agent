@@ -15,6 +15,7 @@ class PortType(StrEnum):
     FLOW = "flow"  # 값 없이 순서만 잇는다
     CHANGE = "change"  # 작업 폴더 브랜치의 커밋(구현이 낸 변경)
     FEEDBACK = "feedback"  # 되돌림: 리뷰 지적·검사 실패·반려 메모
+    RUNNER = "runner"  # 실행기와 모델(실행기 노드가 낸다, 설계 P3 3장)
 
 
 PORT_TYPE_TITLES: dict[PortType, str] = {
@@ -26,6 +27,7 @@ PORT_TYPE_TITLES: dict[PortType, str] = {
     PortType.FLOW: "순서",
     PortType.CHANGE: "변경",
     PortType.FEEDBACK: "되돌림",
+    PortType.RUNNER: "실행기",
 }
 
 

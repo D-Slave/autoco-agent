@@ -29,6 +29,7 @@ def test_node_types_lists_specs_and_schemas(api: TestClient) -> None:
         "flow",
         "change",
         "feedback",
+        "runner",
     }
     by_type = {n["type"]: n for n in body["nodeTypes"]}
     work = by_type["t.work"]
@@ -36,6 +37,7 @@ def test_node_types_lists_specs_and_schemas(api: TestClient) -> None:
         {"name": "in", "type": "issue", "title": "in", "required": True, "branch": False, "loopTarget": False}
     ]
     assert work["executesCommands"] is False and work["sandboxed"] is False
+    assert work["source"] is False and work["runnerNeeds"] is None
     assert work["paramsSchema"]["type"] == "object"
     assert work["paramsSchema"]["additionalProperties"] is False
     assert set(work["paramsSchema"]["properties"]) == {"label", "mode", "seconds"}

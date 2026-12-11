@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from autoco_agent.core.permissions import Permission
 from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
 from autoco_agent.core.skills import IMPLEMENT_FINAL_RULES, MAX_SKILLS_PER_NODE, compose_system_prompt
-from autoco_agent.nodes.ai_design import MODEL_PATTERN, SkillId
+from autoco_agent.nodes.ai_design import SkillId
 from autoco_agent.nodes.change import (
     ChangeValue,
     FeedbackValue,
@@ -33,11 +34,22 @@ from autoco_agent.nodes.change import (
     known_secrets,
     sensitive_paths,
 )
-from autoco_agent.nodes.common import ApprovalValue, RepoValue, SpecValue, github_failure, parse_input, tag
+from autoco_agent.nodes.common import (
+    RUNNER_INPUT_INVALID,
+    ApprovalValue,
+    RepoValue,
+    RunnerValue,
+    SpecValue,
+    github_failure,
+    parse_input,
+    runner_of_inputs,
+    runner_of_params,
+    tag,
+)
 from autoco_agent.runtime.claude import ModelRun
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.github import GitHub, GitHubError
-from autoco_agent.runtime.runners import RUNNER_TITLES, RunnerId, get_runner
+from autoco_agent.runtime.runners import MODEL_PATTERN, RUNNER_TITLES, SANDBOX_WRITE, RunnerId, get_runner
 from autoco_agent.runtime.sandbox import current_status, sandbox_session
 
 SKILL = Path(__file__).parent / "skills" / "implement" / "SKILL.md"
@@ -78,6 +90,16 @@ class Params(BaseModel):
         json_schema_extra={"x-widget": "textarea"},
     )
     maxTurns: int = Field(default=80, ge=1, le=200, title="최대 턴")
+
+
+class ParamsV2(BaseModel):
+    """v2: 실행기·모델은 `runner` 입력(실행기 노드)에서 온다(설계 P3 3.2)."""
+
+    model_config = ConfigDict(extra="forbid", title="AI 구현")
+
+    skills: list[SkillId] = Params.model_fields["skills"]  # type: ignore[assignment]
+    extraInstructions: str = Params.model_fields["extraInstructions"]  # type: ignore[assignment]
+    maxTurns: int = Params.model_fields["maxTurns"]  # type: ignore[assignment]
 
 
 def build_prompt(
@@ -122,6 +144,19 @@ async def _prepare_branch(github: GitHub, repo_dir: Path, branch: str, base: str
 
 
 async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> NodeResult:
+    return await _execute(ctx, params, inputs, runner_of_params(params))
+
+
+async def execute_v2(ctx: StepContext, params: ParamsV2, inputs: dict[str, Any]) -> NodeResult:
+    choice = runner_of_inputs(inputs)
+    if choice is None:
+        return Failed(StepErrorCode.INVALID_INPUT, RUNNER_INPUT_INVALID)
+    return await _execute(ctx, params, inputs, choice)
+
+
+async def _execute(
+    ctx: StepContext, params: Params | ParamsV2, inputs: dict[str, Any], choice: RunnerValue
+) -> NodeResult:
     repo = parse_input(RepoValue, inputs.get("repo"))
     spec = parse_input(SpecValue, inputs.get("spec"))
     raw_feedback = inputs.get("feedback")
@@ -155,16 +190,18 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
         ctx.log("worker", "추가 스킬: " + ", ".join(f"{s.name}({s.content_hash[:12]})" for s in ctx.skills))
     ctx.log(
         "worker",
-        f"{params.runner}로 샌드박스 안에서 구현을 시작합니다" + (" (되돌림 반영)" if feedback else ""),
+        f"{choice.runner}로 샌드박스 안에서 구현을 시작합니다" + (" (되돌림 반영)" if feedback else ""),
     )
-    result = await _run_model(ctx, params, prompt, system)
+    result = await _run_model(ctx, choice, params.maxTurns, prompt, system)
     if result.error is not None or result.output is None:
         return Failed(result.error or StepErrorCode.MODEL_FAILED, result.detail)
     return await _finish(ctx, github, repo, branch, result)
 
 
-async def _run_model(ctx: StepContext, params: Params, prompt: str, system: Path) -> ModelRun:
-    spec = get_runner(params.runner)
+async def _run_model(
+    ctx: StepContext, choice: RunnerValue, max_turns: int, prompt: str, system: Path
+) -> ModelRun:
+    spec = get_runner(choice.runner)
     async with sandbox_session(
         work_dir=ctx.work_dir,
         step_tmp=ctx.work_dir / "steps" / ctx.step_id,
@@ -182,10 +219,10 @@ async def _run_model(ctx: StepContext, params: Params, prompt: str, system: Path
             prompt,
             RESULT_SCHEMA,
             system,
-            params.model,
+            choice.model,
             write=True,
             sandbox=box,
-            max_turns=params.maxTurns,
+            max_turns=max_turns,
         )
 
 
@@ -230,7 +267,7 @@ async def _finish(
     return Succeeded({"change": change.model_dump(mode="json")}, usage=result.usage)
 
 
-DEFINITION = NodeDefinition(
+DEFINITION_V1 = NodeDefinition(
     NodeSpec(
         type="ai.implement",
         type_version=1,
@@ -251,6 +288,23 @@ DEFINITION = NodeDefinition(
         skill_stage="implement",
         executes_commands=True,
         sandboxed=True,
+        deprecated=True,
     ),
     execute,
 )
+DEFINITION = NodeDefinition(
+    replace(
+        DEFINITION_V1.spec,
+        type_version=2,
+        inputs=(
+            *DEFINITION_V1.spec.inputs[:2],
+            Port("runner", PortType.RUNNER, "실행기"),
+            *DEFINITION_V1.spec.inputs[2:],
+        ),
+        params_model=ParamsV2,
+        deprecated=False,
+        runner_needs=SANDBOX_WRITE,
+    ),
+    execute_v2,
+)
+DEFINITIONS = (DEFINITION, DEFINITION_V1)

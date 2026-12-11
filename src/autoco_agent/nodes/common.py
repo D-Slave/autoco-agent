@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.core.registry import Failed
 from autoco_agent.runtime.github import GitHubError
+from autoco_agent.runtime.runners import MODEL_PATTERN, RunnerId
 
 REPO_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$"
 _REPO = re.compile(REPO_PATTERN)
@@ -21,6 +22,29 @@ def valid_repo(value: str) -> bool:
     return (
         bool(_REPO.match(value)) and value.split("/", 1)[1] not in (".", "..") and not value.endswith(".git")
     )
+
+
+class RunnerValue(BaseModel):
+    """`runner` 포트 값: 실행기 노드가 고른 실행기와 모델(비우면 CLI 기본 모델)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    runner: RunnerId
+    model: str = Field(default="", pattern=MODEL_PATTERN, max_length=64)
+
+
+def runner_of_params(params: Any) -> RunnerValue:
+    """옛 버전 AI 작업 노드: 속성의 실행기·모델."""
+    return RunnerValue(runner=params.runner, model=params.model)
+
+
+def runner_of_inputs(inputs: dict[str, Any]) -> RunnerValue | None:
+    """새 버전 AI 작업 노드: `runner` 입력(실행기 노드). 틀리면 None(호출자가 INVALID_INPUT)."""
+    value: RunnerValue | None = parse_input(RunnerValue, inputs.get("runner"))
+    return value
+
+
+RUNNER_INPUT_INVALID = "실행기 입력이 올바르지 않습니다"
 
 
 class IssueValue(BaseModel):
