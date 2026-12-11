@@ -159,7 +159,7 @@ def recorded(bin_dir: Path) -> list[list[str]]:
     root = bin_dir / "notify"
     if not root.exists():
         return []
-    calls = sorted(root.iterdir(), key=lambda p: int(p.name))
+    calls = sorted((p for p in root.iterdir() if (p / "args").exists()), key=lambda p: int(p.name))
     return [(call / "args").read_bytes().decode().split("\0")[:-1] for call in calls]
 
 
