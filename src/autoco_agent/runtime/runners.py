@@ -29,6 +29,11 @@ from autoco_agent.runtime.sandbox import SandboxSession
 
 # 노드 설정의 실행기 칸(pydantic Literal). 등록부 `RUNNERS`의 열쇠와 같아야 한다(테스트가 본다)
 RunnerId = Literal["claude", "codex"]
+# 모델 이름 모양(직접 입력). 명령 인자로만 넘긴다
+MODEL_PATTERN = r"^[A-Za-z0-9._\[\]-]{0,64}$"
+# 능력 이름(AI 작업 노드의 `runner_needs`)
+READONLY = "readonly"
+SANDBOX_WRITE = "sandbox_write"
 
 
 class RunModel(Protocol):
@@ -82,6 +87,12 @@ class RunnerSpec:
     hint_outdated: str | None
     models: tuple[ModelChoice, ...]
     run: RunModel
+
+    @property
+    def capabilities(self) -> frozenset[str]:
+        return frozenset(
+            name for name, has in ((READONLY, self.readonly), (SANDBOX_WRITE, self.sandbox_write)) if has
+        )
 
     def too_old(self, version: tuple[int, int, int] | None) -> bool | None:
         """최소 버전보다 낮은가. 최소 버전이 없거나 버전을 읽지 못했으면 None."""

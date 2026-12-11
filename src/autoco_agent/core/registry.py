@@ -41,6 +41,9 @@ ParamsModel = type[BaseModel]
 Execute = Callable[[Any, Any, dict[str, Any]], Awaitable[NodeResult]]
 # 사람 결정(승인 여부, 메모) → 출력 포트 값
 Decide = Callable[[bool, str], dict[str, Any]]
+# 실행기 노드의 속성 → 그 실행기가 할 수 있는 일(`readonly`·`sandbox_write`). 저장 때 능력 검사에 쓴다(설계 P3 3.2).
+# 실행기를 알 수 없으면 None(속성 검사가 따로 알린다)
+RunnerCapabilities = Callable[[dict[str, Any]], frozenset[str] | None]
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,12 @@ class NodeSpec:
     deprecated: bool = False
     # 샌드박스 안에서 도는 노드(샌드박스를 못 쓰면 시작하지 않는다)
     sandboxed: bool = False
+    # 입력 없이 실행 시작 때 도는 노드(실행기). 트리거가 아니어도 시작 노드처럼 닿을 수 있는 것으로 본다
+    source: bool = False
+    # 실행기 노드만: 속성으로 정해지는 능력
+    runner_capabilities: RunnerCapabilities | None = None
+    # AI 작업 노드만: `runner` 입력의 실행기에 있어야 하는 능력
+    runner_needs: str | None = None
 
     def input(self, name: str) -> Port | None:
         return next((p for p in self.inputs if p.name == name), None)
@@ -93,6 +102,8 @@ class NodeRegistry:
             raise ValueError(f"duplicate node type {key}")
         if definition.spec.human and definition.decide is None:
             raise ValueError("human node needs decide")
+        if definition.spec.source and (definition.spec.inputs or definition.spec.trigger):
+            raise ValueError("source node takes no inputs and is not a trigger")
         for port in definition.spec.inputs:
             if port.loop_target and (port.required or port.type.value != "feedback"):
                 raise ValueError("loop target input must be an optional feedback port")

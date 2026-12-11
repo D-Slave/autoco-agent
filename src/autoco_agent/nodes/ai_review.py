@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -17,15 +18,24 @@ from autoco_agent.core.permissions import Permission
 from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
 from autoco_agent.core.skills import MAX_SKILLS_PER_NODE, REVIEW_FINAL_RULES, compose_system_prompt
-from autoco_agent.nodes.ai_design import MODEL_PATTERN, SkillId
+from autoco_agent.nodes.ai_design import SkillId
 from autoco_agent.nodes.ai_implement import write_prompt_file
 from autoco_agent.nodes.change import ChangeValue, make_feedback
-from autoco_agent.nodes.common import SpecValue, github_failure, parse_input, tag
+from autoco_agent.nodes.common import (
+    RUNNER_INPUT_INVALID,
+    RunnerValue,
+    SpecValue,
+    github_failure,
+    parse_input,
+    runner_of_inputs,
+    runner_of_params,
+    tag,
+)
 from autoco_agent.nodes.readonly import run_readonly
 from autoco_agent.runtime.claude import ModelRun
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.github import GitHub, GitHubError
-from autoco_agent.runtime.runners import RUNNER_TITLES, RunnerId
+from autoco_agent.runtime.runners import MODEL_PATTERN, READONLY, RUNNER_TITLES, RunnerId
 
 SKILL = Path(__file__).parent / "skills" / "review" / "SKILL.md"
 SEVERITIES = ("blocker", "major", "minor")
@@ -83,6 +93,16 @@ class Params(BaseModel):
     )
 
 
+class ParamsV2(BaseModel):
+    """v2: 실행기·모델은 `runner` 입력(실행기 노드)에서 온다(설계 P3 3.2)."""
+
+    model_config = ConfigDict(extra="forbid", title="AI 코드 리뷰")
+
+    skills: list[SkillId] = Params.model_fields["skills"]  # type: ignore[assignment]
+    blockOn: Literal["blocker", "major"] = Params.model_fields["blockOn"]  # type: ignore[assignment]
+    extraInstructions: str = Params.model_fields["extraInstructions"]  # type: ignore[assignment]
+
+
 def build_prompt(spec: SpecValue, change: ChangeValue, diff: str, extra: str) -> str:
     files = "\n".join(f"- {f.path} (+{f.added} -{f.removed}, {f.status})" for f in change.files)
     parts = [
@@ -100,6 +120,19 @@ def build_prompt(spec: SpecValue, change: ChangeValue, diff: str, extra: str) ->
 
 
 async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> NodeResult:
+    return await _execute(ctx, params, inputs, runner_of_params(params))
+
+
+async def execute_v2(ctx: StepContext, params: ParamsV2, inputs: dict[str, Any]) -> NodeResult:
+    choice = runner_of_inputs(inputs)
+    if choice is None:
+        return Failed(StepErrorCode.INVALID_INPUT, RUNNER_INPUT_INVALID)
+    return await _execute(ctx, params, inputs, choice)
+
+
+async def _execute(
+    ctx: StepContext, params: Params | ParamsV2, inputs: dict[str, Any], choice: RunnerValue
+) -> NodeResult:
     spec = parse_input(SpecValue, inputs.get("spec"))
     change = parse_input(ChangeValue, inputs.get("change"))
     repo_dir = ctx.work_dir / "repo"
@@ -124,8 +157,8 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
         f"{ctx.node_id}.md",
     )
     prompt = build_prompt(spec, change, diff, params.extraInstructions)
-    ctx.log("worker", f"{params.runner}로 읽기 전용 리뷰를 시작합니다")
-    result = await run_readonly(ctx, params.runner, prompt, RESULT_SCHEMA, system, params.model)
+    ctx.log("worker", f"{choice.runner}로 읽기 전용 리뷰를 시작합니다")
+    result = await run_readonly(ctx, choice.runner, prompt, RESULT_SCHEMA, system, choice.model)
     try:
         await github.git(["checkout", "-q", change.branch], repo_dir)
     except GitHubError as error:
@@ -157,7 +190,7 @@ def _to_result(result: ModelRun, change: ChangeValue, block_on: str) -> NodeResu
     return Succeeded({"approved": change.model_dump(mode="json")}, usage=result.usage)
 
 
-DEFINITION = NodeDefinition(
+DEFINITION_V1 = NodeDefinition(
     NodeSpec(
         type="ai.review",
         type_version=1,
@@ -174,6 +207,19 @@ DEFINITION = NodeDefinition(
         timeout_seconds=1800,
         retry_safe=True,
         skill_stage="review",
+        deprecated=True,
     ),
     execute,
 )
+DEFINITION = NodeDefinition(
+    replace(
+        DEFINITION_V1.spec,
+        type_version=2,
+        inputs=(*DEFINITION_V1.spec.inputs, Port("runner", PortType.RUNNER, "실행기")),
+        params_model=ParamsV2,
+        deprecated=False,
+        runner_needs=READONLY,
+    ),
+    execute_v2,
+)
+DEFINITIONS = (DEFINITION, DEFINITION_V1)

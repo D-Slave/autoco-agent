@@ -1,7 +1,8 @@
 """설계 페이지 API: 기본값(`GET/PUT /api/design/settings`), 새 설계(`POST /api/design/runs`), 설계 기록(`GET /api/design/runs`).
 
 새 설계는 고른 흐름의 사본에서 `ai.design` 속성(실행기·모델·스킬·문서 언어·추가 지시)만 바꾸고, `github.pr`의 문서 경로를
-기본값으로 넣어 실행을 만든다(흐름 원본은 바뀌지 않는다). 옛 버전(typeVersion 1) 노드는 이 사본에서 2로 올린다.
+기본값으로 넣어 실행을 만든다(흐름 원본은 바뀌지 않는다). `ai.design`은 이 사본에서 속성에 실행기·모델이 있는 v3로 맞춘다
+(v4는 실행기를 실행기 노드에서 받지만, 설계 페이지는 실행기·모델을 직접 고른다. v4였으면 그 `runner` 입력 연결을 뗀다).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from autoco_agent.db import runs as runs_repo
 from autoco_agent.db import skills as skills_repo
 from autoco_agent.db.models import RunRow, RunSkillRow, StepRow
 from autoco_agent.nodes import ai_design, github_pr
+from autoco_agent.runtime.runners import MODEL_PATTERN, RunnerId
 from autoco_agent.runtime.views import run_summary_json
 
 router = APIRouter()
@@ -44,8 +46,8 @@ class DesignDefaults(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     flowId: str | None = Field(default=None, pattern=ID_PATTERN)
-    runner: Literal["claude", "codex"] = "claude"
-    model: str = Field(default="", pattern=ai_design.MODEL_PATTERN, max_length=64)
+    runner: RunnerId = "claude"
+    model: str = Field(default="", pattern=MODEL_PATTERN, max_length=64)
     skills: SkillIds = Field(default_factory=list)
     language: Literal["auto", "ko", "en"] = "auto"
     docPath: str = Field(default=github_pr.DEFAULT_DOC_PATH, max_length=github_pr.DOC_PATH_LIMIT)
@@ -69,7 +71,7 @@ class DesignOverrides(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    runner: Literal["claude", "codex"] | None = None
+    runner: RunnerId | None = None
     model: str | None = Field(default=None, max_length=64)
     skills: list[str] | None = Field(default=None, max_length=MAX_SKILLS_PER_NODE)
     language: Literal["auto", "ko", "en"] | None = None
@@ -148,13 +150,14 @@ def _design_params(
 
 
 def design_graph(graph: Graph, body: DesignRunCreate, defaults: DesignDefaults) -> Graph:
-    """실행 사본: ai.design 속성을 바꾸고(v2로), github.pr 문서 경로를 기본값으로(v2로)."""
+    """실행 사본: ai.design 속성을 바꾸고(v3로), github.pr 문서 경로를 기본값으로(v2로)."""
     copy = Graph.model_validate(graph.to_json())
     trigger, design = _single(copy, TRIGGER_TYPE), _single(copy, DESIGN_TYPE)
     if trigger is None or design is None:
         raise ApiError(422, "DESIGN_FLOW_INVALID")
     design.params = _design_params(body.design, defaults, design.params)
-    design.type_version = ai_design.DEFINITION.spec.type_version
+    design.type_version = ai_design.DEFINITION_V3.spec.type_version
+    copy.edges = [e for e in copy.edges if (e.target.node, e.target.port) != (design.id, "runner")]
     for node in copy.nodes:
         if node.type == PR_TYPE:
             node.params = {**node.params, "docPath": defaults.docPath}

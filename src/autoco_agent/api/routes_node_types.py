@@ -46,6 +46,9 @@ def node_type_json(definition: NodeDefinition) -> dict[str, Any]:
         "deprecated": spec.deprecated,
         "executesCommands": spec.executes_commands,
         "sandboxed": spec.sandboxed,
+        # 설계 P3 3장: 입력 없이 시작 때 도는 노드(실행기), AI 작업 노드가 실행기에 바라는 능력
+        "source": spec.source,
+        "runnerNeeds": spec.runner_needs,
     }
 
 

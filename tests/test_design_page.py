@@ -192,8 +192,11 @@ def test_v1_flow_still_runs(api: TestClient, world: World) -> None:
 def test_node_types_expose_skill_picker_and_versions(api: TestClient) -> None:
     types = {(n["type"], n["typeVersion"]): n for n in api.get("/api/node-types").json()["nodeTypes"]}
     design = types[("ai.design", 3)]
-    assert (design["skillStage"], design["deprecated"]) == ("design", False)
+    assert (design["skillStage"], design["deprecated"]) == ("design", True)
     assert [p["name"] for p in design["inputs"]] == ["issue", "repo", "feedback"]
+    latest = types[("ai.design", 4)]
+    assert (latest["skillStage"], latest["deprecated"]) == ("design", False)
+    assert [p["name"] for p in latest["inputs"]] == ["issue", "repo", "runner", "feedback"]
     assert types[("ai.design", 2)]["deprecated"] is True
     assert [p["name"] for p in types[("ai.design", 2)]["inputs"]] == ["issue", "repo"]
     skills = design["paramsSchema"]["properties"]["skills"]
