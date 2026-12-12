@@ -635,11 +635,14 @@ export interface SetupReport {
   done: boolean;
 }
 
-export type RepoCheckKey = "exists" | "push" | "defaultBranch" | "checksConfig" | "label";
+export type RepoCheckKey = "exists" | "push" | "defaultBranch" | "checksConfig" | "label" | "localChecksConfig";
+
+/** 로컬 `.autoco-agent.yml` 줄의 상태(P4 API 5장). */
+export type LocalConfigState = "same" | "differs" | "localOnly" | "missing" | "invalid" | "unreadable" | "skipped";
 
 export interface RepoCheckResult {
   repo: string;
-  checks: { key: RepoCheckKey; passed: boolean | null; detail: string | null }[];
+  checks: { key: RepoCheckKey; passed: boolean | null; detail: string | null; state?: LocalConfigState }[];
   setupHosts: string[];
   passed: boolean;
 }

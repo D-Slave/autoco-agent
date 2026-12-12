@@ -196,3 +196,21 @@ class NotificationSentRow(SQLModel, table=True):
     run_id: str = Field(max_length=32)
     event_key: str = Field(max_length=80)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class RepoRow(SQLModel, table=True):
+    """등록한 레포(설계 P4 4.1). 로컬 폴더는 읽기만 한다(그 폴더에서 실행하지 않는다)."""
+
+    __tablename__ = "repos"
+    __table_args__ = (Index("ux_repos_repo_lower", "repo_lower", unique=True),)
+
+    id: str = Field(primary_key=True, max_length=32)
+    repo: str = Field(max_length=200)
+    # 같은 레포를 대소문자만 다르게 두 번 넣지 않도록
+    repo_lower: str = Field(max_length=200)
+    title: str = Field(max_length=200)
+    local_path: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    created_at: datetime = Field(default_factory=utcnow)
+    last_checked_at: datetime | None = None
+    last_passed: bool | None = None
+    last_check_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
