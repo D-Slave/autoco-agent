@@ -245,10 +245,11 @@ def test_skill_unavailable_blocks_run(api: TestClient) -> None:
             1,
             reason,
         )
-    # 흐름 실행 경로도 같은 검사
+    # 흐름 실행 경로도 같은 검사(속성에서 스킬을 고르는 옛 버전 v4)
     flow = api.get(f"/api/flows/{flow_id}").json()
     for node in flow["graph"]["nodes"]:
         if node["id"] == "design":
+            node["typeVersion"] = 4
             node["params"]["skills"] = [disabled["id"]]
     api.put(
         f"/api/flows/{flow_id}",

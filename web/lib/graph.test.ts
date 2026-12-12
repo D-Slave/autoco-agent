@@ -54,7 +54,8 @@ const TYPES = [
   spec("github.clone", "github", [port("issue", "issue")], [port("repo", "repo")]),
   spec("runner.select", "runner", [], [port("runner", "runner")], { source: true }),
   spec("ai.design", "ai", [port("issue", "issue"), port("repo", "repo"), port("runner", "runner")], [port("spec", "spec")], {
-    typeVersion: 4,
+    typeVersion: 5,
+    skillsFromRunner: true,
   }),
   spec("human.approval", "human", [port("spec", "spec")], [port("approval", "approval")], { human: true }),
   spec("github.pr", "github", [port("repo", "repo"), port("spec", "spec"), port("approval", "approval")], [port("pr", "pr")], {
@@ -165,13 +166,13 @@ describe("graph edits", () => {
     }
   });
 
-  it("example graph uses the same node versions as the server seed (runner node, design v4, PR v2)", () => {
+  it("example graph uses the same node versions as the server seed (runner node, design v5, PR v2)", () => {
     const versions = Object.fromEntries(exampleGraph().nodes.map((n) => [n.type, n.typeVersion]));
     expect(versions).toEqual({
       "trigger.manual": 1,
       "github.clone": 1,
       "runner.select": 1,
-      "ai.design": 4,
+      "ai.design": 5,
       "human.approval": 1,
       "github.pr": 2,
     });

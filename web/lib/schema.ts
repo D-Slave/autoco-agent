@@ -56,23 +56,29 @@ export interface SkillFieldSchema {
   name: string;
   title: string;
   description?: string;
-  stage: SkillStage;
+  /** 그 단계 스킬만 고른다. 스킬 노드(`x-skill-single`)는 단계가 없다(이은 AI 작업 노드가 정한다) */
+  stage: SkillStage | null;
   maxItems: number;
+  /** 스킬 노드: 스킬 하나만(P4 API 1.3) */
+  single: boolean;
 }
 
 const SKILL_STAGES: readonly SkillStage[] = ["design", "implement", "review", "test"];
 
 function parseSkillField(name: string, raw: unknown): SkillFieldSchema | null {
   if (!isRecord(raw) || raw.type !== "array" || raw["x-widget"] !== "skill-picker") return null;
+  const single = raw["x-skill-single"] === true;
   const stage = raw["x-skill-stage"];
-  if (typeof stage !== "string" || !SKILL_STAGES.includes(stage as SkillStage)) return null;
+  const known = typeof stage === "string" && SKILL_STAGES.includes(stage as SkillStage);
+  if (!known && !single) return null;
   const maxItems = optionalNumber(raw.maxItems);
   return {
     name,
     title: optionalString(raw.title) ?? name,
     description: optionalString(raw.description),
-    stage: stage as SkillStage,
-    maxItems: maxItems !== undefined && maxItems > 0 ? Math.floor(maxItems) : 8,
+    stage: known ? (stage as SkillStage) : null,
+    maxItems: single ? 1 : maxItems !== undefined && maxItems > 0 ? Math.floor(maxItems) : 8,
+    single,
   };
 }
 

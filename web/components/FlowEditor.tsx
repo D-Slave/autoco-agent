@@ -7,13 +7,14 @@ import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavaila
 import { FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
 import { RunStartDialog } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
-import { SkillPickerField } from "@/components/SkillPicker";
+import { SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
 import { StringListField } from "@/components/StringListField";
 import { useApi } from "@/components/SessionProvider";
 import { ApiError, errorText } from "@/lib/api";
 import {
   addNode,
-  convertToRunnerNodes,
+  aiNodesFed,
+  convertToNewNodes,
   edgeKey,
   groupByCategory,
   indexIssues,
@@ -23,7 +24,9 @@ import {
   portTypeTitle,
   removeEdge,
   removeNode,
-  runnerUpgradeOf,
+  issueText,
+  placesLikeRunner,
+  upgradeOf,
   setLoopMax,
   setParams,
   specOf,
@@ -119,7 +122,8 @@ function EditorBody({
   useLeaveGuard(dirty);
   const sandboxUnavailable = useSandboxUnavailable(graph.nodes.some((n) => specOf(index, n)?.sandboxed === true));
   const tools = useEnvironmentTools(graph.nodes.some((n) => specOf(index, n)?.source === true));
-  const upgradable = graph.nodes.filter((n) => runnerUpgradeOf(index, n) !== undefined).length;
+  const skillList = useSkills(null, graph.nodes.some((n) => specOf(index, n)?.skillRelay === true));
+  const upgradable = graph.nodes.filter((n) => upgradeOf(index, n) !== undefined).length;
   const labelTrigger = saved.trigger === LABEL_TRIGGER;
 
   // 노드와 연결 중 하나만 골라 오른쪽에 속성을 보인다
@@ -252,8 +256,8 @@ function EditorBody({
   };
 
   const addByClick = (spec: NodeTypeSpec) => {
-    if (spec.source === true) {
-      // 실행기 노드는 AI 작업 노드 앞(위)에 놓이도록 흐름 아래 왼쪽에
+    if (placesLikeRunner(spec)) {
+      // 실행기·스킬 노드는 AI 작업 노드 앞(위)에 놓이도록 흐름 아래 왼쪽에
       const minX = graph.nodes.reduce((m, n) => Math.min(m, n.position.x), Infinity);
       const maxY = graph.nodes.reduce((m, n) => Math.max(m, n.position.y), -200);
       dropType(typeKey(spec.type, spec.typeVersion), { x: Number.isFinite(minX) ? minX : 0, y: maxY + 200 });
@@ -264,7 +268,7 @@ function EditorBody({
   };
 
   const convertRunners = () => {
-    const result = convertToRunnerNodes(graph, index);
+    const result = convertToNewNodes(graph, index);
     if (!result.ok) {
       setBanner({ tone: "warn", text: result.reason });
       return;
@@ -274,7 +278,10 @@ function EditorBody({
     setFitKey((k) => k + 1);
     setBanner({
       tone: "ok",
-      text: `AI 작업 노드 ${result.converted}개를 새 버전으로 바꾸고 실행기 노드 ${result.added}개를 이었습니다. 확인하고 저장하세요.`,
+      text:
+        `AI 작업 노드 ${result.converted}개를 새 버전으로 바꾸고 실행기 노드 ${result.added}개` +
+        (result.skillNodes > 0 ? `·스킬 노드 ${result.skillNodes}개` : "") +
+        "를 이었습니다. 확인하고 저장하세요.",
     });
   };
 
@@ -352,11 +359,11 @@ function EditorBody({
       {upgradable > 0 && (
         <div className="alert alert-info" data-testid="runner-upgrade">
           <span>
-            옛 AI 작업 노드 {upgradable}개가 속성에서 실행기·모델을 고릅니다. 그대로도 돌지만, 실행기 노드로 바꾸면 실행기를 노드 하나에서 바꿀 수
-            있습니다.
+            옛 AI 작업 노드 {upgradable}개가 속성에서 실행기·모델이나 스킬을 고릅니다. 그대로도 돌지만, 새 노드 모양으로 바꾸면 실행기와 스킬을
+            노드로 이어 바꿀 수 있습니다.
           </span>
           <button type="button" className="btn btn-small" onClick={convertRunners}>
-            실행기 노드로 바꾸기
+            새 노드 모양으로 바꾸기
           </button>
         </div>
       )}
@@ -390,6 +397,7 @@ function EditorBody({
           onSelectEdge={setSelectedEdge}
           sandboxUnavailable={sandboxUnavailable}
           tools={tools}
+          skills={skillList.data?.skills}
           fitKey={fitKey}
           issues={issues}
           onGraphChange={changeGraph}
@@ -551,7 +559,7 @@ function NodeProperties({
             .filter((i) => i.code !== "INVALID_PARAMS" || !i.field)
             .map((issue, i) => (
               <li key={i}>
-                {issue.message}
+                {issueText(issue)}
                 {issue.port && <span className="muted"> ({issue.port})</span>}
               </li>
             ))}
@@ -580,7 +588,18 @@ function NodeProperties({
           )}
         </p>
       )}
-      {parsed?.skillFields.map((field) => (
+      {parsed?.skillFields.map((field) =>
+        field.single || field.stage === null ? (
+          <SingleSkillField
+            key={field.name}
+            title={field.title}
+            description={field.description}
+            value={skillValues[field.name] ?? []}
+            idPrefix={`param-${node.id}-${field.name}`}
+            stages={[...new Set(aiNodesFed(graph, index, node.id).flatMap((n) => specOf(index, n)?.skillStage ?? []))]}
+            onChange={(next) => onChange((g) => setParams(g, node.id, { ...values, ...skillValues, [field.name]: next }))}
+          />
+        ) : (
         <SkillPickerField
           key={field.name}
           title={field.title}
@@ -591,7 +610,8 @@ function NodeProperties({
           idPrefix={`param-${node.id}-${field.name}`}
           onChange={(next) => onChange((g) => setParams(g, node.id, { ...values, ...skillValues, [field.name]: next }))}
         />
-      ))}
+        ),
+      )}
       {parsed?.listFields.map((field) => (
         <StringListField
           key={field.name}
@@ -663,7 +683,7 @@ function EdgeProperties({
       {issues.length > 0 && (
         <ul className="issue-list">
           {issues.map((issue, i) => (
-            <li key={i}>{issue.message}</li>
+            <li key={i}>{issueText(issue)}</li>
           ))}
         </ul>
       )}
@@ -691,7 +711,7 @@ function ValidationList({ validation, onSelect }: { validation: Validation; onSe
               ) : issue.edgeIndex !== null ? (
                 <span className="muted">연결 {issue.edgeIndex + 1}</span>
               ) : null}{" "}
-              {issue.message}
+              {issueText(issue)}
               {issue.port && <span className="muted"> ({issue.port})</span>}
               {issue.field && <span className="muted"> ({issue.field})</span>}
             </li>

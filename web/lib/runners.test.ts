@@ -1,7 +1,7 @@
 // 실행기(설계 P3): 팔레트 묶음, 옛 흐름 바꾸기, 모델 칸, 실행기 상태. 노드 종류는 서버 등록부에서 뽑은 fixture.
 import { describe, expect, it } from "vitest";
 import nodeTypes from "@/test/nodeTypesP3.json";
-import { convertToRunnerNodes, groupByCategory, indexNodeTypes, runnerNodeSpec, runnerUpgradeOf, specOf } from "@/lib/graph";
+import { convertToNewNodes, groupByCategory, indexNodeTypes, runnerNodeSpec, upgradeOf, specOf } from "@/lib/graph";
 import { noRunnerReady, runnerState, runnerSummary, runnerUsageLabel, toolReady } from "@/lib/runners";
 import { modelsFor, parseFormSchema, widgetOf, withFieldValue } from "@/lib/schema";
 import type { Graph, GraphNode, NodeTypeSpec, ToolInfo } from "@/lib/types";
@@ -50,14 +50,14 @@ describe("팔레트 묶음(설계 P3 6장)", () => {
 describe("실행기 노드로 바꾸기(설계 P3 5장)", () => {
   it("옛 AI 작업 노드만 바꿀 대상이고, 새 버전은 아니다", () => {
     expect(runnerNodeSpec(index)?.type).toBe("runner.select");
-    expect(runnerUpgradeOf(index, node("d", "ai.design", 3))?.typeVersion).toBe(4);
-    expect(runnerUpgradeOf(index, node("d", "ai.design", 1))?.typeVersion).toBe(4);
-    expect(runnerUpgradeOf(index, node("d", "ai.design", 4))).toBeUndefined();
-    expect(runnerUpgradeOf(index, node("c", "github.clone", 1))).toBeUndefined();
+    expect(upgradeOf(index, node("d", "ai.design", 3))?.typeVersion).toBe(4);
+    expect(upgradeOf(index, node("d", "ai.design", 1))?.typeVersion).toBe(4);
+    expect(upgradeOf(index, node("d", "ai.design", 4))).toBeUndefined();
+    expect(upgradeOf(index, node("c", "github.clone", 1))).toBeUndefined();
   });
 
   it("실행기·모델 조합마다 실행기 노드 하나, 같은 조합은 같이 쓰고 노드를 새 버전으로", () => {
-    const result = convertToRunnerNodes(oldGraph(), index);
+    const result = convertToNewNodes(oldGraph(), index);
     if (!result.ok) throw new Error(result.reason);
     expect([result.converted, result.added]).toEqual([3, 2]);
     const byId = new Map(result.graph.nodes.map((n) => [n.id, n]));
@@ -78,16 +78,16 @@ describe("실행기 노드로 바꾸기(설계 P3 5장)", () => {
   it("같은 조합의 실행기 노드가 이미 있으면 그것을 쓴다", () => {
     const graph = oldGraph();
     graph.nodes.push(node("mine", "runner.select", 1, { runner: "codex", model: "" }));
-    const result = convertToRunnerNodes(graph, index);
+    const result = convertToNewNodes(graph, index);
     if (!result.ok) throw new Error(result.reason);
     expect(result.added).toBe(1);
     expect(result.graph.edges.find((e) => e.to.node === "review" && e.to.port === "runner")?.from.node).toBe("mine");
   });
 
   it("바꿀 노드가 없으면 알린다", () => {
-    const converted = convertToRunnerNodes(oldGraph(), index);
+    const converted = convertToNewNodes(oldGraph(), index);
     if (!converted.ok) throw new Error(converted.reason);
-    expect(convertToRunnerNodes(converted.graph, index)).toEqual({ ok: false, reason: "바꿀 옛 AI 작업 노드가 없습니다" });
+    expect(convertToNewNodes(converted.graph, index)).toEqual({ ok: false, reason: "바꿀 옛 AI 작업 노드가 없습니다" });
   });
 });
 

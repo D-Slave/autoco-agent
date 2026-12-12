@@ -13,17 +13,88 @@ import {
   moveSkill,
   needsTrust,
   removeSkill,
+  SKILL_REASON_TEXT,
   sourceText,
   STAGE_LABELS,
+  stageProblem,
   usable,
 } from "@/lib/skills";
 import type { Skill, SkillStage } from "@/lib/types";
 
-/** 그 단계 스킬 목록(꺼진 것 포함, 내장이 맨 앞). */
-export function useSkills(stage: SkillStage | null) {
+/** 그 단계 스킬 목록(꺼진 것 포함, 내장이 맨 앞). `needed`가 거짓이면 묻지 않는다. */
+export function useSkills(stage: SkillStage | null, needed = true) {
   const api = useApi();
   const path = stage ? `/api/skills?stage=${stage}` : "/api/skills";
-  return useLoad(path, () => api.get<{ skills: Skill[] }>(path));
+  return useLoad(needed ? path : null, () => api.get<{ skills: Skill[] }>(path));
+}
+
+/**
+ * 스킬 노드의 스킬 하나 고르기(설계 P4 2장). 단계는 이 줄에 이은 AI 작업 노드가 정하므로, 고른 스킬을
+ * 그 노드들의 단계마다 쓸 수 있는지 아래에 보인다(저장 검사와 같은 규칙). 내장 스킬은 노드가 늘 붙여서 목록에 없다.
+ */
+export function SingleSkillField({
+  title,
+  description,
+  value,
+  onChange,
+  idPrefix,
+  stages,
+}: {
+  title: string;
+  description?: string;
+  value: string[];
+  onChange: (next: string[]) => void;
+  idPrefix: string;
+  /** 이 줄에 이은 AI 작업 노드의 단계(중복 없음) */
+  stages: SkillStage[];
+}) {
+  const skills = useSkills(null);
+  const list = (skills.data?.skills ?? []).filter((s) => !s.builtin);
+  const chosenId = value[0] ?? "";
+  const chosen = list.find((s) => s.id === chosenId);
+  const id = `${idPrefix}-select`;
+  return (
+    <div className="field skill-field" data-field={idPrefix}>
+      <label htmlFor={id}>{title}</label>
+      {description && <p className="help">{description}</p>}
+      <ErrorBox error={skills.error} onRetry={skills.reload} />
+      {skills.data ? (
+        <>
+          <select id={id} value={chosenId} onChange={(e) => onChange(e.target.value ? [e.target.value] : [])}>
+            <option value="">스킬을 고르세요</option>
+            {chosenId && !chosen && <option value={chosenId}>없는 스킬({chosenId.slice(0, 8)})</option>}
+            {list.map((skill) => (
+              <option key={skill.id} value={skill.id}>
+                {skill.name} · {skill.stages.map((s) => STAGE_LABELS[s]).join("·")}
+                {skill.enabled ? "" : " (꺼짐)"}
+              </option>
+            ))}
+          </select>
+          {chosen && <p className="muted small">{sourceText(chosen)}</p>}
+          {list.length === 0 && (
+            <p className="muted small">
+              내 스킬이 없습니다. <GuardedLink href="/skills/">스킬</GuardedLink>에서 올리거나 들여오세요.
+            </p>
+          )}
+          {chosenId && stages.length > 0 && (
+            <ul className="skill-stage-checks small" data-testid={`${idPrefix}-stages`}>
+              {stages.map((stage) => {
+                const problem = stageProblem(chosen, stage);
+                return (
+                  <li key={stage} className={problem ? "warn-text" : "ok-text"} data-stage={stage} data-ok={problem ? "false" : "true"}>
+                    {STAGE_LABELS[stage]}: {problem ? SKILL_REASON_TEXT[problem] : "쓸 수 있음"}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {stages.length === 0 && <p className="muted small">이 줄을 AI 작업 노드의 실행기 입력에 이으면 그 노드가 이 스킬을 붙입니다.</p>}
+        </>
+      ) : (
+        !skills.error && <p className="muted small">불러오는 중…</p>
+      )}
+    </div>
+  );
 }
 
 /**

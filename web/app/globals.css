@@ -21,6 +21,7 @@
   --cat-human: #c26a00;
   --cat-check: #5a7d1a;
   --cat-runner: #b0306e;
+  --cat-skill: #8a5a00;
   color-scheme: light;
 }
 
@@ -47,6 +48,7 @@
     --cat-human: #f0a24a;
     --cat-check: #9fcc5a;
     --cat-runner: #ec7fb5;
+    --cat-skill: #e0b45c;
     color-scheme: dark;
   }
 }
@@ -503,6 +505,9 @@ textarea {
 }
 .cat-runner {
   border-left-color: var(--cat-runner);
+}
+.cat-skill {
+  border-left-color: var(--cat-skill);
 }
 
 .canvas {
@@ -1219,6 +1224,16 @@ textarea {
 }
 
 /* 실행기 노드(설계 P3 6장): 고른 실행기·모델과 환경 점검 상태 */
+.canvas-node-skill,
+.canvas-node-skills {
+  margin: 0.2rem 0;
+  overflow-wrap: anywhere;
+}
+.skill-stage-checks {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0;
+}
 .canvas-node-runner {
   display: flex;
   flex-wrap: wrap;
