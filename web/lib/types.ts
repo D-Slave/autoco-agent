@@ -213,6 +213,8 @@ export interface TokenTotals {
 
 export interface RunUsage extends TokenTotals {
   modelSteps: number;
+  /** 도중까지만 센 모델 단계 수(P5). P5 전 서버 응답에는 없다 */
+  partialSteps?: number;
 }
 
 export interface RunPage {
@@ -242,6 +244,10 @@ export interface Usage {
   costUsd?: number | null;
   durationMs?: number | null;
   numTurns?: number | null;
+  /** 모델 결과가 끝까지 오지 않아(시간 초과·취소·재시작·CLI 오류) 흐름 중에 센 값(설계 P5 3.1). 비용을 모를 수 있다 */
+  partial?: boolean;
+  runner?: string | null;
+  model?: string | null;
 }
 
 export interface Step {

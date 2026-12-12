@@ -110,7 +110,10 @@ def test_usage_total_sums_tokens_and_marks_missing_cost() -> None:
         "costUsd": 0.5,
         "costComplete": False,
         "modelSteps": 3,
+        "partialSteps": 0,
     }
+    cut = usage_total([json.dumps({**CODEX, "partial": True}), json.dumps(CLAUDE)])
+    assert cut is not None and (cut["modelSteps"], cut["partialSteps"]) == (2, 1)
     only_codex = usage_total([json.dumps(CODEX)])
     assert only_codex is not None
     assert only_codex["costUsd"] is None

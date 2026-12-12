@@ -56,6 +56,7 @@ from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.process import ProcessRecord, kill_orphan
 from autoco_agent.runtime.scrub import Scrubber
+from autoco_agent.runtime.usage_meter import UsageMeter
 from autoco_agent.runtime.views import run_summary_json, step_json
 
 log = logging.getLogger(__name__)
@@ -81,6 +82,7 @@ class Executor:
         self.hub = hub
         self._tasks: dict[str, tuple[str, asyncio.Task[NodeResult]]] = {}  # step id → (run id, 작업)
         self._log_counts: dict[str, int] = {}  # step id → 남긴 로그 수(처음 쓸 때 DB에서 한 번 센다)
+        self._meters: dict[str, UsageMeter] = {}  # step id → 도는 단계의 사용량 미터(설계 P5 3.1)
         self._wake = asyncio.Event()
         self._loop_task: asyncio.Task[None] | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
@@ -245,23 +247,35 @@ class Executor:
         """단계 작업이 끝나면(성공·실패·취소·예외 모두) 불린다. 단계를 RUNNING으로 남기지 않는다."""
         self._tasks.pop(step_id, None)
         self._log_counts.pop(step_id, None)
+        meter = self._meters.pop(step_id, None)
+        usage = meter.snapshot() if meter is not None else None
         if self._stopping:
-            return  # 서버를 끄는 중: 상태는 다음 시작 때 재시작 규칙으로
+            # 서버를 끄는 중: 상태는 다음 시작 때 재시작 규칙으로. 쓴 사용량은 지금 남긴다
+            if usage is not None:
+                self._flush_usage(step_id, usage)
+            return
         try:
             if task.cancelled():
-                self._finish_cancelled(run_id, step_id)
+                self._finish_cancelled(run_id, step_id, usage)
                 return
             error = task.exception()
             if error is not None:
                 log.error("step task failed: %s", type(error).__name__)
-                self._fail_internal(run_id, step_id)
+                self._fail_internal(run_id, step_id, usage)
                 return
-            self._apply_result(run_id, step_id, task.result())
+            self._apply_result(run_id, step_id, task.result(), usage)
         except Exception as exc:
             log.error("could not record step result: %s", type(exc).__name__)
-            self._fail_internal(run_id, step_id)
+            self._fail_internal(run_id, step_id, usage)
 
-    def _fail_internal(self, run_id: str, step_id: str) -> None:
+    def _flush_usage(self, step_id: str, usage: dict[str, Any]) -> None:
+        """도는 단계의 사용량을 적는다(미터가 몇 초마다 부른다). 실패해도 모델 실행은 이어 간다."""
+        try:
+            repo.update_step(self.db, step_id, usage_json=json.dumps(usage))
+        except Exception as exc:
+            log.error("could not record step usage: %s", type(exc).__name__)
+
+    def _fail_internal(self, run_id: str, step_id: str, usage: dict[str, Any] | None = None) -> None:
         """결과를 저장하다 예외가 나도 단계를 FAILED(INTERNAL, 고정 문구)로 끝내고 실행을 정리한다."""
         try:
             step = repo.get_step(self.db, step_id)
@@ -273,7 +287,7 @@ class Executor:
                     error_code=StepErrorCode.INTERNAL.value,
                     error_detail=None,
                     outputs_json=None,
-                    usage_json=None,
+                    usage_json=json.dumps(usage) if usage is not None else step.usage_json,
                     processes_json=None,
                     finished_at=utcnow(),
                 )
@@ -322,6 +336,8 @@ class Executor:
         def sink(kind: str, text: str, extra: dict[str, Any]) -> None:
             self._log(run.id, step, kind, text, tool=extra.get("tool"), is_error=bool(extra.get("isError")))
 
+        meter = UsageMeter(_usage_of(step), on_flush=functools.partial(self._flush_usage, step.id))
+        self._meters[step.id] = meter
         ctx = StepContext(
             settings=self.settings,
             run_id=run.id,
@@ -333,6 +349,7 @@ class Executor:
             _sink=sink,
             skills=self._frozen_skills(run.id, step.node_id, definition),
             _wait=functools.partial(self._running_wait, step.id),
+            usage=meter,
         )
         ctx.processes.grace = self.settings.kill_grace_seconds
         ctx.processes.on_change = functools.partial(self._record_processes, step.id)
@@ -357,12 +374,16 @@ class Executor:
     def _record_processes(self, step_id: str, records: list[ProcessRecord]) -> None:
         repo.update_step(self.db, step_id, processes_json=json.dumps(records) if records else None)
 
-    def _apply_result(self, run_id: str, step_id: str, result: NodeResult) -> None:
+    def _apply_result(
+        self, run_id: str, step_id: str, result: NodeResult, metered: dict[str, Any] | None = None
+    ) -> None:
+        """`metered`: 미터가 센 단계 사용량. 있으면 그것을(이어받은 값·실패한 호출 포함), 없으면 노드가 준 값을 남긴다."""
         step = repo.get_step(self.db, step_id)
         if step is None or step.status != StepStatus.RUNNING.value:
             return
         if isinstance(result, Succeeded):
-            usage = json.dumps(result.usage) if result.usage else None
+            chosen = metered or result.usage
+            usage = json.dumps(chosen) if chosen else None
             route = self._route(run_id, step, result.outputs)
             fields: dict[str, Any] = {
                 "outputs_json": json.dumps(result.outputs, ensure_ascii=False),
@@ -383,15 +404,20 @@ class Executor:
                 error_code=result.code.value,
                 error_detail=result.detail,
                 finished_at=utcnow(),
+                **_usage_field(metered),
             )
         self._settle(run_id)
         self.wake()
 
-    def _finish_cancelled(self, run_id: str, step_id: str) -> None:
+    def _finish_cancelled(self, run_id: str, step_id: str, usage: dict[str, Any] | None = None) -> None:
         step = repo.get_step(self.db, step_id)
         if step is not None and step.status == StepStatus.RUNNING.value:
             self._set_step(
-                step, StepStatus.CANCELLED, error_code=StepErrorCode.CANCELLED.value, finished_at=utcnow()
+                step,
+                StepStatus.CANCELLED,
+                error_code=StepErrorCode.CANCELLED.value,
+                finished_at=utcnow(),
+                **_usage_field(usage),
             )
         self._settle(run_id)
         self.wake()
@@ -648,3 +674,18 @@ def _filled(steps: dict[str, StepRow]) -> dict[str, frozenset[str]]:
             outputs = json.loads(step.outputs_json) if step.outputs_json else {}
             filled[node_id] = frozenset(outputs) if isinstance(outputs, dict) else frozenset()
     return filled
+
+
+def _usage_of(step: StepRow) -> dict[str, Any] | None:
+    """단계 행에 남은 사용량(재시작으로 다시 도는 단계가 이어받는다)."""
+    if not step.usage_json:
+        return None
+    try:
+        value = json.loads(step.usage_json)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _usage_field(usage: dict[str, Any] | None) -> dict[str, Any]:
+    return {"usage_json": json.dumps(usage)} if usage is not None else {}

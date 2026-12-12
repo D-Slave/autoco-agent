@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","cwd":"__CWD__","session_id":"s-fake","tools":["Glob","Grep","Read","StructuredOutput"],"mcp_servers":[],"model":"fake-model","permissionMode":"default","claude_code_version":"0.0.0-fake"}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"살펴봅니다."}],"usage":{"input_tokens":30,"output_tokens":5,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}}}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"__CWD__/README.md"}}],"usage":{"input_tokens":30,"output_tokens":12,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}}}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"더 봅니다."}],"usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":1200,"cache_creation_input_tokens":0}}}
+#stderr fatal: something broke
+#exit 3

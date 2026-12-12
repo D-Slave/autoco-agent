@@ -32,6 +32,7 @@ from autoco_agent.runtime.process import (
     run_until_stopped,
 )
 from autoco_agent.runtime.sandbox import SandboxSession, SandboxUnavailable
+from autoco_agent.runtime.usage_meter import ModelCall, claude_tokens
 
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
 # 구현 노드: 파일 고치기·명령(샌드박스 안). WebFetch·WebSearch·Task 등은 켜지 않는다
@@ -90,6 +91,7 @@ class StreamState:
     oversize: int = 0
     allowed: frozenset[str] = ALLOWED_INIT_TOOLS
     permission_mode: str = PERMISSION_MODE
+    call: ModelCall | None = None
 
 
 def claude_arguments(
@@ -174,6 +176,10 @@ def log_message(ctx: StepContext, message: dict[str, Any], state: StreamState) -
 
 
 def _log_assistant(ctx: StepContext, message: dict[str, Any], state: StreamState) -> None:
+    body = message.get("message")
+    usage = body.get("usage") if isinstance(body, dict) else None
+    if state.call is not None and isinstance(body, dict) and isinstance(body.get("id"), str) and usage:
+        state.call.message(body["id"], claude_tokens(usage))
     error = message.get("error")
     if isinstance(error, str):
         state.assistant_errors.append(error)
@@ -217,18 +223,12 @@ def _log_system(ctx: StepContext, message: dict[str, Any]) -> None:
 
 
 def usage_of(result: dict[str, Any]) -> dict[str, Any]:
-    raw = result.get("usage")
-    usage: dict[str, Any] = raw if isinstance(raw, dict) else {}
-
     def number(value: Any) -> int:
         return int(value) if isinstance(value, int | float) else 0
 
     cost = result.get("total_cost_usd")
     return {
-        "inputTokens": number(usage.get("input_tokens")),
-        "outputTokens": number(usage.get("output_tokens")),
-        "cacheReadInputTokens": number(usage.get("cache_read_input_tokens")),
-        "cacheCreationInputTokens": number(usage.get("cache_creation_input_tokens")),
+        **claude_tokens(result.get("usage")),
         "costUsd": float(cost) if isinstance(cost, int | float) else None,
         "durationMs": number(result.get("duration_ms")),
         "numTurns": number(result.get("num_turns")),
@@ -297,7 +297,11 @@ async def run_claude(
         )
     writes = tools != READ_ONLY_TOOLS
     mode = WRITE_PERMISSION_MODE if writes else PERMISSION_MODE
-    state = StreamState(allowed=frozenset((*tools, STRUCTURED_OUTPUT)), permission_mode=mode)
+    state = StreamState(
+        allowed=frozenset((*tools, STRUCTURED_OUTPUT)),
+        permission_mode=mode,
+        call=ctx.usage.start("claude", model),
+    )
     violated = asyncio.Event()
 
     def on_line(line: bytes | Oversize) -> None:
@@ -336,7 +340,10 @@ async def run_claude(
     if finished is None:
         ctx.log("worker", "허용되지 않은 도구 때문에 모델 실행을 멈췄습니다", is_error=True)
         return ModelRun(error=StepErrorCode.MODEL_TOOL_VIOLATION, detail=state.violation)
-    return classify(state, finished.exit_code, finished.stderr, ctx)
+    outcome = classify(state, finished.exit_code, finished.stderr, ctx)
+    if state.result is not None and state.call is not None:
+        state.call.finish(usage_of(state.result))  # result 줄의 합계(비용 포함)가 흐름에서 센 값보다 정확하다
+    return outcome
 
 
 async def _claude_version(ctx: StepContext, executable: str) -> tuple[int, int, int] | None:

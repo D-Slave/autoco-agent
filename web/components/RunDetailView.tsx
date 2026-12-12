@@ -150,6 +150,12 @@ export function RunDetailView({ runId }: { runId: string }) {
               {totals.outputTokens.toLocaleString()}
               {totals.cacheReadInputTokens > 0 ? ` · 캐시 읽기 ${totals.cacheReadInputTokens.toLocaleString()}` : ""}) · 비용(추정){" "}
               {formatCost(totals.costUsd, totals.costComplete)} · 모델 단계 {totals.modelSteps}
+              {totals.partialSteps ? (
+                <span data-testid="partial-steps" title="모델 결과가 끝까지 오지 않은 단계는 흐름 중에 센 토큰만 있고 비용은 모를 수 있습니다">
+                  {" "}
+                  (도중까지 센 단계 {totals.partialSteps})
+                </span>
+              ) : null}
             </p>
           )}
         </div>
