@@ -81,6 +81,8 @@ class NodeSpec:
     skill_relay: bool = False
     # AI 작업 노드 새 버전: 스킬을 속성이 아니라 `runner` 줄(스킬 노드)에서 모은다
     skills_from_runner: bool = False
+    # 모델 CLI를 부르는 노드(AI 작업 노드, 옛 버전 포함). 비용 한도는 이 노드를 시작하기 전에 본다(설계 P5 4.3)
+    uses_model: bool = False
 
     def input(self, name: str) -> Port | None:
         return next((p for p in self.inputs if p.name == name), None)

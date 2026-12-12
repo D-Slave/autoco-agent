@@ -188,7 +188,7 @@ def check_period(start: datetime | None, end: datetime | None) -> None:
             raise InvalidPeriod("too long")
 
 
-def _midnight(day: date, zone: tzinfo) -> datetime:
+def midnight(day: date, zone: tzinfo) -> datetime:
     return datetime.combine(day, time.min, zone).astimezone(UTC)
 
 
@@ -199,14 +199,12 @@ def usage_period(
     check_period(start, end)
     zone, name = resolve_zone(timezone_name)
     today = aware(now).astimezone(zone).date()
-    stop = (
-        aware(end) if end is not None else _midnight(today + timedelta(days=1), zone) - timedelta(seconds=1)
-    )
+    stop = aware(end) if end is not None else midnight(today + timedelta(days=1), zone) - timedelta(seconds=1)
     if start is not None:
         begin = aware(start)
     else:
         first = stop.astimezone(zone).date() - timedelta(days=DEFAULT_PERIOD_DAYS - 1)
-        begin = _midnight(first, zone)
+        begin = midnight(first, zone)
     check_period(begin, stop)
     return Period(begin, stop, zone, name)
 
@@ -241,7 +239,7 @@ class _Sums:
         }
 
 
-def _step_time() -> Any:
+def step_time() -> Any:
     """단계 사용량을 놓을 시각: 시작 → 끝 → 실행 만든 시각(재시작으로 시작 시각이 지워진 단계)."""
     return func.coalesce(col(StepRow.started_at), col(StepRow.finished_at), col(RunRow.created_at))
 
@@ -260,7 +258,7 @@ def mark_meter_since(db: Engine, now: datetime) -> None:
     """사용량 미터(P5)를 처음 켠 시각을 한 번 적는다. 그 전 실행은 실패한 단계의 사용량이 빠져 있다."""
     with Session(db) as session:
         if session.get(MetaRow, METER_SINCE_KEY) is None:
-            session.add(MetaRow(key=METER_SINCE_KEY, value=_iso(now)))
+            session.add(MetaRow(key=METER_SINCE_KEY, value=iso_utc(now)))
             session.commit()
 
 
@@ -268,7 +266,7 @@ def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, A
     zone = period.zone
     begin, end = aware(period.start), aware(period.end)
     run_where = [col(RunRow.created_at) >= begin, col(RunRow.created_at) <= end]
-    when = _step_time()
+    when = step_time()
     step_where = [col(StepRow.usage_json).is_not(None), when >= begin, when <= end]
     if flow_id:
         run_where.append(col(RunRow.flow_id) == flow_id)
@@ -340,7 +338,7 @@ def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, A
     buckets = [
         {
             "date": day.isoformat(),
-            "start": _iso(_midnight(day, zone)),
+            "start": iso_utc(midnight(day, zone)),
             "runs": runs_by_day.get(day, 0),
             **by_day.get(day, _Sums()).public(),
         }
@@ -363,8 +361,8 @@ def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, A
         key=lambda item: (-(item["costUsd"] or 0), -item["steps"], item["runner"] or "~", item["model"] or "")
     )
     return {
-        "from": _iso(begin),
-        "to": _iso(end),
+        "from": iso_utc(begin),
+        "to": iso_utc(end),
         "timezone": period.zone_name,
         "totals": {"runs": len(runs), "modelSteps": total.steps, **total.public()},
         "buckets": buckets,
@@ -374,7 +372,7 @@ def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, A
         "byRunner": runners,
         # 사용량 미터(P5) 전에 만든 실행 수: 실패한 단계의 사용량이 빠져 있고 Codex 입력에 캐시 읽기가 들어 있다
         "legacyRuns": legacy_runs,
-        "meterSince": _iso(since) if since is not None else None,
+        "meterSince": iso_utc(since) if since is not None else None,
     }
 
 
@@ -385,5 +383,5 @@ def _days(first: date, last: date) -> Iterable[date]:
         current += timedelta(days=1)
 
 
-def _iso(value: datetime) -> str:
+def iso_utc(value: datetime) -> str:
     return aware(value).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

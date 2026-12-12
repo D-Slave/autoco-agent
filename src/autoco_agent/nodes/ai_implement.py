@@ -295,6 +295,7 @@ DEFINITION_V1 = NodeDefinition(
         timeout_seconds=3600,
         retry_safe=False,
         skill_stage="implement",
+        uses_model=True,
         executes_commands=True,
         sandboxed=True,
         deprecated=True,

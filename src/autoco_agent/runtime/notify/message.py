@@ -1,6 +1,7 @@
 """알림 글(P2 API 2.2). 남이 쓴 글(이슈 제목·본문)과 모델이 쓴 글·검사 출력·파일 이름은 넣지 않는다.
 
 넣는 것: 흐름 이름(사용자가 정함, 100자), 레포·이슈 번호, 사건, PR 번호, 이 컴퓨터의 실행 상세 주소(열쇠 없음).
+비용 한도 사건(설계 P5 4.4)은 어느 한도·한도·쓴 양(고정 모양 글)을 더한다. 실행이 없으면 사용량 화면 주소.
 """
 
 from __future__ import annotations
@@ -9,7 +10,16 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-EventKind = Literal["waitingHuman", "succeeded", "failed", "rejected", "cancelled", "labelTriggered"]
+EventKind = Literal[
+    "waitingHuman",
+    "succeeded",
+    "failed",
+    "rejected",
+    "cancelled",
+    "labelTriggered",
+    "budgetExceeded",
+    "budgetWarning",
+]
 
 EVENT_TITLES: dict[EventKind, str] = {
     "waitingHuman": "승인 대기",
@@ -18,6 +28,8 @@ EVENT_TITLES: dict[EventKind, str] = {
     "rejected": "반려됨",
     "cancelled": "취소됨",
     "labelTriggered": "라벨로 시작",
+    "budgetExceeded": "비용 한도에 닿음",
+    "budgetWarning": "비용 한도 알림 기준을 넘음",
 }
 # 설정의 사건 키(반려·취소는 하나로 켜고 끈다)
 SETTING_OF: dict[EventKind, str] = {
@@ -27,6 +39,8 @@ SETTING_OF: dict[EventKind, str] = {
     "rejected": "rejectedOrCancelled",
     "cancelled": "rejectedOrCancelled",
     "labelTriggered": "labelTriggered",
+    "budgetExceeded": "budgetExceeded",
+    "budgetWarning": "budgetWarning",
 }
 FLOW_NAME_LIMIT = 100
 GROUP_NAMES = 5
@@ -39,13 +53,16 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 @dataclass(frozen=True)
 class Notice:
     kind: EventKind
-    run_id: str
+    # 실행이 없는 사건(한도로 건너뛴 라벨 실행·한도 알림 기준)은 None
+    run_id: str | None
     flow_name: str
     repo: str | None = None
     issue: int | None = None
     pr: int | None = None
     # 실패면 오류 코드의 고정 제목(사용자·모델 글이 아니다)
     error_title: str | None = None
+    # 비용 한도 사건: `Breach.text()`의 고정 모양 글("하루 비용 한도 $5.00 중 $5.12")
+    budget: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +99,10 @@ def run_url(port: int, run_id: str) -> str:
     return f"http://127.0.0.1:{port}/runs/detail/?id={run_id}"
 
 
+def usage_url(port: int) -> str:
+    return f"http://127.0.0.1:{port}/usage/"
+
+
 def _event_title(notice: Notice) -> str:
     base = EVENT_TITLES[notice.kind]
     if notice.kind == "failed" and notice.error_title:
@@ -100,12 +121,23 @@ def _where(notice: Notice) -> str:
 
 def single(notice: Notice, port: int) -> Message:
     title = f"autoco-agent · {_event_title(notice)}"
-    name = clean_flow_name(notice.flow_name)
-    where = _where(notice)
-    head = f"{name} · {where}" if where else name
-    url = run_url(port, notice.run_id)
-    slack_head = f"{slack_escape(name)} · {where}" if where else slack_escape(name)
-    return Message(title, (head, url), f"*{title}*\n{slack_head}\n<{url}|실행 보기>")
+    lines: list[str] = []
+    slack: list[str] = [f"*{title}*"]
+    if notice.flow_name or notice.run_id is not None:
+        name = clean_flow_name(notice.flow_name)
+        where = _where(notice)
+        lines.append(f"{name} · {where}" if where else name)
+        slack.append(f"{slack_escape(name)} · {where}" if where else slack_escape(name))
+    if notice.budget:
+        lines.append(notice.budget)
+        slack.append(slack_escape(notice.budget))
+    if notice.run_id is not None:
+        url, label = run_url(port, notice.run_id), "실행 보기"
+    else:
+        url, label = usage_url(port), "사용량 보기"
+    lines.append(url)
+    slack.append(f"<{url}|{label}>")
+    return Message(title, tuple(lines), "\n".join(slack))
 
 
 def grouped(notices: list[Notice], port: int) -> Message:
