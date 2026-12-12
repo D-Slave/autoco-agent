@@ -6,8 +6,8 @@
 A local, node-based development automation agent. Download a release, run `./run.sh`, and build flows in your browser
 that run on your machine with your existing `claude`/`codex` and `gh` logins.
 
-> 상태: **v0.2.0**(P2, 첫 공개 릴리스). 바뀐 것은 [`CHANGELOG.md`](CHANGELOG.md), 방향은 [`docs/vision.md`](docs/vision.md),
-> 설계는 [`docs/specs/`](docs/specs/)(최신 [`2026-12-08-p2.md`](docs/specs/2026-12-08-p2.md)), 보안은 [`SECURITY.md`](SECURITY.md), 개발은 [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 상태: **v0.3.0**(P3, 실행기 노드). 바뀐 것은 [`CHANGELOG.md`](CHANGELOG.md), 방향은 [`docs/vision.md`](docs/vision.md),
+> 설계는 [`docs/specs/`](docs/specs/)(최신 [`2026-12-11-p3.md`](docs/specs/2026-12-11-p3.md)), 보안은 [`SECURITY.md`](SECURITY.md), 개발은 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## 무엇을 하나
 
@@ -22,7 +22,8 @@ that run on your machine with your existing `claude`/`codex` and `gh` logins.
 ```
 
 - 브라우저 캔버스에서 노드를 이어 흐름을 만든다. 포트에는 타입(`이슈`·`레포`·`설계`·`승인`·`변경`·`되돌림`·`PR`)이 있어 맞는 것끼리만 이어진다.
-- 노드: 수동 시작·라벨 트리거, 레포 가져오기, AI 설계(읽기 전용), 사람 승인, AI 구현(샌드박스), AI 리뷰, 검사(레포의 `.autoco-agent.yml`), PR, CI 기다리기, PR 리뷰 반영, 병합.
+- **실행기 노드**에서 Claude·Codex 중 하나와 모델을 고르면, 거기에 이은 AI 작업 노드(설계·구현·리뷰)가 그것으로 돈다. 실행기를 바꿀 때는 그 노드 하나만 고친다.
+- 노드: 실행기, 수동 시작·라벨 트리거, 레포 가져오기, AI 설계(읽기 전용), 사람 승인, AI 구현(샌드박스), AI 리뷰, 검사(레포의 `.autoco-agent.yml`), PR, CI 기다리기, PR 리뷰 반영, 병합.
 - 리뷰 지적·검사 실패·PR 리뷰는 **되돌림** 연결로 앞 노드에 돌아가 고친다(횟수 상한).
 - 실행은 단계별로 화면에 실시간(SSE)으로 보이고, 승인 단계에서 멈춰 기다린다. 서버를 다시 켜도 기다리던 실행은 그대로다.
 - 실행마다 토큰·비용(추정)·걸린 시간을 모으고(**사용량** 화면), 승인 대기·실행 끝을 **데스크톱 알림**·**Slack**으로 알린다.
@@ -34,14 +35,14 @@ that run on your machine with your existing `claude`/`codex` and `gh` logins.
 |---|---|---|
 | 파이썬 3.11+ **또는** [uv](https://docs.astral.sh/uv/) | 서버 | `brew install uv` 또는 `brew install python@3.12` (Linux: `sudo apt install python3 python3-venv`) |
 | Node 20+ · pnpm | 화면 빌드. **릴리스 묶음에는 빌드한 화면이 있어 필요 없다**(git clone이거나 화면 소스를 고쳤을 때만) | `brew install node` 후 `corepack enable pnpm` (Linux: 배포판 패키지나 nodejs.org) |
-| `claude` CLI **2.1.248 이상**(로그인) | AI 설계 노드. 읽기 전용 실행 옵션 `--restricted`가 이 버전부터 있다 | Claude Code 설치 후 터미널에서 로그인, 오래됐으면 `claude update` |
+| 실행기 **하나 이상**: `claude` CLI **2.1.248 이상**(로그인) 또는 `codex` CLI(로그인) | AI 작업 노드(설계·구현·리뷰)가 일을 맡기는 CLI. Claude는 읽기 전용 실행 옵션 `--restricted`가 2.1.248부터 있다 | Claude Code 설치 후 터미널에서 로그인, 오래됐으면 `claude update`. Codex는 설치 후 `codex login` |
 | `gh` CLI(로그인) | 이슈 읽기·복제·PR | `brew install gh`(Linux: `sudo apt install gh`) 후 `gh auth login` |
 | `git` | 복제·커밋·push | macOS 기본(Xcode Command Line Tools), Linux `sudo apt install git` |
 | bubblewrap(Linux만) | 구현·검사 노드의 샌드박스. macOS는 기본 `sandbox-exec`을 쓴다 | `sudo apt install bubblewrap`, 아래 [Linux 샌드박스](#linux-샌드박스) |
-| `codex` CLI(선택) | AI 설계 노드를 Codex로 | 설치 후 `codex login` |
 
 토큰을 따로 넣지 않는다. 이미 로그인된 `claude`·`gh`·`codex`를 그대로 쓰고, GitHub 토큰은 쓸 때마다 `gh auth token`으로 받아 메모리에서만 쓴다.
-`claude`가 2.1.248보다 낮으면 설계 단계는 시작하지 않고 `CLAUDE_TOO_OLD`로 실패한다(환경 점검 화면에 빨간 표시).
+예제 흐름은 Claude를 쓴다. Codex만 있으면 예제의 실행기 노드에서 실행기를 Codex로 바꾼다([실행기 노드](#실행기-노드)).
+`claude`가 2.1.248보다 낮으면 실행기 노드가 `CLAUDE_TOO_OLD`로 바로 실패한다(환경 점검 화면에 빨간 표시).
 
 ## 설치·실행
 
@@ -91,18 +92,28 @@ cd autoco-agent-X.Y.Z
 ## 첫 흐름 돌려 보기
 
 1. `./run.sh`가 연 브라우저(또는 터미널에 찍힌 주소)로 들어간다. 주소의 `#key=…`는 화면이 바로 지운다.
-2. **흐름** 목록에서 예제 흐름 **이슈 → 설계 → 승인 → 설계 PR**을 연다. 캔버스에 노드 5개가 이어져 있다.
+2. **흐름** 목록에서 예제 흐름 **이슈 → 설계 → 승인 → 설계 PR**을 연다. 캔버스에 노드 6개가 이어져 있다(레포 가져오기 아래가 실행기 노드).
    - 왼쪽 팔레트에서 노드를 끌어 놓거나 눌러서 더하고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 끌어 잇는다. 타입이 다르면 이유를 보여 주고 막는다.
-   - 노드를 누르면 오른쪽에 속성 칸이 나온다(예: AI 설계의 실행기 `claude`/`codex`, 추가 지시). **저장**하면 버전이 하나 오른다.
+   - 노드를 누르면 오른쪽에 속성 칸이 나온다(예: 실행기 노드의 실행기·모델, AI 설계의 추가 지시). **저장**하면 버전이 하나 오른다.
      검증에 실패한 흐름도 초안으로 저장되지만 실행은 막힌다. 저장하지 않은 변경은 새로 고치면 버려진다.
 3. **실행**을 누르고 레포(`owner/name`)와 이슈 번호를 넣는다. 내 레포의 작은 이슈로 시작하자.
-4. 실행 상세 화면에서 단계가 차례로 바뀌는 것을 본다(수동 시작 → 레포 가져오기 → AI 설계). 단계를 누르면 그 단계의 결과와 로그만 본다.
+4. 실행 상세 화면에서 단계가 차례로 바뀌는 것을 본다(실행기·수동 시작 → 레포 가져오기 → AI 설계). 실행기 노드는 시작하자마자 CLI 설치·버전·로그인을 확인한다. 단계를 누르면 그 단계의 결과와 로그만 본다.
 5. **사람 승인** 단계에서 멈추면 설계 단계 결과(설계 문서·태스크)를 읽고 메모와 함께 **승인** 또는 **반려**한다.
    - 승인: 설계 PR 단계가 `autoco-agent/issue-<번호>-<실행 id 앞 8자>` 브랜치에 `docs/agent/issue-<번호>.md`를 커밋·push하고 PR을 연다. 실행은 **성공**.
    - 반려: 실행은 **반려됨**으로 끝나고 남은 단계는 **건너뜀**.
 6. 돌고 있는 실행은 **취소**로 멈출 수 있다(돌던 CLI 프로세스 트리를 끝낸다).
 7. **환경 점검** 화면에서 macOS·파이썬·`claude`·`codex`·`gh`·`git`의 설치·로그인·버전 상태와 데이터 폴더 크기를 본다.
-   빨간 줄은 필수 도구가 없거나, 로그인이 안 됐거나, 버전이 너무 낮은 것이다.
+   빨간 줄은 필수 도구가 없거나, 로그인이 안 됐거나, 버전이 너무 낮은 것이다. 실행기(`claude`·`codex`)는 하나만 준비되면 된다.
+
+## 실행기 노드
+
+AI 작업 노드(설계·구현·리뷰)는 실행기·모델을 직접 갖지 않고, 왼쪽 입력 `실행기`에 이은 **실행기 노드**에서 받는다.
+
+- 팔레트 맨 위 **실행기**에서 끌어 놓거나 눌러 더하고, 출력을 AI 작업 노드의 `실행기` 입력에 잇는다. 실행기 노드 하나를 여러 AI 작업 노드에 이어도 된다.
+- 속성에서 **실행기**(Claude·Codex)와 **모델**을 고른다. 모델은 목록(Claude: `opus`·`sonnet`·`haiku`), "CLI 기본 모델", **직접 입력** 중에서. 실행기를 바꾸면 모델은 비워진다.
+- 캔버스의 실행기 노드에 고른 실행기·모델과 이 컴퓨터의 상태(✓ 설치·로그인됨 / ! 로그인 필요 / ! 버전 낮음 / ✗ 없음)가 보인다. 준비되지 않은 실행기로 실행하면 그 노드에서 바로 멈춘다.
+- 저장할 때 실행기가 그 노드의 일을 할 수 있는지(설계·리뷰는 읽기 전용, 구현은 샌드박스 안 쓰기) 확인하고, 안 되면 그 선을 빨갛게 보인다(`RUNNER_INCAPABLE`). 지금의 Claude·Codex는 둘 다 모두 할 수 있다.
+- **P3 전에 만든 흐름**(AI 노드 속성에 실행기가 있는 흐름)은 그대로 돈다. 편집기 위의 **"실행기 노드로 바꾸기"**를 누르면 실행기·모델 조합마다 실행기 노드를 만들어 잇는다. 저장은 직접 한다. 이미 있던 예제 흐름도 이렇게 바꾼다(새로 설치할 때만 새 모양 예제가 들어간다).
 
 ## 내 레포에 예제 흐름 v2 돌리기
 
@@ -200,7 +211,7 @@ checks:                       # 하나 이상
 
 - **실행** 목록: 실행마다 토큰·비용·걸린 시간 합계. 흐름·상태·기간(오늘·7일·30일·전체)으로 거른다(주소에 남는다).
 - 실행 상세 위에 그 실행의 합계 한 줄(사람을 기다린 시간은 따로).
-- **사용량** 화면: 최근 7·30·90일의 날짜별 막대(토큰 또는 비용)와 흐름별·노드 종류별 표. 날짜는 UTC로 나눈다.
+- **사용량** 화면: 최근 7·30·90일의 날짜별 막대(토큰 또는 비용)와 흐름별·실행기·모델별·노드 종류별 표. P3 전 단계는 실행기 "기록 없음"으로 따로 센다. 날짜는 UTC로 나눈다.
 - **비용은 추정값이다.** Claude CLI가 API 가격으로 셈한 값이라 구독(Pro·Max)으로 쓰면 실제로 내는 돈이 아니다. Codex는 토큰만 준다.
 
 ## 알림
@@ -280,8 +291,9 @@ GitHub·Claude 토큰은 저장하지 않는다(Slack 주소는 직접 만든 `e
 | 화면에 "run.sh가 출력한 주소로 다시 여세요" | 세션이 없거나 열쇠가 바뀌었다. 터미널에 찍힌 `#key=` 주소를 다시 연다 |
 | "주소의 열쇠가 지금 열쇠와 다릅니다" | `--reset-key` 전의 옛 주소다. 새 주소를 연다 |
 | 틀린 열쇠를 여러 번 넣어 429 | 1분 기다린다(틀린 열쇠는 1분에 10번까지) |
-| 설계 단계 `CLAUDE_TOO_OLD` | `claude update`로 2.1.248 이상으로 올린다 |
-| 설계 단계 `MODEL_NOT_CONFIGURED`·`MODEL_AUTH_FAILED` | `claude`(또는 `codex`)를 설치하고 터미널에서 로그인한다 |
+| 실행기(또는 옛 설계) 단계 `CLAUDE_TOO_OLD` | `claude update`로 2.1.248 이상으로 올린다 |
+| 실행기 단계 `MODEL_NOT_CONFIGURED`·`MODEL_AUTH_FAILED` | 고른 실행기(`claude` 또는 `codex`)를 설치하고 터미널에서 로그인한다. 다른 실행기가 준비돼 있으면 실행기 노드에서 바꾼다 |
+| 저장 검사 `RUNNER_INCAPABLE` | 그 실행기가 이은 AI 작업 노드의 일(읽기 전용·샌드박스 쓰기)을 할 수 없다. 다른 실행기 노드에 잇는다 |
 | `GITHUB_NOT_CONFIGURED` | `gh auth login`. `GH_HOST`를 쓴다면 `AUTOCO_AGENT_GITHUB_URL`과 같은 호스트로 맞춘다 |
 | `GIT_FAILED`·`GITHUB_FAILED` | 단계 결과의 덧붙임(가린 글)을 본다. 레포 권한(push·PR)과 브랜치 보호 규칙을 확인한다 |
 | `INTERNAL` | 서버 내부 오류. 자세한 내용은 `run.sh`를 띄운 터미널의 서버 로그에만 있다. 되풀이되면 이슈로 알려 준다(비밀값은 지우고) |
@@ -330,7 +342,7 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap
 - 서버는 `127.0.0.1`에만 열린다. `Host`가 `127.0.0.1:<포트>`·`localhost:<포트>`가 아니면 403(DNS 리바인딩 차단).
 - 로그인 대신 열쇠: 화면이 주소의 `#key`를 한 번 보내면 HttpOnly·SameSite=Strict 세션 쿠키를 받는다. 쓰기 요청은 세션 + CSRF 헤더 + `Origin` 검사.
 - 이슈·레포·모델 글은 신뢰하지 않는 데이터로 다룬다(프롬프트에서는 태그로 감싸고, 화면에는 텍스트로만).
-- AI 설계·리뷰 노드는 읽기 전용 도구(Read·Grep·Glob)만 쓰고 `claude --restricted`로 돈다. 자식 프로세스에는 허용 목록의 환경변수만 넘긴다.
+- AI 설계·리뷰 노드는 읽기 전용 도구(Read·Grep·Glob)만 쓰고 `claude --restricted`로 돈다. 샌드박스 안의 모델 단계는 고른 실행기의 API 호스트만 연다(Claude 단계에서 OpenAI 호스트를 열지 않는다). 자식 프로세스에는 허용 목록의 환경변수만 넘긴다.
 - 구현·검사 노드는 샌드박스 안에서 돈다: 쓰기는 실행 작업 폴더만(`.git` 폴더도 막는다), 비밀 폴더 읽기 금지, 네트워크는 모델 API·`setup`에 적은 호스트만. GitHub 토큰은 샌드박스에 넘기지 않는다(push·PR은 밖에서 한다). 검사 명령은 키체인도 막는다. 모델 단계는 macOS 키체인을 읽을 수 있어서(모델 로그인 때문), 커밋·push 전에 바뀐 내용에서 토큰·키를 찾아 있으면 멈춘다([`SECURITY.md`](SECURITY.md) 알려진 한계).
 - 외부 스킬은 단계별로 **신뢰를 켠 것만** 구현 노드에서 고를 수 있다(스킬 상세 화면).
 - **Codex 읽기 전용 샌드박스는 홈 폴더 전체를 읽을 수 있다**(쓰기는 막힘). 그래서 기본 실행기는 Claude이고, 민감한 파일이 홈에 있으면 Codex를 고르지 않는다.

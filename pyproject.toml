@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autoco-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local, node-based development automation agent that runs on your own machine with your own Claude/Codex and GitHub logins."
 readme = "README.md"
 license = "MIT"
