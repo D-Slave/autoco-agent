@@ -32,6 +32,7 @@ class Params(BaseModel):
         description="실행할 때 레포를 비워 두면 쓰는 owner/name",
         pattern=OPTIONAL_REPO,
         max_length=140,
+        json_schema_extra={"x-widget": "repo"},
     )
 
     @field_validator("defaultRepo")
@@ -49,6 +50,7 @@ class RunInputs(BaseModel):
         description="owner/name (비우면 기본 레포)",
         pattern=OPTIONAL_REPO,
         max_length=140,
+        json_schema_extra={"x-widget": "repo"},
     )
     issue: int = Field(title="이슈 번호", ge=1, le=1_000_000_000)
 

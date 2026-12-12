@@ -2179,7 +2179,8 @@
       "maxLength": 140,
       "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$",
       "title": "레포",
-      "type": "string"
+      "type": "string",
+      "x-widget": "repo"
      },
      "label": {
       "default": "autoco",
@@ -2243,7 +2244,8 @@
       "maxLength": 140,
       "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$",
       "title": "기본 레포",
-      "type": "string"
+      "type": "string",
+      "x-widget": "repo"
      }
     },
     "required": [],
@@ -2259,7 +2261,8 @@
       "maxLength": 140,
       "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$",
       "title": "레포",
-      "type": "string"
+      "type": "string",
+      "x-widget": "repo"
      },
      "issue": {
       "maximum": 1000000000,

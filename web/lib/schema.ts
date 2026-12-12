@@ -207,7 +207,7 @@ export function enumOptions(field: FieldSchema): { value: FieldValue; label: str
   return (field.enum ?? []).map((value, index) => ({ value, label: titles[index] ?? String(value) }));
 }
 
-export type WidgetKind = "checkbox" | "select" | "textarea" | "number" | "text" | "runner-model";
+export type WidgetKind = "checkbox" | "select" | "textarea" | "number" | "text" | "runner-model" | "repo";
 
 export function widgetOf(field: FieldSchema): WidgetKind {
   if (field.type === "boolean") return "checkbox";
@@ -215,6 +215,8 @@ export function widgetOf(field: FieldSchema): WidgetKind {
   if ((field.enum && field.enum.length > 0) || field["x-widget"] === "select") return "select";
   if (field.type === "integer" || field.type === "number") return "number";
   if (field["x-widget"] === "textarea") return "textarea";
+  // 레포 고르는 칸(설계 P4 4.4): 등록한 레포 목록 + 직접 입력
+  if (field.type === "string" && field["x-widget"] === "repo") return "repo";
   return "text";
 }
 

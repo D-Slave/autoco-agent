@@ -37,6 +37,7 @@ const NAV: { href: string; label: string; match: (path: string) => boolean }[] =
   { href: "/runs/", label: "실행", match: (p) => p.startsWith("/runs") },
   { href: "/usage/", label: "사용량", match: (p) => p.startsWith("/usage") },
   { href: "/design/new/", label: "설계", match: (p) => p.startsWith("/design") },
+  { href: "/repos/", label: "레포", match: (p) => p.startsWith("/repos") },
   { href: "/notifications/", label: "알림", match: (p) => p.startsWith("/notifications") },
   { href: "/environment/", label: "환경 점검", match: (p) => p.startsWith("/environment") },
 ];
