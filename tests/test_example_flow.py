@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -48,7 +49,23 @@ ALLOWED_ENV = {
     "SHLVL",
     "OLDPWD",
     "_",
+    # 예제의 AI 설계(v3부터)는 바깥 샌드박스 안에서 돈다: 프록시·임시 폴더 값이 더해진다
+    "ALL_PROXY",
+    "TMP",
+    "TEMP",
+    "CLAUDE_CODE_TMPDIR",
 }
+
+
+def without_runner(graph: dict[str, Any], design_version: int = 3) -> dict[str, Any]:
+    """새 모양 예제에서 실행기 노드를 빼고 AI 설계를 옛 버전(속성에 실행기)으로: P3 전 흐름이 그대로 도는지 볼 때."""
+    graph = json.loads(json.dumps(graph))
+    graph["nodes"] = [n for n in graph["nodes"] if n["type"] != "runner.select"]
+    graph["edges"] = [e for e in graph["edges"] if e["from"]["node"] != "runner"]
+    for node in graph["nodes"]:
+        if node["type"] == "ai.design":
+            node["typeVersion"] = design_version
+    return graph
 
 
 @pytest.fixture
@@ -218,38 +235,45 @@ def test_design_failures(api: TestClient, world: World, scenario: str, code: str
 
 
 def test_cancel_kills_hanging_claude(api: TestClient, world: World) -> None:
+    """취소하면 가짜 claude가 띄운 손자 프로세스까지 끝난다(AI 설계는 샌드박스 안).
+
+    샌드박스(Linux bubblewrap)는 프로세스 번호를 따로 매기므로 번호가 아니라 표식(`sleep <표식>`)으로 찾는다.
+    """
     world.scenario("hang")
     run = start_example(api)
     deadline = time.monotonic() + 20
-    pid_file: Path | None = None
-    while time.monotonic() < deadline and pid_file is None:
+    marker_file: Path | None = None
+    while time.monotonic() < deadline and marker_file is None:
         calls = world.calls("claude")
-        if calls and (calls[0] / "child.pid").exists():
-            pid_file = calls[0] / "child.pid"
+        if calls and (calls[0] / "child.marker").exists():
+            marker_file = calls[0] / "child.marker"
         time.sleep(0.05)
-    assert pid_file is not None
-    child = int(pid_file.read_text())
+    assert marker_file is not None
+    pattern = f"^sleep {marker_file.read_text().strip()}$"
+    assert _running(pattern), "손자 프로세스를 찾지 못했다"
     assert api.post(f"/api/runs/{run['id']}/cancel").status_code == 202
     done = wait_status(api, run["id"], "CANCELLED")
     assert step(done, "design")["status"] == "CANCELLED"
-    import os
-
     for _ in range(100):
-        try:
-            os.kill(child, 0)
-        except ProcessLookupError:
+        if not _running(pattern):
             return
         time.sleep(0.05)
     raise AssertionError("claude grandchild survived cancel")
+
+
+def _running(pattern: str) -> bool:
+    return subprocess.run(["pgrep", "-f", pattern], capture_output=True, check=False).returncode == 0
 
 
 def test_old_claude_fails_fast(api: TestClient, world: World) -> None:
     (world.bin / "version").write_text("2.1.100 (Claude Code)\n")
     run = start_example(api)
     done = wait_status(api, run["id"], "FAILED", "WAITING_HUMAN")
-    design = step(done, "design")
-    assert (done["status"], design["errorCode"]) == ("FAILED", "CLAUDE_TOO_OLD")
-    assert "2.1.248" in design["errorMessage"]
+    # 실행기 노드가 실행 시작 때 버전을 보고 멈춘다(설계 P3 3.1): 설계는 시작하지 않는다
+    runner = step(done, "runner")
+    assert (done["status"], runner["errorCode"]) == ("FAILED", "CLAUDE_TOO_OLD")
+    assert "2.1.248" in runner["errorMessage"]
+    assert step(done, "design")["status"] in ("PENDING", "SKIPPED")
     assert world.calls("claude") == []  # 설계 실행(-p)은 시작하지 않았다
 
 
@@ -338,8 +362,8 @@ def test_codex_runner(api: TestClient, world: World) -> None:
     flow = example_flow(api)
     full = api.get(f"/api/flows/{flow['id']}").json()
     for node in full["graph"]["nodes"]:
-        if node["id"] == "design":
-            node["params"] = {"runner": "codex"}
+        if node["id"] == "runner":
+            node["params"] = {"runner": "codex", "model": ""}
     saved = api.put(
         f"/api/flows/{flow['id']}",
         json={"name": full["name"], "graph": full["graph"], "version": full["version"]},

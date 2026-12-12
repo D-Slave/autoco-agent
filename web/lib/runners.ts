@@ -46,3 +46,12 @@ export function runnerSummary(spec: NodeTypeSpec, node: GraphNode): { runner: st
   const known = modelField?.["x-models"]?.[runner]?.find((m) => m.id === model);
   return { runner, title, model: model === "" ? "CLI 기본 모델" : (known?.title ?? model) };
 }
+
+/** 사용량 표의 실행기 이름(서버 등록부의 이름과 같다). 모르는 id는 그대로. */
+const RUNNER_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
+
+/** 사용량 표의 한 줄 이름: 실행기 · 모델(비우면 CLI 기본). 실행기를 남기기 전(P3 이전) 단계는 따로. */
+export function runnerUsageLabel(runner: string | null, model: string | null): { runner: string; model: string } {
+  if (runner === null) return { runner: "기록 없음", model: "P3 전 단계" };
+  return { runner: RUNNER_NAMES[runner] ?? runner, model: model ?? "CLI 기본 모델" };
+}

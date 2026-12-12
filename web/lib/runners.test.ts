@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import nodeTypes from "@/test/nodeTypesP3.json";
 import { convertToRunnerNodes, groupByCategory, indexNodeTypes, runnerNodeSpec, runnerUpgradeOf, specOf } from "@/lib/graph";
-import { noRunnerReady, runnerState, runnerSummary, toolReady } from "@/lib/runners";
+import { noRunnerReady, runnerState, runnerSummary, runnerUsageLabel, toolReady } from "@/lib/runners";
 import { modelsFor, parseFormSchema, widgetOf, withFieldValue } from "@/lib/schema";
 import type { Graph, GraphNode, NodeTypeSpec, ToolInfo } from "@/lib/types";
 
@@ -133,5 +133,14 @@ describe("실행기 상태", () => {
     });
     expect(runnerSummary(spec, node("r", "runner.select", 1, { runner: "codex", model: "" }))?.model).toBe("CLI 기본 모델");
     expect(runnerSummary(specOf(index, { type: "ai.design", typeVersion: 4 })!, node("d", "ai.design", 4))).toBeNull();
+  });
+});
+
+describe("사용량의 실행기·모델 이름", () => {
+  it("실행기 이름, 모델이 없으면 CLI 기본, 실행기가 없으면 P3 전 단계", () => {
+    expect(runnerUsageLabel("claude", "sonnet")).toEqual({ runner: "Claude", model: "sonnet" });
+    expect(runnerUsageLabel("codex", null)).toEqual({ runner: "Codex", model: "CLI 기본 모델" });
+    expect(runnerUsageLabel("agy", null).runner).toBe("agy");
+    expect(runnerUsageLabel(null, null)).toEqual({ runner: "기록 없음", model: "P3 전 단계" });
   });
 });

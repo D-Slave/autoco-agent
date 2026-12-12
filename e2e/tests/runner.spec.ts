@@ -1,4 +1,4 @@
-// P3 실행기: 옛 흐름을 "실행기 노드로 바꾸기" → 실행기 노드에서 모델 고르기 → 저장 → 실행하면 그 모델로 설계한다.
+// P3 실행기: 옛(P3 전) 흐름을 "실행기 노드로 바꾸기" → 실행기 노드에서 모델 고르기 → 저장 → 실행하면 그 모델로 설계한다.
 // 팔레트 맨 위 "실행기"에서 실행기 노드를 끌어 놓고 AI 작업 노드에 잇는 것도 본다. 가짜 claude·gh만 쓴다.
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -9,6 +9,11 @@ test.describe.configure({ mode: "serial" });
 
 function acceptDialogs(page: Page): void {
   page.on("dialog", (dialog) => void dialog.accept());
+}
+
+interface OldGraph {
+  nodes: { id: string; type: string; typeVersion: number }[];
+  edges: { from: { node: string } }[];
 }
 
 /** 가장 마지막 가짜 claude 호출의 인자. */
@@ -23,7 +28,7 @@ test("옛 흐름을 실행기 노드로 바꾸고, 고른 모델로 설계한다
   setClaudeScenario("design-ok");
   await openWithKey(page);
 
-  // 예제 흐름(옛 버전 AI 설계)을 가져와 사본을 만든다: 다른 테스트가 쓰는 예제는 건드리지 않는다
+  // 예제 흐름(새 모양)을 내보내 P3 전 모양(실행기 노드 없음, AI 설계 v2)으로 바꿔 가져온다: 예제는 건드리지 않는다
   const exampleId = await page
     .getByTestId("flow-table")
     .locator("tr", { hasText: EXAMPLE_FLOW_NAME })
@@ -33,8 +38,14 @@ test("옛 흐름을 실행기 노드로 바꾸고, 고른 모델로 설계한다
     .then((href) => new URL(href ?? "", state().baseUrl).searchParams.get("id") ?? "");
   const exported = await page.request.get(`${state().baseUrl}/api/flows/${exampleId}/export`);
   expect(exported.status()).toBe(200);
-  await page.getByTestId("import-file").setInputFiles({ name: "flow.json", mimeType: "application/json", buffer: Buffer.from(await exported.text()) });
-  const copyName = `${EXAMPLE_FLOW_NAME} (가져옴)`;
+  const file = (await exported.json()) as { name: string; graph: OldGraph };
+  expect(file.graph.nodes.some((n) => n.type === "runner.select")).toBe(true);
+  file.name = "P3 전 흐름";
+  file.graph.nodes = file.graph.nodes.filter((n) => n.type !== "runner.select");
+  file.graph.edges = file.graph.edges.filter((e) => e.from.node !== "runner");
+  for (const n of file.graph.nodes) if (n.type === "ai.design") n.typeVersion = 2;
+  await page.getByTestId("import-file").setInputFiles({ name: "flow.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+  const copyName = "P3 전 흐름 (가져옴)";
   await page.getByTestId("import-result").getByRole("link", { name: copyName }).click();
   await page.waitForURL(/\/flows\/edit\/\?id=/);
 

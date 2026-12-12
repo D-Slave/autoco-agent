@@ -7,6 +7,7 @@ import { ErrorBox } from "@/components/common";
 import { useApi } from "@/components/SessionProvider";
 import { COST_NOTE, formatCost, formatTokens, totalTokens } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
+import { runnerUsageLabel } from "@/lib/runners";
 import type { FlowSummary, UsageReport } from "@/lib/types";
 
 export const USAGE_DAYS = [7, 30, 90] as const;
@@ -210,6 +211,39 @@ export function UsageView({ days, flowId }: { days: Days; flowId: string | null 
                     <td className="num">{formatCost(f.costUsd, f.costComplete)}</td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          )}
+
+          <h2>실행기·모델별</h2>
+          {(data.byRunner ?? []).length === 0 ? (
+            <p className="muted">이 기간에 모델 단계가 없습니다.</p>
+          ) : (
+            <table className="table" data-testid="usage-runners">
+              <thead>
+                <tr>
+                  <th>실행기</th>
+                  <th>모델</th>
+                  <th className="num">단계</th>
+                  <th className="num">입력 토큰</th>
+                  <th className="num">출력 토큰</th>
+                  <th className="num">비용(추정)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data.byRunner ?? []).map((r) => {
+                  const label = runnerUsageLabel(r.runner, r.model);
+                  return (
+                    <tr key={`${r.runner ?? ""}\u0000${r.model ?? ""}`} data-runner={r.runner ?? ""}>
+                      <td>{label.runner}</td>
+                      <td>{r.model ? <code>{label.model}</code> : <span className="muted">{label.model}</span>}</td>
+                      <td className="num">{r.steps}</td>
+                      <td className="num">{r.inputTokens.toLocaleString()}</td>
+                      <td className="num">{r.outputTokens.toLocaleString()}</td>
+                      <td className="num">{formatCost(r.costUsd, r.costComplete)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

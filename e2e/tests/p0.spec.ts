@@ -1,5 +1,6 @@
 // P0 끝까지: 열쇠 주소 → 흐름 편집 → 실행(승인 → 설계 PR) · 반려 · 취소 → 환경 점검, 그리고 로컬 보안 검사.
 // 가짜 claude·gh·codex와 로컬 bare 원격만 쓴다(global-setup.ts). 실제 Claude·GitHub는 부르지 않는다.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -71,12 +72,12 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
 
   // 맞는 연결: 시작(이슈) → 새 레포 가져오기 노드(이슈)
   await connect(page, handle(page, "trigger", "out:issue"), handle(page, "clone-2", "in:issue"));
-  await expect(page.locator(".react-flow__edge").filter({ has: page.locator("path") })).toHaveCount(8);
+  await expect(page.locator(".react-flow__edge").filter({ has: page.locator("path") })).toHaveCount(9);
 
   // 틀린 연결: 레포 출력 → 승인의 설계 입력 → 막고 이유를 보인다
   await connect(page, handle(page, "clone-2", "out:repo"), handle(page, "approve", "in:spec"));
   await expect(page.getByText("포트 타입이 다릅니다: 레포 → 설계")).toBeVisible();
-  await expect(page.locator(".react-flow__edge")).toHaveCount(8);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(9);
 
   // 속성 고치기: AI 설계의 추가 지시
   await canvasNode(page, "design").click();
@@ -99,7 +100,7 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
   await canvasNode(page, "design").click();
   await expect(page.locator("#param-design-extraInstructions")).toHaveValue("README만 고치는 작은 설계로");
 
-  // 예제 흐름 모양으로 되돌려 저장(버전 3): 아래 실행들이 원래 5단계로 돈다
+  // 예제 흐름 모양으로 되돌려 저장(버전 3): 아래 실행들이 원래 6단계(실행기 포함)로 돈다
   await canvasNode(page, "clone-2").click();
   await page.getByRole("button", { name: "노드 지우기" }).click();
   await page.getByRole("button", { name: "저장" }).click();
@@ -167,6 +168,8 @@ test("실행 → 설계(SSE 실시간) → 승인 → 설계 PR까지 성공", a
   await expect(page.getByTestId("usage-totals")).toBeVisible();
   await expect(page.getByTestId("usage-chart").locator(".usage-bar")).toHaveCount(30);
   await expect(page.getByTestId("usage-node-types")).toContainText("ai.design");
+  // 실행기·모델별(P3): 예제의 실행기 노드는 Claude, 모델은 CLI 기본
+  await expect(page.getByTestId("usage-runners").locator('tr[data-runner="claude"]')).toContainText("CLI 기본 모델");
 });
 
 test("반려하면 실행은 REJECTED로 끝난다", async ({ page }) => {
@@ -195,36 +198,30 @@ test("AI 설계 중 취소하면 CANCELLED, 가짜 claude 프로세스 트리도
     await startExampleRun(page, 1);
     await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "RUNNING", { timeout: 30_000 });
 
-    // 가짜 claude가 손자 프로세스(sleep)를 띄울 때까지 기다린다
-    let childPid = 0;
+    // 가짜 claude가 손자 프로세스(sleep <표식>)를 띄울 때까지 기다린다. 설계는 샌드박스 안이라(Linux는 프로세스 번호를
+    // 따로 매김) 번호가 아니라 표식으로 찾는다
+    let marker = "";
     await expect
       .poll(() => {
         const call = fakeClaudeCalls().find((dir) => !before.has(dir));
-        if (!call) return 0;
+        if (!call) return "";
         try {
-          childPid = Number(readFileSync(`${call}/child.pid`, "utf8").trim());
+          marker = readFileSync(`${call}/child.marker`, "utf8").trim();
         } catch {
-          childPid = 0;
+          marker = "";
         }
-        return childPid;
+        return marker;
       })
-      .toBeGreaterThan(0);
+      .not.toBe("");
+    const running = () => spawnSync("pgrep", ["-f", `^sleep ${marker}$`]).status === 0;
+    expect(running()).toBe(true);
 
     await page.getByRole("button", { name: "취소", exact: true }).click();
     await expect(runStatus(page)).toHaveAttribute("data-status", "CANCELLED", { timeout: 30_000 });
     await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "CANCELLED");
     await expect(canvasNode(page, "approve")).not.toHaveAttribute("data-status", "WAITING_HUMAN");
 
-    await expect
-      .poll(() => {
-        try {
-          process.kill(childPid, 0);
-          return "alive";
-        } catch {
-          return "gone";
-        }
-      })
-      .toBe("gone");
+    await expect.poll(() => (running() ? "alive" : "gone")).toBe("gone");
   } finally {
     setClaudeScenario("design-slow");
   }
