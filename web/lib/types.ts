@@ -84,6 +84,10 @@ export interface NodeTypeSpec {
   source?: boolean;
   /** AI 작업 노드가 `runner` 입력의 실행기에 바라는 능력(P3 API 1.2). */
   runnerNeeds?: "readonly" | "sandbox_write" | null;
+  /** 스킬 노드: `runner`를 받아 스킬을 덧붙인 `runner`를 낸다(P4 API 1.2). */
+  skillRelay?: boolean;
+  /** AI 작업 노드 새 버전: 스킬을 `runner` 줄(스킬 노드)에서 받는다(P4 API 1.2). */
+  skillsFromRunner?: boolean;
 }
 
 export interface NodeTypesResponse {
@@ -127,6 +131,8 @@ export interface Issue {
   edgeIndex: number | null;
   port: string | null;
   field: string | null;
+  /** SKILL_UNAVAILABLE의 이유(MISSING·DISABLED·STAGE·UNTRUSTED, P4 API 2장). 옛 서버 응답엔 없다. */
+  reason?: string | null;
 }
 
 export interface Validation {

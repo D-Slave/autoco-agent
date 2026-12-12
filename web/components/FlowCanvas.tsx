@@ -22,6 +22,7 @@ import {
 } from "@xyflow/react";
 import { statusLabel, toneOf } from "@/lib/format";
 import {
+  chainSkillIds,
   checkConnection,
   edgeKey,
   inHandle,
@@ -30,12 +31,14 @@ import {
   portTypeTitle,
   removeEdge,
   removeNode,
+  runnerChainOf,
   specOf,
   type IssueIndex,
   type NodeTypeIndex,
 } from "@/lib/graph";
 import { RUNNER_STATE_TEXT, runnerState, runnerSummary } from "@/lib/runners";
-import type { Graph, GraphEdge, GraphNode, LoopUse, NodeTypeSpec, PortSpec, PortTypeInfo, StepStatus, ToolInfo } from "@/lib/types";
+import { skillIdsFrom, sourceText } from "@/lib/skills";
+import type { Graph, GraphEdge, GraphNode, LoopUse, NodeTypeSpec, PortSpec, PortTypeInfo, Skill, StepStatus, ToolInfo } from "@/lib/types";
 
 /** 팔레트에서 끌어 오는 항목의 dataTransfer 종류(값은 노드 종류 키 `type@version`). */
 export const PALETTE_MIME = "application/x-autoco-agent-node";
@@ -50,6 +53,10 @@ interface CanvasNodeData extends Record<string, unknown> {
   sandboxWarning: boolean;
   /** 실행기 노드: 고른 실행기·모델과 환경 점검 상태(모르면 null) */
   runner: { title: string; model: string; state: ReturnType<typeof runnerState> } | null;
+  /** 스킬 노드: 고른 스킬 이름·출처(목록을 모르면 id 앞부분, 안 골랐으면 null) */
+  skill: { name: string; source: string; known: boolean } | null | undefined;
+  /** 줄에서 스킬을 받는 AI 작업 노드: 붙는 스킬 수 */
+  skillCount: number | undefined;
 }
 
 type CanvasNode = Node<CanvasNodeData, "step">;
@@ -83,7 +90,7 @@ function PortRow({ port, side, portTypes }: { port: PortSpec; side: "in" | "out"
 
 /** 노드 하나. 내용은 텍스트뿐이다(이름·속성은 HTML로 그리지 않는다). */
 function StepNodeView({ id, data, selected }: NodeProps<CanvasNode>) {
-  const { node, spec, status, issueCount, portTypes, iteration, sandboxWarning, runner } = data;
+  const { node, spec, status, issueCount, portTypes, iteration, sandboxWarning, runner, skill, skillCount } = data;
   // React Flow는 노드 크기를 우리가 넘긴 노드 객체(`measured`)에서만 가져온다. 잰 직후 크기를 저장하기 전의 노드 목록이
   // 적용되면 크기와 연결점 위치(handleBounds)가 지워지고, 화면 크기가 그대로라 다시 재지 않아 노드가 숨거나 연결선이
   // 하나도 그려지지 않는다(Linux CI에서 가끔). 크기나 연결점이 비면 다시 재게 한다. 포트가 바뀔 때도 다시 잰다
@@ -124,6 +131,23 @@ function StepNodeView({ id, data, selected }: NodeProps<CanvasNode>) {
           )}
         </div>
       )}
+      {skill !== undefined && (
+        <div className="canvas-node-skill small" data-testid="skill-summary">
+          {skill === null ? (
+            <span className="warn-text">스킬을 고르세요</span>
+          ) : (
+            <>
+              <span className="skill-name">{skill.name}</span>
+              {skill.source && <span className="muted"> · {skill.source}</span>}
+            </>
+          )}
+        </div>
+      )}
+      {skillCount !== undefined && skillCount > 0 && (
+        <div className="canvas-node-skills small" data-testid="skill-count">
+          <span className="badge tone-neutral">스킬 {skillCount}</span>
+        </div>
+      )}
       {!spec && <div className="field-error small">알 수 없는 노드 종류</div>}
       {sandboxWarning && <div className="warn-text small">샌드박스를 쓸 수 없어 시작하지 않습니다</div>}
       {issueCount > 0 && <div className="field-error small">문제 {issueCount}개</div>}
@@ -144,6 +168,15 @@ function StepNodeView({ id, data, selected }: NodeProps<CanvasNode>) {
 }
 
 const NODE_TYPES = { step: StepNodeView };
+
+function canvasSkill(spec: NodeTypeSpec | undefined, node: GraphNode, skills: Skill[] | undefined): CanvasNodeData["skill"] {
+  if (spec?.skillRelay !== true) return undefined;
+  const [id] = skillIdsFrom(node.params.skills);
+  if (id === undefined) return null;
+  const found = skills?.find((s) => s.id === id);
+  if (found) return { name: found.name, source: sourceText(found), known: true };
+  return { name: skills ? `없는 스킬(${id.slice(0, 8)})` : `스킬 ${id.slice(0, 8)}`, source: "", known: false };
+}
 
 function canvasRunner(spec: NodeTypeSpec | undefined, node: GraphNode, tools: ToolInfo[] | undefined): CanvasNodeData["runner"] {
   const summary = spec ? runnerSummary(spec, node) : null;
@@ -176,6 +209,8 @@ export interface FlowCanvasProps {
   sandboxUnavailable?: boolean;
   /** 환경 점검의 도구 목록: 실행기 노드에 설치·로그인 상태를 단다 */
   tools?: ToolInfo[];
+  /** 내 스킬 목록: 스킬 노드에 이름·출처를 단다(없으면 id 앞부분) */
+  skills?: Skill[];
   /** 고른 연결(edgeKey). 주면 부모가 들고 있다 */
   selectedEdge?: string | null;
   onSelectEdge?: (key: string | null) => void;
@@ -200,6 +235,7 @@ function CanvasInner({
   loops,
   sandboxUnavailable,
   tools,
+  skills,
   selectedEdge: controlledEdge,
   onSelectEdge,
   issues,
@@ -235,6 +271,8 @@ function CanvasInner({
       node,
       spec: specOf(index, node),
       runner: canvasRunner(specOf(index, node), node, tools),
+      skill: canvasSkill(specOf(index, node), node, skills),
+      skillCount: specOf(index, node)?.skillsFromRunner === true ? chainSkillIds(runnerChainOf(graph, index, node.id)).length : undefined,
       portTypes,
       status: statusByNode?.[node.id],
       issueCount: issues?.byNode.get(node.id)?.length ?? 0,

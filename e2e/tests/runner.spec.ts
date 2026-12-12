@@ -1,4 +1,4 @@
-// P3 실행기: 옛(P3 전) 흐름을 "실행기 노드로 바꾸기" → 실행기 노드에서 모델 고르기 → 저장 → 실행하면 그 모델로 설계한다.
+// P3 실행기: 옛(P3 전) 흐름을 "새 노드 모양으로 바꾸기" → 실행기 노드에서 모델 고르기 → 저장 → 실행하면 그 모델로 설계한다.
 // 팔레트 맨 위 "실행기"에서 끌어 놓은 실행기 노드를 AI 설계에 잇고, 그 노드에서 모델을 골라 실행하는 것도 본다. 가짜 claude·gh만 쓴다.
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -54,10 +54,10 @@ test("옛 흐름을 실행기 노드로 바꾸고, 팔레트의 실행기 노드
   await expect(palette.locator("h3").first()).toHaveText("실행기");
   await expect(palette.locator("h3", { hasText: "AI 작업" })).toBeVisible();
 
-  // 옛 AI 설계 노드 → 실행기 노드로 바꾸기(저장은 사람이)
+  // 옛 AI 설계 노드 → 새 노드 모양으로 바꾸기(저장은 사람이)
   const upgrade = page.getByTestId("runner-upgrade");
   await expect(upgrade).toContainText("옛 AI 작업 노드 1개");
-  await upgrade.getByRole("button", { name: "실행기 노드로 바꾸기" }).click();
+  await upgrade.getByRole("button", { name: "새 노드 모양으로 바꾸기" }).click();
   await expect(upgrade).toHaveCount(0);
   const runner = canvasNode(page, "runner");
   await expect(runner.getByTestId("runner-summary")).toContainText("Claude · CLI 기본 모델");

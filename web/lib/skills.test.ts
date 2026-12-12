@@ -103,7 +103,7 @@ describe("스키마의 스킬 칸", () => {
       required: [],
     })!;
     expect(Object.keys(parsed.schema.properties)).toEqual(["model"]);
-    expect(parsed.skillFields).toEqual([{ name: "skills", title: "스킬", description: undefined, stage: "design", maxItems: 8 }]);
+    expect(parsed.skillFields).toEqual([{ name: "skills", title: "스킬", description: undefined, stage: "design", maxItems: 8, single: false }]);
     expect(parsed.unsupported).toEqual(["other"]);
   });
 });

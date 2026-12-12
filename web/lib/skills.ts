@@ -178,6 +178,23 @@ export function needsTrust(skill: Skill, stage: SkillStage): boolean {
   return TRUST_STAGES.includes(stage) && isExternal(skill) && !skill.trustedStages.includes(stage);
 }
 
+/** SKILL_UNAVAILABLE의 이유(P4 API 2장). */
+export const SKILL_REASON_TEXT = {
+  MISSING: "스킬이 없습니다(지워졌거나 아직 고르지 않음)",
+  DISABLED: "꺼진 스킬입니다",
+  STAGE: "이 단계에 쓰는 스킬이 아닙니다",
+  UNTRUSTED: "외부 스킬이라 이 단계 신뢰를 켜야 합니다(스킬 상세)",
+} as const;
+
+/** 줄에 끼운 스킬을 그 단계 AI 작업 노드가 쓸 수 없는 이유(서버 `unavailable_reason`과 같은 순서), 쓸 수 있으면 null. */
+export function stageProblem(skill: Skill | undefined, stage: SkillStage): keyof typeof SKILL_REASON_TEXT | null {
+  if (!skill) return "MISSING";
+  if (!skill.enabled) return "DISABLED";
+  if (!skill.stages.includes(stage)) return "STAGE";
+  if (needsTrust(skill, stage)) return "UNTRUSTED";
+  return null;
+}
+
 export function usable(skill: Skill, stage: SkillStage): boolean {
   return skill.enabled && !skill.builtin && skill.stages.includes(stage) && !needsTrust(skill, stage);
 }

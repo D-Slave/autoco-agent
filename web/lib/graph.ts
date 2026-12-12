@@ -1,6 +1,7 @@
 // 흐름 그래프 편집 규칙(계약 2장·3장). 서버가 저장 때 같은 규칙으로 다시 검사한다.
 
 import { defaultsOf, parseFormSchema } from "@/lib/schema";
+import { SKILL_REASON_TEXT, skillIdsFrom } from "@/lib/skills";
 import type { Graph, GraphEdge, GraphNode, Issue, NodeTypeSpec, PortTypeInfo } from "@/lib/types";
 
 export const NODE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -132,7 +133,7 @@ export function addNode(
     return { ok: false, reason: "시작(트리거) 노드는 흐름에 하나만 둘 수 있습니다" };
   }
   const parsed = parseFormSchema(spec.paramsSchema);
-  const id = nextNodeId(graph, spec.type, spec.source === true);
+  const id = nextNodeId(graph, spec.type, placesLikeRunner(spec));
   const node: GraphNode = {
     id,
     type: spec.type,
@@ -198,10 +199,11 @@ export function indexIssues(issues: Issue[]): IssueIndex {
   return { byNode, byEdge, general };
 }
 
-/** 팔레트 묶음 순서(계약 2장, 실행기는 맨 위: 설계 P3 6장). 모르는 묶음은 뒤에. */
-export const CATEGORY_ORDER = ["runner", "trigger", "github", "ai", "check", "human"];
+/** 팔레트 묶음 순서(계약 2장, 실행기는 맨 위: 설계 P3 6장, 스킬은 그 아래: P4 2장). 모르는 묶음은 뒤에. */
+export const CATEGORY_ORDER = ["runner", "skill", "trigger", "github", "ai", "check", "human"];
 export const CATEGORY_TITLES: Record<string, string> = {
   runner: "실행기",
+  skill: "스킬",
   trigger: "시작",
   github: "GitHub",
   ai: "AI 작업",
@@ -234,13 +236,92 @@ export function runnerNodeSpec(index: NodeTypeIndex): NodeTypeSpec | undefined {
   return best;
 }
 
+/** 실행기 노드·스킬 노드: id는 종류 앞 이름(`runner`, `skill`), 눌러 더하면 흐름 아래 왼쪽에 놓는다. */
+export function placesLikeRunner(spec: Pick<NodeTypeSpec, "source" | "skillRelay">): boolean {
+  return spec.source === true || spec.skillRelay === true;
+}
+
+/** 스킬 노드 종류(가장 새 버전, 옛 버전 아님). */
+export function skillNodeSpec(index: NodeTypeIndex): NodeTypeSpec | undefined {
+  let best: NodeTypeSpec | undefined;
+  for (const spec of index.values()) {
+    if (spec.skillRelay !== true || spec.deprecated === true) continue;
+    if (!best || spec.typeVersion > best.typeVersion) best = spec;
+  }
+  return best;
+}
+
+export interface ChainSkillRef {
+  skillId: string;
+  /** 그 스킬을 붙인 스킬 노드 */
+  nodeId: string;
+  /** 그 스킬 노드에서 AI 작업 노드 쪽으로 나가는 연결 */
+  edgeIndex: number;
+}
+
+export interface RunnerChainInfo {
+  /** 실행기 쪽부터 차례로(같은 스킬이 두 번 있어도 그대로) */
+  skills: ChainSkillRef[];
+  /** 줄 끝 실행기 노드(없으면 null) */
+  runnerNodeId: string | null;
+}
+
+/** AI 작업 노드의 `runner` 입력에서 거슬러 올라가며 스킬 노드를 모은다(서버 `skill_chain.runner_chain`과 같은 규칙, P4 2.1). */
+export function runnerChainOf(graph: Graph, index: NodeTypeIndex, nodeId: string): RunnerChainInfo {
+  const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+  const into = (id: string) => graph.edges.findIndex((e) => !e.loop && e.to.node === id && e.to.port === "runner");
+  const collected: ChainSkillRef[] = [];
+  const visited = new Set([nodeId]);
+  let edgeIndex = into(nodeId);
+  while (edgeIndex !== -1) {
+    const source = nodes.get(graph.edges[edgeIndex].from.node);
+    if (!source || visited.has(source.id)) break;
+    visited.add(source.id);
+    const spec = specOf(index, source);
+    if (!spec) break;
+    if (spec.skillRelay !== true) return { skills: collected.reverse(), runnerNodeId: spec.source === true ? source.id : null };
+    const ids = skillIdsFrom(source.params.skills);
+    for (const id of [...ids].reverse()) collected.push({ skillId: id, nodeId: source.id, edgeIndex });
+    edgeIndex = into(source.id);
+  }
+  return { skills: collected.reverse(), runnerNodeId: null };
+}
+
+/** 붙일 스킬 id(순서대로, 중복은 처음 것만). */
+export function chainSkillIds(chain: RunnerChainInfo): string[] {
+  return [...new Set(chain.skills.map((s) => s.skillId))];
+}
+
+/** 스킬 노드에서 줄을 따라 내려가 닿는 AI 작업 노드(스킬을 줄에서 받는 새 버전). */
+export function aiNodesFed(graph: Graph, index: NodeTypeIndex, nodeId: string): GraphNode[] {
+  const found: GraphNode[] = [];
+  const seen = new Set<string>([nodeId]);
+  const queue = [nodeId];
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    for (const edge of graph.edges) {
+      if (edge.loop || edge.from.node !== current || edge.to.port !== "runner" || seen.has(edge.to.node)) continue;
+      const target = graph.nodes.find((n) => n.id === edge.to.node);
+      const spec = target ? specOf(index, target) : undefined;
+      if (!target || !spec) continue;
+      seen.add(target.id);
+      if (spec.skillRelay === true) queue.push(target.id);
+      else if (spec.skillsFromRunner === true) found.push(target);
+    }
+  }
+  return found;
+}
+
 /**
- * 옛 AI 작업 노드(속성에 실행기가 있고 실행기 입력이 없음)면, 실행기 입력을 받는 가장 새 버전(설계 P3 5장). 아니면 undefined.
+ * 옛 모양 AI 작업 노드면 바꿀 새 버전(설계 P3 5장·P4 5장), 아니면 undefined.
+ * 옛 모양: 속성에서 실행기를 고르는 버전(P3 전), 또는 실행기 입력은 있지만 스킬을 속성에서 고르는 버전(P4 전).
  */
-export function runnerUpgradeOf(index: NodeTypeIndex, node: GraphNode): NodeTypeSpec | undefined {
+export function upgradeOf(index: NodeTypeIndex, node: GraphNode): NodeTypeSpec | undefined {
   const spec = specOf(index, node);
-  if (!spec || spec.inputs.some((p) => p.type === "runner")) return undefined;
-  if (!parseFormSchema(spec.paramsSchema)?.schema.properties.runner) return undefined;
+  if (!spec || spec.deprecated !== true) return undefined;
+  const hasRunnerInput = spec.inputs.some((p) => p.type === "runner");
+  const runnerParam = Boolean(parseFormSchema(spec.paramsSchema)?.schema.properties.runner);
+  if (hasRunnerInput ? spec.skillsFromRunner === true : !runnerParam) return undefined;
   let best: NodeTypeSpec | undefined;
   for (const candidate of index.values()) {
     if (candidate.type !== node.type || candidate.deprecated === true || candidate.typeVersion <= node.typeVersion) continue;
@@ -250,19 +331,27 @@ export function runnerUpgradeOf(index: NodeTypeIndex, node: GraphNode): NodeType
   return best;
 }
 
-export type ConvertResult = { ok: true; graph: Graph; converted: number; added: number } | { ok: false; reason: string };
+export type ConvertResult =
+  | { ok: true; graph: Graph; converted: number; added: number; skillNodes: number }
+  | { ok: false; reason: string };
+
+const NODE_GAP = 240;
 
 /**
- * "실행기 노드로 바꾸기"(설계 P3 5장): 옛 AI 작업 노드마다 실행기·모델 조합의 실행기 노드를 잇고(조합이 같으면 하나를 같이 쓴다,
- * 같은 조합의 실행기 노드가 이미 있으면 그것을), 노드를 새 버전으로 올린다. 새 버전에 없는 속성(실행기·모델)은 뺀다.
- * 저장은 사용자가 한다.
+ * "새 노드 모양으로 바꾸기"(설계 P3 5장·P4 5장). 옛 AI 작업 노드마다:
+ * - 실행기 입력이 없으면 실행기·모델 조합의 실행기 노드를 잇는다(조합이 같으면 하나를 같이 쓴다, 같은 조합의 실행기 노드가 이미 있으면 그것을).
+ * - 새 버전이 스킬을 줄에서 받으면, 속성의 스킬을 같은 순서의 스킬 노드 줄로 만들어 실행기와 노드 사이에 끼운다(같은 실행기·같은 스킬 목록이면 줄을 같이 쓴다).
+ * - 노드를 새 버전으로 올리고 새 버전에 없는 속성(실행기·모델·스킬)은 뺀다. 저장은 사용자가 한다.
  */
-export function convertToRunnerNodes(graph: Graph, index: NodeTypeIndex): ConvertResult {
+export function convertToNewNodes(graph: Graph, index: NodeTypeIndex): ConvertResult {
   const runnerSpec = runnerNodeSpec(index);
   const output = runnerSpec?.outputs.find((p) => p.type === "runner");
   if (!runnerSpec || !output) return { ok: false, reason: "이 서버에는 실행기 노드가 없습니다" };
+  const skillSpec = skillNodeSpec(index);
+  const skillIn = skillSpec?.inputs.find((p) => p.type === "runner");
+  const skillOut = skillSpec?.outputs.find((p) => p.type === "runner");
   const targets = graph.nodes.flatMap((node) => {
-    const target = runnerUpgradeOf(index, node);
+    const target = upgradeOf(index, node);
     return target ? [{ node, target }] : [];
   });
   if (targets.length === 0) return { ok: false, reason: "바꿀 옛 AI 작업 노드가 없습니다" };
@@ -276,27 +365,74 @@ export function convertToRunnerNodes(graph: Graph, index: NodeTypeIndex): Conver
     }
   }
   const next: Graph = { nodes: [...graph.nodes], edges: [...graph.edges] };
+  const full = () => next.nodes.length >= RULE_NODE_LIMIT;
+  const chainEnds = new Map<string, { node: string; port: string }>();
   let added = 0;
+  let skillNodes = 0;
   for (const { node, target } of targets) {
     const oldParsed = parseFormSchema(specOf(index, node)?.paramsSchema);
     const old = { ...(oldParsed ? defaultsOf(oldParsed.schema) : {}), ...node.params };
-    const runner = typeof old.runner === "string" ? old.runner : "";
-    const model = typeof old.model === "string" ? old.model : "";
-    const key = comboKey(runner, model);
-    let runnerId = runnerIds.get(key);
-    if (runnerId === undefined) {
-      if (next.nodes.length >= RULE_NODE_LIMIT) return { ok: false, reason: `노드는 ${RULE_NODE_LIMIT}개까지라 실행기 노드를 더할 수 없습니다` };
-      runnerId = nextNodeId(next, runnerSpec.type, true);
-      next.nodes.push({
-        id: runnerId,
-        type: runnerSpec.type,
-        typeVersion: runnerSpec.typeVersion,
-        params: { runner, model },
-        position: { x: node.position.x, y: node.position.y + 220 },
-      });
-      runnerIds.set(key, runnerId);
-      added += 1;
+    const input = target.inputs.find((p) => p.type === "runner");
+    if (!input) continue;
+
+    // 1. 실행기 줄의 시작: 이미 이은 줄이 있으면 그것, 없으면 실행기 노드
+    const existing = next.edges.find((e) => e.to.node === node.id && e.to.port === input.name);
+    let start: { node: string; port: string };
+    let madeRunner = false;
+    if (existing) {
+      start = existing.from;
+    } else {
+      const runner = typeof old.runner === "string" ? old.runner : "";
+      const model = typeof old.model === "string" ? old.model : "";
+      const key = comboKey(runner, model);
+      let runnerId = runnerIds.get(key);
+      if (runnerId === undefined) {
+        if (full()) return { ok: false, reason: `노드는 ${RULE_NODE_LIMIT}개까지라 실행기 노드를 더할 수 없습니다` };
+        runnerId = nextNodeId(next, runnerSpec.type, true);
+        next.nodes.push({
+          id: runnerId,
+          type: runnerSpec.type,
+          typeVersion: runnerSpec.typeVersion,
+          params: { runner, model },
+          position: { x: node.position.x, y: node.position.y + 220 },
+        });
+        runnerIds.set(key, runnerId);
+        added += 1;
+        madeRunner = true;
+      }
+      start = { node: runnerId, port: output.name };
     }
+
+    // 2. 속성의 스킬을 스킬 노드 줄로
+    const skills = target.skillsFromRunner === true ? skillIdsFrom(old.skills) : [];
+    let end = start;
+    if (skills.length > 0) {
+      if (!skillSpec || !skillIn || !skillOut) return { ok: false, reason: "이 서버에는 스킬 노드가 없습니다" };
+      const key = `${start.node}\u0000${start.port}\u0000${skills.join(",")}`;
+      const shared = chainEnds.get(key);
+      if (shared) {
+        end = shared;
+      } else {
+        const x0 = node.position.x + (madeRunner ? NODE_GAP : 0);
+        for (const [i, skillId] of skills.entries()) {
+          if (full()) return { ok: false, reason: `노드는 ${RULE_NODE_LIMIT}개까지라 스킬 노드를 더할 수 없습니다` };
+          const id = nextNodeId(next, skillSpec.type, true);
+          next.nodes.push({
+            id,
+            type: skillSpec.type,
+            typeVersion: skillSpec.typeVersion,
+            params: { skills: [skillId] },
+            position: { x: x0 + NODE_GAP * i, y: node.position.y + 220 },
+          });
+          next.edges.push({ from: end, to: { node: id, port: skillIn.name } });
+          end = { node: id, port: skillOut.name };
+          skillNodes += 1;
+        }
+        chainEnds.set(key, end);
+      }
+    }
+
+    // 3. 새 버전으로, 새 버전에 없는 속성은 빼고
     const parsed = parseFormSchema(target.paramsSchema);
     const keep = new Set([
       ...Object.keys(parsed?.schema.properties ?? {}),
@@ -305,12 +441,16 @@ export function convertToRunnerNodes(graph: Graph, index: NodeTypeIndex): Conver
     ]);
     const params = Object.fromEntries(Object.entries(node.params).filter(([name]) => keep.has(name)));
     next.nodes = next.nodes.map((n) => (n.id === node.id ? { ...n, typeVersion: target.typeVersion, params } : n));
-    const input = target.inputs.find((p) => p.type === "runner");
-    if (input && !next.edges.some((e) => e.to.node === node.id && e.to.port === input.name)) {
-      next.edges.push({ from: { node: runnerId, port: output.name }, to: { node: node.id, port: input.name } });
-    }
+    next.edges = next.edges.filter((e) => !(e.to.node === node.id && e.to.port === input.name));
+    next.edges.push({ from: end, to: { node: node.id, port: input.name } });
   }
-  return { ok: true, graph: next, converted: targets.length, added };
+  return { ok: true, graph: next, converted: targets.length, added, skillNodes };
+}
+
+/** 검증 이슈 글: 이유가 있으면 덧붙인다. */
+export function issueText(issue: Issue): string {
+  const reason = issue.reason && issue.reason in SKILL_REASON_TEXT ? SKILL_REASON_TEXT[issue.reason as keyof typeof SKILL_REASON_TEXT] : undefined;
+  return reason ? `${issue.message} — ${reason}` : issue.message;
 }
 
 /** 처음 실행 때 서버가 넣는 예제 흐름과 같은 모양(지웠을 때 다시 만들기용). */
@@ -330,7 +470,7 @@ export function exampleGraph(): Graph {
       node("trigger", "trigger.manual", 0),
       node("clone", "github.clone", 260),
       node("runner", "runner.select", 260, 1, { runner: "claude", model: "" }, 220),
-      node("design", "ai.design", 520, 4),
+      node("design", "ai.design", 520, 5),
       node("approve", "human.approval", 780),
       node("pr", "github.pr", 1040, 2),
     ],
