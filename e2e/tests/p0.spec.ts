@@ -58,6 +58,17 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
   await page.waitForURL(/\/flows\/edit\/\?id=/);
   await expect(canvasNode(page, "pr")).toBeVisible();
   await expect(page.locator(".editor-toolbar")).toContainText("버전 1");
+  // 처음 열면 흐름 전체가 캔버스 안에 보인다(노드 일부만 재고 최대로 확대된 채 열리면 안 된다)
+  await expect
+    .poll(async () => {
+      const canvasBox = await page.getByTestId("flow-canvas").boundingBox();
+      const boxes = await page.locator('[data-testid="canvas-node"]').evaluateAll((els) =>
+        els.map((el) => el.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, right: r.right, bottom: r.bottom })),
+      );
+      if (!canvasBox || boxes.length === 0) return false;
+      return boxes.every((b) => b.x >= canvasBox.x && b.y >= canvasBox.y && b.right <= canvasBox.x + canvasBox.width && b.bottom <= canvasBox.y + canvasBox.height);
+    })
+    .toBe(true);
 
   // 팔레트에서 레포 가져오기 노드를 캔버스 빈 곳으로 끌어 놓는다
   const canvas = page.getByTestId("flow-canvas");
