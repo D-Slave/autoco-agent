@@ -1,7 +1,7 @@
 "use client";
 
 import "@xyflow/react/dist/style.css";
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   Background,
   Controls,
@@ -209,16 +209,21 @@ function CanvasInner({
   fitKey,
 }: FlowCanvasProps) {
   const flow = useReactFlow<CanvasNode, Edge>();
-  useEffect(() => {
-    if (!fitKey) return;
-    // 새 노드를 재고 나서 맞춘다
-    const timer = window.setTimeout(() => void flow.fitView({ padding: 0.2 }), 50);
-    return () => window.clearTimeout(timer);
-  }, [fitKey, flow]);
   const [ownEdge, setOwnEdge] = useState<string | null>(null);
   // 노드는 늘 새 객체로 넘긴다(제어 모드). 잰 크기를 들고 있다가 함께 넘기지 않으면, 실행 상태가 바뀌어 다시 그릴 때
   // React Flow가 크기를 잃고 노드를 숨긴 채 둔다(visibility: hidden)
   const [sizes, setSizes] = useState<Record<string, { width: number; height: number }>>({});
+  // 흐름 전체가 보이게 맞추기: 처음 그릴 때와 fitKey가 바뀔 때. React Flow의 `fitView` 속성은 첫 크기 재기 묶음에서
+  // 바로 맞춰서, 그 묶음에 노드 일부만 있으면 그 노드에 최대로 확대된 채 열린다. 그래서 모든 노드를 잰 뒤에 맞춘다
+  // 마지막으로 맞춘 fitKey(처음은 아직 맞추지 않음)
+  const fitted = useRef<number | null>(null);
+  const fitTarget = fitKey ?? 0;
+  const allMeasured = graph.nodes.every((node) => sizes[node.id] !== undefined);
+  useEffect(() => {
+    if (fitted.current === fitTarget || !allMeasured) return;
+    fitted.current = fitTarget;
+    void flow.fitView({ padding: 0.2 });
+  }, [fitTarget, allMeasured, flow]);
   const selectedEdge = onSelectEdge ? (controlledEdge ?? null) : ownEdge;
   const setSelectedEdge = (key: string | null) => (onSelectEdge ? onSelectEdge(key) : setOwnEdge(key));
 
@@ -346,8 +351,6 @@ function CanvasInner({
         edgesReconnectable={false}
         elementsSelectable
         deleteKeyCode={editable ? ["Delete", "Backspace"] : null}
-        fitView
-        fitViewOptions={{ padding: 0.2 }}
         minZoom={0.2}
         maxZoom={2}
       >
