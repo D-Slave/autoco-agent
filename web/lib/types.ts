@@ -228,12 +228,18 @@ type BucketTotals = Omit<TokenTotals, "cacheReadInputTokens" | "cacheCreationInp
 export interface UsageReport {
   from: string;
   to: string;
-  totals: TokenTotals & { runs: number; modelSteps: number };
-  buckets: (BucketTotals & { start: string; runs: number })[];
+  /** 날짜를 묶은 시간대(IANA, P5). 옛 서버엔 없다(UTC) */
+  timezone?: string;
+  totals: TokenTotals & { runs: number; modelSteps: number; partialSteps?: number };
+  /** `date`: 그 시간대의 날짜(P5), `start`: 그날 0시(UTC ISO) */
+  buckets: (BucketTotals & { date?: string; start: string; runs: number })[];
   byFlow: (BucketTotals & { flowId: string; flowName: string; runs: number })[];
   byNodeType: (BucketTotals & { nodeType: string; steps: number })[];
   /** 실행기·모델별(P3). 실행기를 남기기 전 단계는 runner·model이 null. 옛 서버엔 없다. */
   byRunner?: (BucketTotals & { runner: string | null; model: string | null; steps: number })[];
+  /** 사용량 미터(P5) 전에 만든 이 기간의 실행 수와 미터를 켠 시각 */
+  legacyRuns?: number;
+  meterSince?: string | null;
 }
 
 export interface Usage {

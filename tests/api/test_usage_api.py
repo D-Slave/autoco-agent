@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -241,7 +242,7 @@ def test_usage_report_groups_by_day_flow_and_node_type(api: TestClient) -> None:
     add_run(db, d3, [{"type": "ai.design", "usage": CLAUDE}], flow_id="flow-b", flow_name="흐름 B")
     add_run(db, datetime(2026, 11, 1, tzinfo=UTC), [{"usage": CLAUDE}])  # 기간 밖
 
-    report = api.get("/api/usage?from=2026-12-02T00:00:00Z&to=2026-12-04T23:59:59Z").json()
+    report = api.get("/api/usage?from=2026-12-02T00:00:00Z&to=2026-12-04T23:59:59Z&tz=UTC").json()
     assert report["from"] == "2026-12-02T00:00:00Z"
     assert report["to"] == "2026-12-04T23:59:59Z"
     totals = report["totals"]
@@ -270,13 +271,16 @@ def test_usage_report_groups_by_day_flow_and_node_type(api: TestClient) -> None:
     assert types["ai.review"]["costUsd"] is None
     assert types["ai.review"]["costComplete"] is False
 
-    only_b = api.get("/api/usage?from=2026-12-02T00:00:00Z&to=2026-12-04T23:59:59Z&flowId=flow-b").json()
+    only_b = api.get(
+        "/api/usage?from=2026-12-02T00:00:00Z&to=2026-12-04T23:59:59Z&flowId=flow-b&tz=UTC"
+    ).json()
     assert only_b["totals"]["runs"] == 1
     assert [f["flowId"] for f in only_b["byFlow"]] == ["flow-b"]
 
 
 def test_usage_defaults_to_last_30_days(api: TestClient) -> None:
-    report = api.get("/api/usage").json()
+    report = api.get("/api/usage?tz=UTC").json()
+    assert report["timezone"] == "UTC"
     assert len(report["buckets"]) == 30
     today = utcnow().date().isoformat()
     assert report["buckets"][-1]["start"] == f"{today}T00:00:00Z"
@@ -290,6 +294,7 @@ def test_usage_defaults_to_last_30_days(api: TestClient) -> None:
         "cacheCreationInputTokens": 0,
         "costUsd": None,
         "costComplete": True,
+        "partialSteps": 0,
     }
     assert report["byFlow"] == []
     assert report["byNodeType"] == []
@@ -318,3 +323,78 @@ def test_usage_by_runner_and_model(api: TestClient) -> None:
     ]
     codex_row = report["byRunner"][-1]
     assert codex_row["costComplete"] is False
+
+
+def test_usage_days_follow_the_screen_timezone(api: TestClient) -> None:
+    """날짜 묶기는 화면 시간대로(설계 P5 3.3): 12-02 23:30Z는 서울로 12-03."""
+    db = engine_of(api)
+    add_run(db, datetime(2026, 12, 2, 23, 30, tzinfo=UTC), [{"usage": CLAUDE}])
+    query = {"from": "2026-12-01T15:00:00Z", "to": "2026-12-03T14:59:59Z", "tz": "Asia/Seoul"}
+    report = api.get("/api/usage", params=query).json()
+    assert report["timezone"] == "Asia/Seoul"
+    assert [(b["date"], b["start"], b["runs"], b["inputTokens"]) for b in report["buckets"]] == [
+        ("2026-12-02", "2026-12-01T15:00:00Z", 0, 0),
+        ("2026-12-03", "2026-12-02T15:00:00Z", 1, 100),
+    ]
+    # 기본 기간은 그 시간대의 오늘까지 30일
+    default = api.get("/api/usage", params={"tz": "Asia/Seoul"}).json()
+    seoul_today = datetime.now(UTC).astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
+    assert default["buckets"][-1]["date"] == seoul_today
+    assert default["buckets"][-1]["start"].endswith("T15:00:00Z")
+
+
+def test_usage_days_across_daylight_saving_change(api: TestClient) -> None:
+    report = api.get(
+        "/api/usage",
+        params={"from": "2026-10-31T04:00:00Z", "to": "2026-11-03T04:59:59Z", "tz": "America/New_York"},
+    ).json()
+    assert [(b["date"], b["start"]) for b in report["buckets"]] == [
+        ("2026-10-31", "2026-10-31T04:00:00Z"),
+        ("2026-11-01", "2026-11-01T04:00:00Z"),  # 이날 25시간
+        ("2026-11-02", "2026-11-02T05:00:00Z"),
+    ]
+
+
+def test_usage_unknown_timezone_falls_back_to_server_zone(api: TestClient) -> None:
+    response = api.get("/api/usage", params={"tz": "Mars/Olympus"})
+    assert response.status_code == 200
+    assert response.json()["timezone"] != "Mars/Olympus"
+
+
+def test_step_usage_goes_to_the_day_the_step_started(api: TestClient) -> None:
+    """실행 수는 만든 날, 단계 사용량은 단계 시작 날(자정을 넘는 실행이 나뉜다)."""
+    db = engine_of(api)
+    created = datetime(2026, 12, 2, 23, 50, tzinfo=UTC)
+    add_run(
+        db,
+        created,
+        [
+            {"usage": CLAUDE, "started": created + timedelta(minutes=1)},
+            {"usage": CODEX, "started": created + timedelta(minutes=20), "type": "ai.review"},
+        ],
+    )
+    report = api.get(
+        "/api/usage", params={"from": "2026-12-02T00:00:00Z", "to": "2026-12-03T23:59:59Z", "tz": "UTC"}
+    ).json()
+    assert [(b["runs"], b["inputTokens"]) for b in report["buckets"]] == [(1, 100), (0, 50)]
+    # 기간이 둘째 날만이면 실행은 빠지고 그날 시작한 단계만 센다
+    second = api.get(
+        "/api/usage", params={"from": "2026-12-03T00:00:00Z", "to": "2026-12-03T23:59:59Z", "tz": "UTC"}
+    ).json()
+    assert (second["totals"]["runs"], second["totals"]["inputTokens"]) == (0, 50)
+    assert [f["flowId"] for f in second["byFlow"]] == ["flow-a"]
+
+
+def test_usage_counts_runs_made_before_the_meter(api: TestClient) -> None:
+    """P5 미터 전에 만든 실행 수(실패 단계 사용량이 빠져 있다는 안내용). 미터 시각은 서버를 처음 켤 때 적는다."""
+    db = engine_of(api)
+    now = utcnow()
+    add_run(db, now - timedelta(days=2), [{"usage": CLAUDE}])
+    add_run(db, now + timedelta(seconds=1), [{"usage": CLAUDE}])
+    report = api.get("/api/usage", params={"tz": "UTC", "to": _z(now + timedelta(minutes=1))}).json()
+    assert report["meterSince"] is not None and report["meterSince"] <= _z(now)
+    assert (report["totals"]["runs"], report["legacyRuns"]) == (2, 1)
+
+
+def _z(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

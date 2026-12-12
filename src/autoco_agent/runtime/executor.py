@@ -336,7 +336,11 @@ class Executor:
         def sink(kind: str, text: str, extra: dict[str, Any]) -> None:
             self._log(run.id, step, kind, text, tool=extra.get("tool"), is_error=bool(extra.get("isError")))
 
-        meter = UsageMeter(_usage_of(step), on_flush=functools.partial(self._flush_usage, step.id))
+        meter = UsageMeter(
+            _usage_of(step),
+            on_flush=functools.partial(self._flush_usage, step.id),
+            interval=self.settings.usage_flush_seconds,
+        )
         self._meters[step.id] = meter
         ctx = StepContext(
             settings=self.settings,

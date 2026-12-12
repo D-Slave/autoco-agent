@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isPeriod, periodStart } from "@/components/RunList";
-import { dayLabel, usageDays, usageFrom } from "@/components/UsageView";
+import { browserZone, dayLabel, usageDays, usageFrom } from "@/components/UsageView";
 import { formatCost, formatMs, formatTokens, sumUsage, totalTokens } from "@/lib/format";
 
 describe("실행 합계 표시(P2 설계 2장)", () => {
@@ -55,9 +55,14 @@ describe("기간", () => {
     expect(isPeriod(null)).toBe(false);
   });
 
-  it("사용량 기간: 오늘(UTC)을 넣어 N일, 날짜 칸은 UTC 날짜", () => {
-    expect(usageFrom(30, now)).toBe("2026-11-09T00:00:00Z");
-    expect(usageFrom(7, now)).toBe("2026-12-02T00:00:00Z");
+  it("사용량 기간: 이 컴퓨터의 오늘을 넣어 N일(그날 0시부터), 날짜 칸은 서버가 준 날짜", () => {
+    const from = new Date(usageFrom(7, now));
+    expect([from.getHours(), from.getMinutes()]).toEqual([0, 0]);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    expect(Math.round((today.getTime() - from.getTime()) / 86_400_000)).toBe(6);
+    expect(usageFrom(30, now).endsWith("Z")).toBe(true);
+    expect(dayLabel("2026-12-08")).toBe("12/8");
+    expect(browserZone()).toMatch(/\S/);
     expect(usageDays("90")).toBe(90);
     expect(usageDays("12")).toBe(30);
     expect(usageDays(null)).toBe(30);

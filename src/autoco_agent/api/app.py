@@ -35,8 +35,9 @@ from autoco_agent.api.static import static_router
 from autoco_agent.config import Settings
 from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.db import flows as flows_repo
+from autoco_agent.db import usage as usage_repo
 from autoco_agent.db.engine import create_db_engine, migrate
-from autoco_agent.db.models import FlowRow
+from autoco_agent.db.models import FlowRow, utcnow
 from autoco_agent.nodes import build_registry
 from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
 from autoco_agent.runtime.environment import EnvironmentProbe
@@ -55,6 +56,7 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
     migrate(db)
     settings.db_path.chmod(0o600)
     sync_builtin_skills(db)
+    usage_repo.mark_meter_since(db, utcnow())
     if settings.seed_example_flow:
         seed_example(db)
     registry = registry or build_registry()
