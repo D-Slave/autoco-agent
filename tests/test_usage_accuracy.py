@@ -31,7 +31,8 @@ STREAMED = {
 
 @pytest.fixture
 def world(tmp_path: Any, settings: Settings) -> World:
-    return make_world(tmp_path, replace(settings, seed_example_flow=True))
+    # 바뀔 때마다 적어 시험이 흐름의 마지막 값까지 읽힌 것을 기다릴 수 있게
+    return make_world(tmp_path, replace(settings, seed_example_flow=True, usage_flush_seconds=0))
 
 
 @pytest.fixture
@@ -74,12 +75,12 @@ def test_crashed_cli_keeps_streamed_usage(api: TestClient, world: World) -> None
 
 
 def _wait_for_usage(api: TestClient, run_id: str) -> dict[str, Any]:
-    """도는 단계의 사용량이 행에 적힐 때까지(첫 값은 바로 적힌다)."""
+    """가짜 claude가 멈추기 전에 낸 세 줄이 모두 행에 적힐 때까지."""
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         run = api.get(f"/api/runs/{run_id}").json()
         usage = step(run, "design")["usage"]
-        if usage and usage["outputTokens"] > 0:
+        if usage and tokens_of(usage) == STREAMED:
             return run
         time.sleep(0.05)
     raise AssertionError("usage was not recorded while running")

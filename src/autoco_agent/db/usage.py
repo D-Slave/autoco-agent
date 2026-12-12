@@ -6,17 +6,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import Engine, case, func, select
+from sqlalchemy import Engine, func, select
 from sqlmodel import Session, col
 
 from autoco_agent.core.run_state import StepStatus
-from autoco_agent.db.models import FlowRow, RunRow, StepRow
+from autoco_agent.db.models import FlowRow, MetaRow, RunRow, StepRow
 
 TOKEN_KEYS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 MAX_PERIOD_DAYS = 366
@@ -130,16 +133,51 @@ def run_totals(run: RunRow, steps: Iterable[StepUsageRow | StepRow], now: dateti
 
 
 # ── 사용량 화면(GET /api/usage) ──────────────────────────────────────────────────
+# 날짜 묶기는 화면이 보낸 시간대(IANA)로, 단계 사용량은 단계 시작 시각 기준(설계 P5 3.3). 실행 수는 실행 만든 시각 기준.
+
+METER_SINCE_KEY = "usage.meterSince"
 
 
 @dataclass(frozen=True)
 class Period:
     start: datetime
     end: datetime
+    zone: tzinfo
+    zone_name: str
 
 
 class InvalidPeriod(ValueError):
     pass
+
+
+def local_zone() -> tuple[tzinfo, str]:
+    """서버의 지역 시간대. `TZ` → `/etc/localtime` 링크의 이름 → 지금의 고정 차이 순서로."""
+    candidates = [os.environ.get("TZ", "").lstrip(":")]
+    with contextlib.suppress(OSError):
+        target = os.path.realpath("/etc/localtime")
+        if "zoneinfo/" in target:
+            candidates.append(target.split("zoneinfo/", 1)[1])
+    for name in candidates:
+        found = zone_of(name)
+        if found is not None:
+            return found, name
+    fixed = datetime.now().astimezone().tzinfo or UTC
+    return fixed, str(fixed)
+
+
+def zone_of(name: str | None) -> ZoneInfo | None:
+    if not name or len(name) > 64 or name.startswith("/") or ".." in name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+
+
+def resolve_zone(name: str | None) -> tuple[tzinfo, str]:
+    """화면이 보낸 시간대. 없거나 모르는 이름이면 서버의 지역 시간대."""
+    found = zone_of(name)
+    return (found, name or "") if found is not None else local_zone()
 
 
 def check_period(start: datetime | None, end: datetime | None) -> None:
@@ -150,154 +188,194 @@ def check_period(start: datetime | None, end: datetime | None) -> None:
             raise InvalidPeriod("too long")
 
 
-def usage_period(start: datetime | None, end: datetime | None, now: datetime) -> Period:
-    """기본은 오늘(UTC)까지 30일: 29일 전 0시 ~ 오늘 23:59:59."""
+def _midnight(day: date, zone: tzinfo) -> datetime:
+    return datetime.combine(day, time.min, zone).astimezone(UTC)
+
+
+def usage_period(
+    start: datetime | None, end: datetime | None, now: datetime, timezone_name: str | None = None
+) -> Period:
+    """기본은 그 시간대의 오늘까지 30일: 29일 전 0시 ~ 오늘 끝(다음 날 0시 1초 전)."""
     check_period(start, end)
+    zone, name = resolve_zone(timezone_name)
+    today = aware(now).astimezone(zone).date()
     stop = (
-        aware(end)
-        if end is not None
-        else datetime.combine(now.date(), datetime.max.time(), UTC).replace(microsecond=0)
+        aware(end) if end is not None else _midnight(today + timedelta(days=1), zone) - timedelta(seconds=1)
     )
-    begin = (
-        aware(start)
-        if start is not None
-        else datetime.combine(stop.date() - timedelta(days=DEFAULT_PERIOD_DAYS - 1), datetime.min.time(), UTC)
-    )
+    if start is not None:
+        begin = aware(start)
+    else:
+        first = stop.astimezone(zone).date() - timedelta(days=DEFAULT_PERIOD_DAYS - 1)
+        begin = _midnight(first, zone)
     check_period(begin, stop)
-    return Period(begin, stop)
+    return Period(begin, stop, zone, name)
 
 
-def _json(key: str) -> Any:
-    return func.json_extract(col(StepRow.usage_json), f"$.{key}")
+@dataclass
+class _Sums:
+    steps: int = 0
+    partial: int = 0
+    missing_cost: int = 0
+    cost: float | None = None
+    tokens: dict[str, int] | None = None
+
+    def add(self, usage: dict[str, Any]) -> None:
+        self.steps += 1
+        self.tokens = self.tokens or dict.fromkeys(TOKEN_KEYS, 0)
+        for key in TOKEN_KEYS:
+            self.tokens[key] += _number(usage.get(key))
+        value = usage.get("costUsd")
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            self.cost = (self.cost or 0.0) + float(value)
+        else:
+            self.missing_cost += 1
+        if usage.get("partial") is True:
+            self.partial += 1
+
+    def public(self) -> dict[str, Any]:
+        return {
+            **(self.tokens or dict.fromkeys(TOKEN_KEYS, 0)),
+            "costUsd": _round_cost(self.cost),
+            "costComplete": self.missing_cost == 0,
+            "partialSteps": self.partial,
+        }
 
 
-def _step_sums() -> list[Any]:
-    model = col(StepRow.usage_json).is_not(None)
-    return [
-        func.count(col(StepRow.usage_json)),
-        *(func.coalesce(func.sum(_json(key)), 0) for key in TOKEN_KEYS),
-        func.sum(_json("costUsd")),
-        func.coalesce(func.sum(case((model & _json("costUsd").is_(None), 1), else_=0)), 0),
-    ]
+def _step_time() -> Any:
+    """단계 사용량을 놓을 시각: 시작 → 끝 → 실행 만든 시각(재시작으로 시작 시각이 지워진 단계)."""
+    return func.coalesce(col(StepRow.started_at), col(StepRow.finished_at), col(RunRow.created_at))
 
 
-def _sums_json(row: Any) -> dict[str, Any]:
-    steps, *tokens = row[:5]
-    cost, missing = row[5], row[6]
-    return {
-        "steps": int(steps or 0),
-        **{key: int(value or 0) for key, value in zip(TOKEN_KEYS, tokens, strict=True)},
-        "costUsd": _round_cost(float(cost)) if cost is not None else None,
-        "costComplete": int(missing or 0) == 0,
-    }
+def meter_since(db: Engine) -> datetime | None:
+    with Session(db) as session:
+        row = session.get(MetaRow, METER_SINCE_KEY)
+    if row is None:
+        return None
+    with contextlib.suppress(ValueError):
+        return aware(datetime.fromisoformat(row.value))
+    return None
 
 
-def _in_period(period: Period, flow_id: str | None) -> list[Any]:
-    where = [
-        col(RunRow.created_at) >= aware(period.start),
-        col(RunRow.created_at) <= aware(period.end),
-    ]
-    if flow_id:
-        where.append(col(RunRow.flow_id) == flow_id)
-    return where
+def mark_meter_since(db: Engine, now: datetime) -> None:
+    """사용량 미터(P5)를 처음 켠 시각을 한 번 적는다. 그 전 실행은 실패한 단계의 사용량이 빠져 있다."""
+    with Session(db) as session:
+        if session.get(MetaRow, METER_SINCE_KEY) is None:
+            session.add(MetaRow(key=METER_SINCE_KEY, value=_iso(now)))
+            session.commit()
 
 
 def usage_report(db: Engine, period: Period, flow_id: str | None) -> dict[str, Any]:
-    where = _in_period(period, flow_id)
-    day = func.date(col(RunRow.created_at))
-    joined = col(StepRow.run_id) == col(RunRow.id)
+    zone = period.zone
+    begin, end = aware(period.start), aware(period.end)
+    run_where = [col(RunRow.created_at) >= begin, col(RunRow.created_at) <= end]
+    when = _step_time()
+    step_where = [col(StepRow.usage_json).is_not(None), when >= begin, when <= end]
+    if flow_id:
+        run_where.append(col(RunRow.flow_id) == flow_id)
+        step_where.append(col(RunRow.flow_id) == flow_id)
+    since = meter_since(db)
     with Session(db) as session:
-        run_count = int(session.execute(select(func.count()).select_from(RunRow).where(*where)).scalar_one())
-        totals = session.execute(select(*_step_sums()).join(RunRow, joined).where(*where)).one()
-        runs_by_day = dict(session.execute(select(day, func.count()).where(*where).group_by(day)).all())
-        steps_by_day = {
-            row[0]: _sums_json(row[1:])
-            for row in session.execute(
-                select(day, *_step_sums()).join(RunRow, joined).where(*where).group_by(day)
+        runs = session.execute(
+            select(col(RunRow.flow_id), col(RunRow.flow_name), col(RunRow.created_at)).where(*run_where)
+        ).all()
+        steps = session.execute(
+            select(
+                col(RunRow.flow_id),
+                col(RunRow.flow_name),
+                col(StepRow.node_type),
+                col(StepRow.usage_json),
+                when,
             )
-        }
-        runs_by_flow = {
-            row[0]: (int(row[1]), row[2])
-            for row in session.execute(
-                select(col(RunRow.flow_id), func.count(), func.max(col(RunRow.flow_name)))
-                .where(*where)
-                .group_by(col(RunRow.flow_id))
-            )
-        }
-        steps_by_flow = {
-            row[0]: _sums_json(row[1:])
-            for row in session.execute(
-                select(col(RunRow.flow_id), *_step_sums())
-                .join(RunRow, joined)
-                .where(*where)
-                .group_by(col(RunRow.flow_id))
-            )
-        }
+            .join(RunRow, col(StepRow.run_id) == col(RunRow.id))
+            .where(*step_where)
+        ).all()
+        flow_ids = {row[0] for row in runs} | {row[0] for row in steps}
         names = dict(
             session.execute(
-                select(col(FlowRow.id), col(FlowRow.name)).where(col(FlowRow.id).in_(list(runs_by_flow)))
+                select(col(FlowRow.id), col(FlowRow.name)).where(col(FlowRow.id).in_(list(flow_ids)))
             ).all()
         )
-        runner, model = _json("runner"), _json("model")
-        by_runner = [
-            {"runner": row[0], "model": row[1], **_sums_json(row[2:])}
-            for row in session.execute(
-                select(runner, model, *_step_sums())
-                .join(RunRow, joined)
-                .where(*where, col(StepRow.usage_json).is_not(None))
-                .group_by(runner, model)
-            )
-        ]
-        by_type = [
-            {"nodeType": row[0], **_sums_json(row[1:])}
-            for row in session.execute(
-                select(col(StepRow.node_type), *_step_sums())
-                .join(RunRow, joined)
-                .where(*where, col(StepRow.usage_json).is_not(None))
-                .group_by(col(StepRow.node_type))
-            )
-        ]
-    total = _sums_json(totals)
-    empty = _sums_json((0, 0, 0, 0, 0, None, 0))
-    buckets = []
-    for current in _days(period.start.date(), period.end.date()):
-        key = current.isoformat()
-        sums = steps_by_day.get(key, empty)
-        buckets.append(
-            {
-                "start": f"{key}T00:00:00Z",
-                "runs": int(runs_by_day.get(key, 0)),
-                **_public(sums),
-            }
-        )
-    by_flow = [
+
+    def local_day(value: datetime) -> date:
+        return aware(value).astimezone(zone).date()
+
+    runs_by_day: dict[date, int] = {}
+    runs_by_flow: dict[str, int] = {}
+    flow_names: dict[str, str] = {}
+    legacy_runs = 0
+    for flow, name, created in runs:
+        runs_by_day[local_day(created)] = runs_by_day.get(local_day(created), 0) + 1
+        runs_by_flow[flow] = runs_by_flow.get(flow, 0) + 1
+        flow_names.setdefault(flow, name)
+        if since is not None and aware(created) < since:
+            legacy_runs += 1
+
+    total = _Sums()
+    by_day: dict[date, _Sums] = {}
+    by_flow: dict[str, _Sums] = {}
+    by_type: dict[str, _Sums] = {}
+    by_runner: dict[tuple[Any, Any], _Sums] = {}
+    for flow, name, node_type, raw, at in steps:
+        try:
+            usage = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(usage, dict):
+            continue
+        flow_names.setdefault(flow, name)
+        stamp = at if isinstance(at, datetime) else datetime.fromisoformat(str(at))
+        runner, model = usage.get("runner"), usage.get("model")
+        for bucket in (
+            total,
+            by_day.setdefault(local_day(stamp), _Sums()),
+            by_flow.setdefault(flow, _Sums()),
+            by_type.setdefault(node_type, _Sums()),
+            by_runner.setdefault(
+                (runner if isinstance(runner, str) else None, model if isinstance(model, str) else None),
+                _Sums(),
+            ),
+        ):
+            bucket.add(usage)
+
+    buckets = [
+        {
+            "date": day.isoformat(),
+            "start": _iso(_midnight(day, zone)),
+            "runs": runs_by_day.get(day, 0),
+            **by_day.get(day, _Sums()).public(),
+        }
+        for day in _days(begin.astimezone(zone).date(), end.astimezone(zone).date())
+    ]
+    flows = [
         {
             "flowId": flow,
-            "flowName": names.get(flow) or name,
-            "runs": runs,
-            **_public(steps_by_flow.get(flow, empty)),
+            "flowName": names.get(flow) or flow_names.get(flow) or "",
+            "runs": runs_by_flow.get(flow, 0),
+            **by_flow.get(flow, _Sums()).public(),
         }
-        for flow, (runs, name) in runs_by_flow.items()
+        for flow in flow_ids
     ]
-    by_flow.sort(key=lambda item: (-(item["costUsd"] or 0), -item["runs"], item["flowName"]))
-    by_type.sort(key=lambda item: (-(item["costUsd"] or 0), -item["steps"], item["nodeType"]))
-    by_runner.sort(
+    flows.sort(key=lambda item: (-(item["costUsd"] or 0), -item["runs"], item["flowName"]))
+    types = [{"nodeType": k, "steps": v.steps, **v.public()} for k, v in by_type.items()]
+    types.sort(key=lambda item: (-(item["costUsd"] or 0), -item["steps"], item["nodeType"]))
+    runners = [{"runner": k[0], "model": k[1], "steps": v.steps, **v.public()} for k, v in by_runner.items()]
+    runners.sort(
         key=lambda item: (-(item["costUsd"] or 0), -item["steps"], item["runner"] or "~", item["model"] or "")
     )
     return {
-        "from": _iso(period.start),
-        "to": _iso(period.end),
-        "totals": {"runs": run_count, "modelSteps": total["steps"], **_public(total)},
+        "from": _iso(begin),
+        "to": _iso(end),
+        "timezone": period.zone_name,
+        "totals": {"runs": len(runs), "modelSteps": total.steps, **total.public()},
         "buckets": buckets,
-        "byFlow": by_flow,
-        "byNodeType": by_type,
+        "byFlow": flows,
+        "byNodeType": types,
         # 실행기·모델별(설계 P3 3.2). 실행기를 남기기 전(P3 이전)의 단계는 runner·model이 null
-        "byRunner": by_runner,
+        "byRunner": runners,
+        # 사용량 미터(P5) 전에 만든 실행 수: 실패한 단계의 사용량이 빠져 있고 Codex 입력에 캐시 읽기가 들어 있다
+        "legacyRuns": legacy_runs,
+        "meterSince": _iso(since) if since is not None else None,
     }
-
-
-def _public(sums: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in sums.items() if key != "steps"}
 
 
 def _days(first: date, last: date) -> Iterable[date]:

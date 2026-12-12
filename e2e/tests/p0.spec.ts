@@ -178,6 +178,10 @@ test("실행 → 설계(SSE 실시간) → 승인 → 설계 PR까지 성공", a
   await page.getByRole("link", { name: "사용량", exact: true }).first().click();
   await expect(page.getByTestId("usage-totals")).toBeVisible();
   await expect(page.getByTestId("usage-chart").locator(".usage-bar")).toHaveCount(30);
+  // 날짜는 화면 시간대로 묶는다(P5). 새 데이터 폴더라 미터 전 실행 안내는 없다
+  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await expect(page.getByText(`날짜는 ${zone} 시간 기준`)).toBeVisible();
+  await expect(page.getByTestId("usage-legacy")).toHaveCount(0);
   await expect(page.getByTestId("usage-node-types")).toContainText("ai.design");
   // 실행기·모델별(P3): 예제의 실행기 노드는 Claude, 모델은 CLI 기본
   await expect(page.getByTestId("usage-runners").locator('tr[data-runner="claude"]')).toContainText("CLI 기본 모델");

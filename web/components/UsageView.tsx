@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox } from "@/components/common";
 import { useApi } from "@/components/SessionProvider";
-import { COST_NOTE, formatCost, formatTokens, totalTokens } from "@/lib/format";
+import { COST_NOTE, formatCost, formatTime, formatTokens, totalTokens } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
 import { runnerUsageLabel } from "@/lib/runners";
 import type { FlowSummary, UsageReport } from "@/lib/types";
@@ -19,15 +19,28 @@ export function usageDays(value: string | null): Days {
   return (USAGE_DAYS as readonly number[]).includes(n) ? (n as Days) : 30;
 }
 
-/** 오늘(UTC)을 넣어 N일: N-1일 전 UTC 0시부터. 끝은 서버 기본값(오늘 끝). */
+/** 오늘(이 컴퓨터의 시간)을 넣어 N일: N-1일 전 0시부터(UTC ISO). 끝은 서버 기본값(그 시간대의 오늘 끝). */
 export function usageFrom(days: number, now: Date = new Date()): string {
-  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - (days - 1) * 86_400_000;
-  return new Date(start).toISOString().replace(".000Z", "Z");
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
+  return start.toISOString().replace(".000Z", "Z");
 }
 
-/** 날짜 칸 이름(날의 경계가 UTC라 UTC 날짜로 적는다). */
-export function dayLabel(iso: string): string {
-  return `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+/** 이 화면의 시간대(IANA). 서버가 날짜를 이 시간대로 묶는다(설계 P5 3.3). */
+export function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
+
+/** 날짜 칸 이름. 서버가 준 날짜(`YYYY-MM-DD`, 옛 서버는 UTC 0시 ISO)의 월/일. */
+export function dayLabel(day: string): string {
+  return `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
+}
+
+function bucketDay(bucket: { date?: string; start: string }): string {
+  return bucket.date ?? bucket.start;
 }
 
 type Bucket = UsageReport["buckets"][number];
@@ -37,14 +50,16 @@ function bucketValue(bucket: Bucket, metric: Metric): number {
 }
 
 function bucketText(bucket: Bucket): string {
-  return `${dayLabel(bucket.start)} · 실행 ${bucket.runs} · 토큰 ${formatTokens(totalTokens(bucket))} · 비용 ${formatCost(bucket.costUsd, bucket.costComplete)}`;
+  return `${dayLabel(bucketDay(bucket))} · 실행 ${bucket.runs} · 토큰 ${formatTokens(totalTokens(bucket))} · 비용 ${formatCost(bucket.costUsd, bucket.costComplete)}`;
 }
 
 export function UsageView({ days, flowId }: { days: Days; flowId: string | null }) {
   const api = useApi();
   const router = useRouter();
   const from = useMemo(() => usageFrom(days), [days]);
+  const zone = useMemo(() => browserZone(), []);
   const query = new URLSearchParams({ from });
+  if (zone) query.set("tz", zone);
   if (flowId) query.set("flowId", flowId);
   const path = `/api/usage?${query.toString()}`;
   const report = useLoad(path, () => api.get<UsageReport>(path));
@@ -94,7 +109,15 @@ export function UsageView({ days, flowId }: { days: Days; flowId: string | null 
           </label>
         </div>
       </div>
-      <p className="muted small">{COST_NOTE} 날짜는 UTC 기준입니다.</p>
+      <p className="muted small">
+        {COST_NOTE} 날짜는 {data?.timezone || "이 컴퓨터"} 시간 기준이고, 모델 단계의 사용량은 그 단계를 시작한 날에 셉니다.
+      </p>
+      {data && (data.legacyRuns ?? 0) > 0 && (
+        <p className="alert alert-info small" data-testid="usage-legacy">
+          이 기간의 실행 {data.legacyRuns}개는 사용량을 단계 끝까지 세기 전({data.meterSince ? formatTime(data.meterSince) : "이전 버전"})에
+          만들어, 실패·취소된 단계의 사용량이 빠져 있고 Codex 단계의 입력 토큰에 캐시 읽기가 들어 있습니다.
+        </p>
+      )}
       <ErrorBox error={report.error} onRetry={report.reload} />
       {report.loading && !data && <p className="muted">불러오는 중…</p>}
 
@@ -154,8 +177,8 @@ export function UsageView({ days, flowId }: { days: Days; flowId: string | null 
           </div>
           {buckets.length > 0 && (
             <div className="usage-axis muted small">
-              <span>{dayLabel(buckets[0].start)}</span>
-              <span>{dayLabel(buckets[buckets.length - 1].start)}</span>
+              <span>{dayLabel(bucketDay(buckets[0]))}</span>
+              <span>{dayLabel(bucketDay(buckets[buckets.length - 1]))}</span>
             </div>
           )}
 
