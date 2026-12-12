@@ -161,3 +161,57 @@ def test_import_size_limit_and_export_404(api: TestClient) -> None:
     response = api.post("/api/flows/import", content=big)
     assert response.status_code == 413 and response.json()["error"]["code"] == "IMPORT_TOO_LARGE"
     assert api.get("/api/flows/" + "0" * 32 + "/export").status_code == 404
+
+
+def skill_chain_flow(skill_id: str) -> dict[str, Any]:
+    """실행기 → 스킬 → AI 설계 v5(설계 P4 2장)."""
+    return {
+        "nodes": [
+            node("trigger", "trigger.manual"),
+            node("clone", "github.clone"),
+            node("runner", "runner.select", runner="claude", model=""),
+            node("skill", "skill.attach", skills=[skill_id]),
+            node("design", "ai.design", 5),
+        ],
+        "edges": [
+            edge("trigger", "issue", "clone", "issue"),
+            edge("trigger", "issue", "design", "issue"),
+            edge("clone", "repo", "design", "repo"),
+            edge("runner", "runner", "skill", "runner"),
+            edge("skill", "runner", "design", "runner"),
+        ],
+    }
+
+
+def test_skill_node_exports_by_name_and_imports_to_my_skill(api: TestClient) -> None:
+    from_github = github_skill(api, "api-check", "octo/skills", "skills/api-check/SKILL.md")
+    flow = api.post("/api/flows", json={"name": "스킬 줄", "graph": skill_chain_flow(from_github)})
+    assert flow.status_code == 201, flow.text
+    assert flow.json()["validation"]["valid"] is True
+
+    document = api.get(f"/api/flows/{flow.json()['id']}/export").json()
+    skill = next(n for n in document["graph"]["nodes"] if n["id"] == "skill")
+    assert skill["params"]["skills"] == []
+    assert document["skills"] == {
+        "skill": [
+            {
+                "name": "api-check",
+                "sourceKind": "GITHUB",
+                "repo": "octo/skills",
+                "path": "skills/api-check/SKILL.md",
+            }
+        ]
+    }
+
+    body = api.post("/api/flows/import", content=json.dumps(document)).json()
+    skill = next(n for n in body["flow"]["graph"]["nodes"] if n["id"] == "skill")
+    assert skill["params"]["skills"] == [from_github]
+    assert (body["unmatchedSkills"], body["flow"]["validation"]["valid"]) == ([], True)
+
+    # 내 스킬에 없으면 빈 스킬 노드로 들어와 초안이 된다(파일의 id는 쓰지 않는다)
+    document["skills"] = {"skill": [{"name": "없는 스킬", "sourceKind": "UPLOAD"}]}
+    body = api.post("/api/flows/import", content=json.dumps(document)).json()
+    skill = next(n for n in body["flow"]["graph"]["nodes"] if n["id"] == "skill")
+    assert skill["params"]["skills"] == []
+    assert body["unmatchedSkills"] == [{"nodeId": "skill", "name": "없는 스킬"}]
+    assert body["flow"]["validation"]["valid"] is False
