@@ -30,6 +30,7 @@ from autoco_agent.runtime.process import (
     run_until_stopped,
 )
 from autoco_agent.runtime.sandbox import SandboxSession, SandboxUnavailable
+from autoco_agent.runtime.usage_meter import ModelCall, codex_tokens
 
 CODEX_PASS_ENV = ("CODEX_HOME", "OPENAI_API_KEY")
 # 구현 노드가 프록시로 허용하는 호스트(API 키·ChatGPT 로그인). 실제 Codex로 아직 확인하지 못했다(설계 P1 15.1)
@@ -45,6 +46,7 @@ class CodexState:
     output_tokens: int = 0
     cached_tokens: int = 0
     turns: int = 0
+    call: ModelCall | None = None
 
 
 def codex_arguments(
@@ -77,11 +79,13 @@ def handle_event(ctx: StepContext, event: dict[str, Any], state: CodexState) -> 
     if kind in ("item.started", "item.completed"):
         _item(ctx, kind, item, state)
     elif kind == "turn.completed":
-        usage = _dict(event.get("usage"))
+        tokens = codex_tokens(event.get("usage"))
         state.turns += 1
-        state.input_tokens += int(usage.get("input_tokens") or 0)
-        state.cached_tokens += int(usage.get("cached_input_tokens") or 0)
-        state.output_tokens += int(usage.get("output_tokens") or 0)
+        state.input_tokens += tokens["inputTokens"]
+        state.cached_tokens += tokens["cacheReadInputTokens"]
+        state.output_tokens += tokens["outputTokens"]
+        if state.call is not None:
+            state.call.turn(tokens)
     elif kind in ("turn.failed", "error"):
         error = _dict(event.get("error"))
         message = str(error.get("message") or event.get("message") or "")
@@ -145,7 +149,7 @@ async def run_codex(
     schema_file, result_file = scratch / "schema.json", scratch / "result.json"
     schema_file.write_text(json.dumps(schema), encoding="utf-8")
     result_file.unlink(missing_ok=True)
-    state = CodexState()
+    state = CodexState(call=ctx.usage.start("codex", model))
     changed = asyncio.Event()
 
     def on_line(line: bytes | Oversize) -> None:
@@ -177,9 +181,14 @@ async def run_codex(
         return ModelRun(error=StepErrorCode.MODEL_NOT_CONFIGURED, detail="codex를 시작할 수 없습니다")
     if finished is None:
         return ModelRun(
-            error=StepErrorCode.MODEL_TOOL_VIOLATION, detail="읽기 전용 실행에서 파일을 바꾸려 했습니다"
+            error=StepErrorCode.MODEL_TOOL_VIOLATION,
+            detail="읽기 전용 실행에서 파일을 바꾸려 했습니다",
+            usage=_usage(state),
         )
-    return _outcome(ctx, finished, state, result_file)
+    outcome = _outcome(ctx, finished, state, result_file)
+    if state.call is not None:
+        state.call.finish(_usage(state))  # 프로세스가 끝까지 돌았으니 턴 합이 전부다
+    return outcome
 
 
 def _outcome(ctx: StepContext, finished: ProcessResult, state: CodexState, result_file: Path) -> ModelRun:
@@ -188,5 +197,7 @@ def _outcome(ctx: StepContext, finished: ProcessResult, state: CodexState, resul
         return ModelRun(error=StepErrorCode.MODEL_FAILED, detail=detail or None, usage=_usage(state))
     output = _read_result(result_file)
     if output is None:
-        return ModelRun(error=StepErrorCode.INVALID_OUTPUT, detail="결과 파일이 JSON 객체가 아닙니다")
+        return ModelRun(
+            error=StepErrorCode.INVALID_OUTPUT, detail="결과 파일이 JSON 객체가 아닙니다", usage=_usage(state)
+        )
     return ModelRun(output=output, usage=_usage(state))

@@ -94,12 +94,14 @@ export function formatCost(costUsd: number | null | undefined, complete = true):
 /** 단계 usage들의 합(서버 `usage_total`과 같은 규칙). 실행 상세가 SSE로 단계를 받을 때마다 다시 센다. */
 export function sumUsage(usages: (Usage | null | undefined)[]): RunUsage | null {
   let modelSteps = 0;
+  let partialSteps = 0;
   let cost: number | null = null;
   let complete = true;
   const total = { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
   for (const usage of usages) {
     if (!usage) continue;
     modelSteps += 1;
+    if (usage.partial === true) partialSteps += 1;
     for (const key of Object.keys(total) as (keyof typeof total)[]) {
       const value = usage[key];
       if (typeof value === "number" && Number.isFinite(value)) total[key] += value;
@@ -107,7 +109,7 @@ export function sumUsage(usages: (Usage | null | undefined)[]): RunUsage | null 
     if (typeof usage.costUsd === "number" && Number.isFinite(usage.costUsd)) cost = (cost ?? 0) + usage.costUsd;
     else complete = false;
   }
-  return modelSteps === 0 ? null : { ...total, costUsd: cost, costComplete: complete, modelSteps };
+  return modelSteps === 0 ? null : { ...total, costUsd: cost, costComplete: complete, modelSteps, partialSteps };
 }
 
 export const COST_NOTE =

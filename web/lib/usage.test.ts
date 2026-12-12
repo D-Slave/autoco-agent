@@ -36,8 +36,10 @@ describe("실행 합계 표시(P2 설계 2장)", () => {
       costUsd: 0.5,
       costComplete: false,
       modelSteps: 3,
+      partialSteps: 0,
     });
     expect(sumUsage([claude])?.costComplete).toBe(true);
+    expect(sumUsage([{ ...codex, partial: true }, claude])?.partialSteps).toBe(1);
   });
 });
 

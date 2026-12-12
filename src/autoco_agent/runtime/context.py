@@ -12,6 +12,7 @@ from autoco_agent.core.permissions import Permission
 from autoco_agent.core.skills import FrozenSkill
 from autoco_agent.runtime.process import ProcessGroup
 from autoco_agent.runtime.scrub import Scrubber
+from autoco_agent.runtime.usage_meter import UsageMeter
 
 LogSink = Callable[[str, str, dict[str, Any]], None]
 WaitSink = Callable[[str | None], None]
@@ -36,6 +37,8 @@ class StepContext:
     skills: tuple[FrozenSkill, ...] = ()
     # 도는 중인 단계의 기다리는 안내(`Step.waitMessage`). 실행기가 RUNNING 단계에만 적는다
     _wait: WaitSink = _no_wait
+    # 모델 사용량 미터(설계 P5 3.1). 모델을 부르는 함수가 흐름에서 더하고, 실행기가 단계 끝에 남긴다
+    usage: UsageMeter = field(default_factory=UsageMeter)
     scrubber: Scrubber = field(init=False)
 
     def __post_init__(self) -> None:

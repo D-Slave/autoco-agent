@@ -71,6 +71,7 @@ def usage_total(usages: Iterable[str | None]) -> dict[str, Any] | None:
     total: dict[str, Any] = dict.fromkeys(TOKEN_KEYS, 0)
     cost: float | None = None
     steps = 0
+    partial = 0
     complete = True
     for raw in usages:
         if raw is None:
@@ -82,6 +83,8 @@ def usage_total(usages: Iterable[str | None]) -> dict[str, Any] | None:
         if not isinstance(usage, dict):
             continue
         steps += 1
+        if usage.get("partial") is True:
+            partial += 1
         for key in TOKEN_KEYS:
             total[key] += _number(usage.get(key))
         value = usage.get("costUsd")
@@ -91,7 +94,13 @@ def usage_total(usages: Iterable[str | None]) -> dict[str, Any] | None:
             complete = False
     if steps == 0:
         return None
-    return {**total, "costUsd": _round_cost(cost), "costComplete": complete, "modelSteps": steps}
+    return {
+        **total,
+        "costUsd": _round_cost(cost),
+        "costComplete": complete,
+        "modelSteps": steps,
+        "partialSteps": partial,
+    }
 
 
 def _round_cost(value: float | None) -> float | None:
