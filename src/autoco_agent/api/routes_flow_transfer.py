@@ -67,7 +67,9 @@ def _skill_nodes(graph: Graph, registry: NodeRegistry) -> list[Any]:
     nodes = []
     for node in graph.nodes:
         definition = registry.get(node.type, node.type_version)
-        if definition is not None and definition.spec.skill_stage is not None:
+        if definition is not None and (
+            definition.spec.skill_stage is not None or definition.spec.skill_relay
+        ):
             nodes.append(node)
     return nodes
 
@@ -184,4 +186,4 @@ async def import_flow(request: Request) -> dict[str, Any]:
         if node.id in file.skills or "skills" in node.params:
             node.params = {**node.params, "skills": matched.get(node.id, [])}
     row = flows_repo.create_flow(services.db, imported_name(file.name), graph, imported=True)
-    return {"flow": flow_json(row, services.registry), "unmatchedSkills": unmatched}
+    return {"flow": flow_json(row, services), "unmatchedSkills": unmatched}

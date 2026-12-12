@@ -194,9 +194,13 @@ def test_node_types_expose_skill_picker_and_versions(api: TestClient) -> None:
     design = types[("ai.design", 3)]
     assert (design["skillStage"], design["deprecated"]) == ("design", True)
     assert [p["name"] for p in design["inputs"]] == ["issue", "repo", "feedback"]
-    latest = types[("ai.design", 4)]
-    assert (latest["skillStage"], latest["deprecated"]) == ("design", False)
+    v4 = types[("ai.design", 4)]
+    assert (v4["skillStage"], v4["deprecated"]) == ("design", True)
+    assert [p["name"] for p in v4["inputs"]] == ["issue", "repo", "runner", "feedback"]
+    latest = types[("ai.design", 5)]
+    assert (latest["skillStage"], latest["deprecated"], latest["skillsFromRunner"]) == ("design", False, True)
     assert [p["name"] for p in latest["inputs"]] == ["issue", "repo", "runner", "feedback"]
+    assert "skills" not in latest["paramsSchema"]["properties"]
     assert types[("ai.design", 2)]["deprecated"] is True
     assert [p["name"] for p in types[("ai.design", 2)]["inputs"]] == ["issue", "repo"]
     skills = design["paramsSchema"]["properties"]["skills"]
@@ -337,7 +341,7 @@ async def _noop(*_args: Any) -> Failed:
 def _write_registry() -> NodeRegistry:
     registry = build_registry()
     spec = replace(
-        ai_design.DEFINITION.spec,
+        ai_design.DEFINITION_V4.spec,
         type="t.implement",
         type_version=1,
         skill_stage="implement",

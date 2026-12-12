@@ -184,6 +184,15 @@ class ParamsV4(BaseModel):
         return value
 
 
+class ParamsV5(BaseModel):
+    """v5: 스킬은 속성이 아니라 `runner` 줄의 스킬 노드에서 받는다(설계 P4 2장)."""
+
+    model_config = ConfigDict(extra="forbid", title="AI 설계")
+
+    language: Literal["auto", "ko", "en"] = Params.model_fields["language"]  # type: ignore[assignment]
+    extraInstructions: str = ParamsV1.model_fields["extraInstructions"]  # type: ignore[assignment]
+
+
 async def execute(ctx: StepContext, params: Params | ParamsV1, inputs: dict[str, Any]) -> NodeResult:
     return await _execute(ctx, params, inputs, runner_of_params(params), sandboxed=False)
 
@@ -192,7 +201,7 @@ async def execute_v3(ctx: StepContext, params: Params, inputs: dict[str, Any]) -
     return await _execute(ctx, params, inputs, runner_of_params(params), sandboxed=True)
 
 
-async def execute_v4(ctx: StepContext, params: ParamsV4, inputs: dict[str, Any]) -> NodeResult:
+async def execute_v4(ctx: StepContext, params: ParamsV4 | ParamsV5, inputs: dict[str, Any]) -> NodeResult:
     choice = runner_of_inputs(inputs)
     if choice is None:
         return Failed(StepErrorCode.INVALID_INPUT, RUNNER_INPUT_INVALID)
@@ -201,7 +210,7 @@ async def execute_v4(ctx: StepContext, params: ParamsV4, inputs: dict[str, Any])
 
 async def _execute(
     ctx: StepContext,
-    params: Params | ParamsV1 | ParamsV4,
+    params: Params | ParamsV1 | ParamsV4 | ParamsV5,
     inputs: dict[str, Any],
     choice: RunnerValue,
     *,
@@ -221,7 +230,7 @@ async def _execute(
     if not (ctx.work_dir / "repo").is_dir():
         return Failed(StepErrorCode.INVALID_INPUT, "가져온 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.MODEL)
-    language = params.language if isinstance(params, Params | ParamsV4) else "auto"
+    language = params.language if isinstance(params, Params | ParamsV4 | ParamsV5) else "auto"
     prompt = build_prompt(issue, repo, params.extraInstructions, language, feedback)
     system_prompt = write_system_prompt(ctx)
     if ctx.skills:
@@ -268,7 +277,7 @@ DEFINITION_V3 = NodeDefinition(
     ),
     execute_v3,
 )
-DEFINITION = NodeDefinition(
+DEFINITION_V4 = NodeDefinition(
     replace(
         DEFINITION_V3.spec,
         type_version=4,
@@ -278,8 +287,14 @@ DEFINITION = NodeDefinition(
             DEFINITION_V3.spec.inputs[2],
         ),
         params_model=ParamsV4,
-        deprecated=False,
+        deprecated=True,
         runner_needs=READONLY,
+    ),
+    execute_v4,
+)
+DEFINITION = NodeDefinition(
+    replace(
+        DEFINITION_V4.spec, type_version=5, params_model=ParamsV5, deprecated=False, skills_from_runner=True
     ),
     execute_v4,
 )
@@ -297,4 +312,4 @@ DEFINITION_V1 = NodeDefinition(
     replace(DEFINITION_V2.spec, type_version=1, params_model=ParamsV1, skill_stage=None),
     execute,
 )
-DEFINITIONS = (DEFINITION, DEFINITION_V3, DEFINITION_V2, DEFINITION_V1)
+DEFINITIONS = (DEFINITION, DEFINITION_V4, DEFINITION_V3, DEFINITION_V2, DEFINITION_V1)

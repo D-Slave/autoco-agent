@@ -82,7 +82,7 @@ def test_invalid_graph_is_saved_as_draft_with_issues(api: TestClient) -> None:
     codes = {i["code"] for i in flow["validation"]["issues"]}
     assert codes == {"MISSING_INPUT", "UNREACHABLE_NODE"}
     issue = flow["validation"]["issues"][0]
-    assert set(issue) == {"code", "message", "nodeId", "edgeIndex", "port", "field"}
+    assert set(issue) == {"code", "message", "nodeId", "edgeIndex", "port", "field", "reason"}
 
 
 def test_validate_endpoint(api: TestClient) -> None:

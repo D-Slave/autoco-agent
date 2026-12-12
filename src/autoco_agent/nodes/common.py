@@ -31,6 +31,8 @@ class RunnerValue(BaseModel):
 
     runner: RunnerId
     model: str = Field(default="", pattern=MODEL_PATTERN, max_length=64)
+    # 줄에서 덧붙인 스킬 id(스킬 노드, 설계 P4 2.1). 화면·기록용: 실제로 붙는 사본은 실행을 만들 때 그래프에서 정한다
+    skills: list[str] = Field(default=[], max_length=64)
 
 
 def runner_of_params(params: Any) -> RunnerValue:
