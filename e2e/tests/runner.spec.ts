@@ -1,5 +1,5 @@
 // P3 실행기: 옛(P3 전) 흐름을 "실행기 노드로 바꾸기" → 실행기 노드에서 모델 고르기 → 저장 → 실행하면 그 모델로 설계한다.
-// 팔레트 맨 위 "실행기"에서 실행기 노드를 끌어 놓고 AI 작업 노드에 잇는 것도 본다. 가짜 claude·gh만 쓴다.
+// 팔레트 맨 위 "실행기"에서 끌어 놓은 실행기 노드를 AI 설계에 잇고, 그 노드에서 모델을 골라 실행하는 것도 본다. 가짜 claude·gh만 쓴다.
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -23,7 +23,7 @@ function lastClaudeArgs(): string[] {
   return last ? readFileSync(join(last, "args"), "utf8").split("\0").slice(0, -1) : [];
 }
 
-test("옛 흐름을 실행기 노드로 바꾸고, 고른 모델로 설계한다", async ({ page }) => {
+test("옛 흐름을 실행기 노드로 바꾸고, 팔레트의 실행기 노드로 갈아 이어 고른 모델로 설계한다", async ({ page }) => {
   acceptDialogs(page);
   setClaudeScenario("design-ok");
   await openWithKey(page);
@@ -64,22 +64,28 @@ test("옛 흐름을 실행기 노드로 바꾸고, 고른 모델로 설계한다
   await expect(runner.locator("[data-runner-state]")).toHaveAttribute("data-runner-state", "ok");
   await expect(page.locator(".react-flow__edge")).toHaveCount(8);
 
-  // 실행기 노드에서 모델 고르기
-  await runner.click();
-  await page.locator("#param-runner-model").selectOption("sonnet");
-  await expect(runner.getByTestId("runner-summary")).toContainText("Claude · Sonnet(최신)");
-  await expect(page.getByTestId("runner-state")).toContainText("설치·로그인됨");
-
-  // 팔레트에서 실행기 노드를 하나 더 끌어 놓아 잇는다: 입력 하나에 연결 하나라 막힌다
+  // 팔레트에서 실행기 노드를 끌어 놓아 잇는다: 입력 하나에 연결 하나라, 바꾸기로 생긴 노드를 지운 뒤에야 이어진다
   const canvas = page.getByTestId("flow-canvas");
   const box = await canvas.boundingBox();
   if (!box) throw new Error("canvas not visible");
   await palette.locator('[data-type="runner.select"]').dragTo(canvas, { targetPosition: { x: box.width * 0.2, y: box.height * 0.85 } });
-  await expect(canvasNode(page, "runner-2")).toBeVisible();
+  const added = canvasNode(page, "runner-2");
+  await expect(added).toBeVisible();
   await connect(page, handle(page, "runner-2", "out:runner"), handle(page, "design", "in:runner"));
   await expect(page.getByText("이 입력 포트에는 이미 연결이 있습니다")).toBeVisible();
-  await canvasNode(page, "runner-2").click();
+  await runner.click();
   await page.getByRole("button", { name: "노드 지우기" }).click();
+  await expect(runner).toHaveCount(0);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(7);
+  await expect(page.getByTestId("validation")).toHaveAttribute("data-valid", "false");
+  await connect(page, handle(page, "runner-2", "out:runner"), handle(page, "design", "in:runner"));
+  await expect(page.locator(".react-flow__edge")).toHaveCount(8);
+
+  // 끌어 놓은 실행기 노드에서 모델 고르기
+  await added.click();
+  await page.locator("#param-runner-2-model").selectOption("sonnet");
+  await expect(added.getByTestId("runner-summary")).toContainText("Claude · Sonnet(최신)");
+  await expect(page.getByTestId("runner-state")).toContainText("설치·로그인됨");
 
   await expect(page.getByTestId("validation")).toHaveAttribute("data-valid", "true");
   await page.getByRole("button", { name: "저장" }).click();
@@ -93,7 +99,7 @@ test("옛 흐름을 실행기 노드로 바꾸고, 고른 모델로 설계한다
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
   await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "WAITING_HUMAN", { timeout: 30_000 });
-  await expect(canvasNode(page, "runner")).toHaveAttribute("data-status", "SUCCEEDED");
+  await expect(canvasNode(page, "runner-2")).toHaveAttribute("data-status", "SUCCEEDED");
   await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "SUCCEEDED");
   const args = lastClaudeArgs();
   expect(args[args.indexOf("--model") + 1]).toBe("sonnet");
