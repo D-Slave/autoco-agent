@@ -273,6 +273,7 @@ DEFINITION_V3 = NodeDefinition(
         timeout_seconds=1800,
         retry_safe=True,
         skill_stage="design",
+        uses_model=True,
         deprecated=True,
     ),
     execute_v3,

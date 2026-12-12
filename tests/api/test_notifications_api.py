@@ -63,6 +63,8 @@ def test_defaults_without_tools_or_slack(api: TestClient) -> None:
         "succeeded": True,
         "rejectedOrCancelled": False,
         "labelTriggered": False,
+        "budgetExceeded": True,
+        "budgetWarning": True,
     }
     desktop = body["channels"]["desktop"]
     assert desktop["enabled"] is True

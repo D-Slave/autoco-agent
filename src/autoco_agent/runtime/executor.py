@@ -48,6 +48,7 @@ from autoco_agent.core.run_state import (
     skip_remaining,
 )
 from autoco_agent.core.skills import FrozenSkill
+from autoco_agent.db import budget
 from autoco_agent.db import runs as repo
 from autoco_agent.db import skills as skills_repo
 from autoco_agent.db.models import RunRow, StepRow, utcnow
@@ -83,6 +84,11 @@ class Executor:
         self._tasks: dict[str, tuple[str, asyncio.Task[NodeResult]]] = {}  # step id → (run id, 작업)
         self._log_counts: dict[str, int] = {}  # step id → 남긴 로그 수(처음 쓸 때 DB에서 한 번 센다)
         self._meters: dict[str, UsageMeter] = {}  # step id → 도는 단계의 사용량 미터(설계 P5 3.1)
+        self._budget_stops: dict[
+            str, budget.Breach
+        ] = {}  # step id → 실행 토큰 한도로 멈추는 단계(설계 P5 4.3)
+        # 하루·한 달 한도의 알림 기준에 처음 닿으면 부른다(알림기가 받는다)
+        self.on_budget_warning: Callable[[budget.Breach], None] | None = None
         self._wake = asyncio.Event()
         self._loop_task: asyncio.Task[None] | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
@@ -249,12 +255,18 @@ class Executor:
         self._log_counts.pop(step_id, None)
         meter = self._meters.pop(step_id, None)
         usage = meter.snapshot() if meter is not None else None
+        stopped = self._budget_stops.pop(step_id, None)
         if self._stopping:
             # 서버를 끄는 중: 상태는 다음 시작 때 재시작 규칙으로. 쓴 사용량은 지금 남긴다
             if usage is not None:
-                self._flush_usage(step_id, usage)
+                self._write_usage(step_id, usage)
             return
         try:
+            if task.cancelled() and stopped is not None:
+                self._apply_result(
+                    run_id, step_id, Failed(StepErrorCode.BUDGET_EXCEEDED, stopped.text()), usage
+                )
+                return
             if task.cancelled():
                 self._finish_cancelled(run_id, step_id, usage)
                 return
@@ -267,13 +279,50 @@ class Executor:
         except Exception as exc:
             log.error("could not record step result: %s", type(exc).__name__)
             self._fail_internal(run_id, step_id, usage)
+        finally:
+            if usage is not None:
+                self._watch_budget()
 
-    def _flush_usage(self, step_id: str, usage: dict[str, Any]) -> None:
-        """도는 단계의 사용량을 적는다(미터가 몇 초마다 부른다). 실패해도 모델 실행은 이어 간다."""
+    def _write_usage(self, step_id: str, usage: dict[str, Any]) -> bool:
         try:
             repo.update_step(self.db, step_id, usage_json=json.dumps(usage))
         except Exception as exc:
             log.error("could not record step usage: %s", type(exc).__name__)
+            return False
+        return True
+
+    def _flush_usage(self, step_id: str, usage: dict[str, Any]) -> None:
+        """도는 단계의 사용량을 적는다(미터가 몇 초마다 부른다). 실패해도 모델 실행은 이어 간다.
+
+        적은 뒤 실행 한 번 토큰 한도를 보고, 닿았으면 그 단계 작업을 멈춘다(끝날 때 FAILED(BUDGET_EXCEEDED)).
+        """
+        if not self._write_usage(step_id, usage) or self._stopping:
+            return
+        entry = self._tasks.get(step_id)
+        if entry is not None and step_id not in self._budget_stops:
+            run_id, task = entry
+            try:
+                limits, _ = budget.load_limits(self.db)
+                breach = budget.check_run_tokens(self.db, run_id, limits)
+            except Exception as exc:
+                log.error("could not check budget: %s", type(exc).__name__)
+                breach = None
+            if breach is not None:
+                self._budget_stops[step_id] = breach
+                task.cancel()
+        self._watch_budget()
+
+    def _watch_budget(self) -> None:
+        """하루·한 달 한도의 알림 기준(기본 80%)에 처음 닿았으면 알린다(그 날·그 달에 한 번)."""
+        if self.on_budget_warning is None:
+            return
+        try:
+            warnings = budget.new_warnings(self.db, utcnow())
+        except Exception as exc:
+            log.error("could not check budget warning: %s", type(exc).__name__)
+            return
+        for breach in warnings:
+            self.on_budget_warning(breach)
 
     def _fail_internal(self, run_id: str, step_id: str, usage: dict[str, Any] | None = None) -> None:
         """결과를 저장하다 예외가 나도 단계를 FAILED(INTERNAL, 고정 문구)로 끝내고 실행을 정리한다."""
@@ -314,6 +363,11 @@ class Executor:
             params: BaseModel = definition.spec.params_model.model_validate(node.params)
         except ValidationError:
             return Failed(StepErrorCode.INVALID_INPUT, "노드 속성이 올바르지 않습니다")
+        if definition.spec.uses_model:
+            # 모델 단계를 시작하기 전: 실행 한 번·하루·한 달 한도 중 하나라도 닿았으면 프로세스를 띄우지 않는다
+            breach = budget.check(self.db, utcnow(), run_id=run.id)
+            if breach is not None:
+                return Failed(StepErrorCode.BUDGET_EXCEEDED, breach.text())
         ctx = self._context(run, step, definition)
         timeout = self.settings.timeout_override_seconds or definition.spec.timeout_seconds
         try:

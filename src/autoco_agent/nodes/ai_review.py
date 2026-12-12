@@ -216,6 +216,7 @@ DEFINITION_V1 = NodeDefinition(
         timeout_seconds=1800,
         retry_safe=True,
         skill_stage="review",
+        uses_model=True,
         deprecated=True,
     ),
     execute,
