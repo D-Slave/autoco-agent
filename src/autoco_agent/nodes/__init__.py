@@ -16,6 +16,7 @@ from autoco_agent.nodes import (
     github_wait_ci,
     human_approval,
     runner_select,
+    skill_attach,
     trigger_label,
     trigger_manual,
 )
@@ -24,6 +25,7 @@ ALL = (
     trigger_manual,
     trigger_label,
     runner_select,
+    skill_attach,
     github_clone,
     ai_design,
     human_approval,

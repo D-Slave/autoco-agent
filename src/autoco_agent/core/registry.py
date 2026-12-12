@@ -77,6 +77,10 @@ class NodeSpec:
     runner_capabilities: RunnerCapabilities | None = None
     # AI 작업 노드만: `runner` 입력의 실행기에 있어야 하는 능력
     runner_needs: str | None = None
+    # 스킬 노드만: `runner` 입력을 받아 속성 `skills`의 스킬을 덧붙인 `runner`를 낸다(설계 P4 2장)
+    skill_relay: bool = False
+    # AI 작업 노드 새 버전: 스킬을 속성이 아니라 `runner` 줄(스킬 노드)에서 모은다
+    skills_from_runner: bool = False
 
     def input(self, name: str) -> Port | None:
         return next((p for p in self.inputs if p.name == name), None)
@@ -104,6 +108,13 @@ class NodeRegistry:
             raise ValueError("human node needs decide")
         if definition.spec.source and (definition.spec.inputs or definition.spec.trigger):
             raise ValueError("source node takes no inputs and is not a trigger")
+        spec = definition.spec
+        if spec.skill_relay and not (
+            spec.input("runner") is not None and spec.output("runner") is not None and len(spec.inputs) == 1
+        ):
+            raise ValueError("skill relay node takes only a runner input and gives a runner output")
+        if spec.skills_from_runner and (spec.input("runner") is None or spec.skill_stage is None):
+            raise ValueError("skills_from_runner needs a runner input and a skill stage")
         for port in definition.spec.inputs:
             if port.loop_target and (port.required or port.type.value != "feedback"):
                 raise ValueError("loop target input must be an optional feedback port")

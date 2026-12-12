@@ -27,7 +27,7 @@ from autoco_agent.db import runs as repo
 from autoco_agent.db import usage as usage_repo
 from autoco_agent.db.models import FlowRow, RunRow, utcnow
 from autoco_agent.runtime.executor import RunFinished, StepNotWaiting
-from autoco_agent.runtime.skill_apply import SkillUnavailable, freeze_skills
+from autoco_agent.runtime.skill_apply import SkillUnavailable, freeze_skills, skill_lookup
 from autoco_agent.runtime.views import event_json, run_detail_json, run_summary_json, step_json
 
 router = APIRouter()
@@ -89,7 +89,7 @@ def create_run_from(
 
     `trigger`가 있으면 폴러가 검사한 입력(`raw_inputs`)을 그대로 쓰고 실행에 트리거 정보를 남긴다.
     """
-    issues = validate_graph(graph, services.registry)
+    issues = validate_graph(graph, services.registry, skill_lookup(services.db))
     if issues:
         raise ApiError(422, "FLOW_INVALID", issues=validation_json(issues)["issues"])
     inputs = (

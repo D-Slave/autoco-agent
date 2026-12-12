@@ -18,6 +18,7 @@ def issue_json(issue: ValidationIssue) -> dict[str, Any]:
         "edgeIndex": issue.edge_index,
         "port": issue.port,
         "field": issue.field,
+        "reason": issue.reason,
     }
 
 

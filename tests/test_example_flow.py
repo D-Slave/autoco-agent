@@ -327,6 +327,7 @@ def test_node_types_for_real_nodes(api: TestClient) -> None:
         "github.pr_feedback",
         "github.merge",
         "runner.select",
+        "skill.attach",
     }
     # 같은 종류는 마지막(가장 높은 버전): AI 작업 노드는 실행기를 입력으로 받는다(설계 P3 3.2)
     design = types["ai.design"]["paramsSchema"]
@@ -336,6 +337,17 @@ def test_node_types_for_real_nodes(api: TestClient) -> None:
     assert runner["paramsSchema"]["properties"]["runner"]["enum"] == ["claude", "codex"]
     assert (runner["source"], runner["inputs"], runner["outputs"][0]["type"]) == (True, [], "runner")
     needs = {t: types[t]["runnerNeeds"] for t in ("ai.design", "ai.implement", "ai.review")}
+    skill = types["skill.attach"]
+    assert (skill["skillRelay"], [p["type"] for p in skill["inputs"]], skill["outputs"][0]["type"]) == (
+        True,
+        ["runner"],
+        "runner",
+    )
+    assert all(types[t]["skillsFromRunner"] for t in ("ai.design", "ai.implement", "ai.review"))
+    assert all(
+        "skills" not in types[t]["paramsSchema"]["properties"]
+        for t in ("ai.design", "ai.implement", "ai.review")
+    )
     assert needs == {"ai.design": "readonly", "ai.implement": "sandbox_write", "ai.review": "readonly"}
     assert types["trigger.manual"]["runInputsSchema"]["required"] == ["issue"]
     assert types["trigger.issue_label"]["runInputsSchema"] is None

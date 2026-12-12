@@ -160,7 +160,7 @@ async def test_runner_node_outputs_choice(settings: Settings, tmp_path: Path) ->
         'case "$1" in --version) echo "2.1.300 (Claude Code)";; auth) echo \'{"loggedIn": true}\';; esac\n',
     )
     result, logs = await _select(replace(settings, child_path=str(bin_dir)), tmp_path, "claude", "sonnet")
-    assert result == Succeeded({"runner": {"runner": "claude", "model": "sonnet"}})
+    assert result == Succeeded({"runner": {"runner": "claude", "model": "sonnet", "skills": []}})
     assert any("2.1.300" in line and "sonnet" in line for line in logs)
 
 
@@ -215,7 +215,9 @@ def test_design_uses_runner_node_choice(api: TestClient, world: World) -> None:
     run = api.post(f"/api/flows/{created.json()['id']}/runs", json={"inputs": {"issue": 1}}).json()
     waiting = wait_status(api, run["id"], "WAITING_HUMAN", "FAILED")
     assert waiting["status"] == "WAITING_HUMAN", json.dumps(waiting["steps"], ensure_ascii=False)[:2000]
-    assert step(waiting, "runner")["outputs"] == {"runner": {"runner": "claude", "model": "sonnet"}}
+    assert step(waiting, "runner")["outputs"] == {
+        "runner": {"runner": "claude", "model": "sonnet", "skills": []}
+    }
     assert step(waiting, "design")["outputs"]["spec"]["runner"] == "claude"
     usage = step(waiting, "design")["usage"]
     assert (usage["runner"], usage["model"]) == ("claude", "sonnet")  # 사용량 화면의 실행기·모델별 표에 쓴다

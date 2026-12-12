@@ -102,6 +102,15 @@ class ParamsV2(BaseModel):
     maxTurns: int = Params.model_fields["maxTurns"]  # type: ignore[assignment]
 
 
+class ParamsV3(BaseModel):
+    """v3: 스킬은 속성이 아니라 `runner` 줄의 스킬 노드에서 받는다(설계 P4 2장)."""
+
+    model_config = ConfigDict(extra="forbid", title="AI 구현")
+
+    extraInstructions: str = Params.model_fields["extraInstructions"]  # type: ignore[assignment]
+    maxTurns: int = Params.model_fields["maxTurns"]  # type: ignore[assignment]
+
+
 def build_prompt(
     repo: RepoValue, spec: SpecValue, feedback: FeedbackValue | None, extra: str, branch: str
 ) -> str:
@@ -147,7 +156,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     return await _execute(ctx, params, inputs, runner_of_params(params))
 
 
-async def execute_v2(ctx: StepContext, params: ParamsV2, inputs: dict[str, Any]) -> NodeResult:
+async def execute_v2(ctx: StepContext, params: ParamsV2 | ParamsV3, inputs: dict[str, Any]) -> NodeResult:
     choice = runner_of_inputs(inputs)
     if choice is None:
         return Failed(StepErrorCode.INVALID_INPUT, RUNNER_INPUT_INVALID)
@@ -155,7 +164,7 @@ async def execute_v2(ctx: StepContext, params: ParamsV2, inputs: dict[str, Any])
 
 
 async def _execute(
-    ctx: StepContext, params: Params | ParamsV2, inputs: dict[str, Any], choice: RunnerValue
+    ctx: StepContext, params: Params | ParamsV2 | ParamsV3, inputs: dict[str, Any], choice: RunnerValue
 ) -> NodeResult:
     repo = parse_input(RepoValue, inputs.get("repo"))
     spec = parse_input(SpecValue, inputs.get("spec"))
@@ -292,7 +301,7 @@ DEFINITION_V1 = NodeDefinition(
     ),
     execute,
 )
-DEFINITION = NodeDefinition(
+DEFINITION_V2 = NodeDefinition(
     replace(
         DEFINITION_V1.spec,
         type_version=2,
@@ -302,9 +311,15 @@ DEFINITION = NodeDefinition(
             *DEFINITION_V1.spec.inputs[2:],
         ),
         params_model=ParamsV2,
-        deprecated=False,
+        deprecated=True,
         runner_needs=SANDBOX_WRITE,
     ),
     execute_v2,
 )
-DEFINITIONS = (DEFINITION, DEFINITION_V1)
+DEFINITION = NodeDefinition(
+    replace(
+        DEFINITION_V2.spec, type_version=3, params_model=ParamsV3, deprecated=False, skills_from_runner=True
+    ),
+    execute_v2,
+)
+DEFINITIONS = (DEFINITION, DEFINITION_V2, DEFINITION_V1)

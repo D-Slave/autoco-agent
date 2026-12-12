@@ -76,7 +76,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
     version = state["version"] or "버전 모름"
     model = params.model or "CLI 기본 모델"
     ctx.log("worker", f"{spec.title}({version})를 씁니다. 모델: {model}")
-    return Succeeded({"runner": {"runner": params.runner, "model": params.model}})
+    return Succeeded({"runner": {"runner": params.runner, "model": params.model, "skills": []}})
 
 
 DEFINITION = NodeDefinition(
