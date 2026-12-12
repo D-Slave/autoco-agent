@@ -20,6 +20,7 @@ export const REPO_CHECK_LABELS: Record<RepoCheckKey, string> = {
   defaultBranch: "기본 브랜치",
   checksConfig: "검사 설정 파일(.autoco-agent.yml)",
   label: "라벨 트리거의 라벨",
+  localChecksConfig: "로컬 .autoco-agent.yml(push 전 미리 보기)",
 };
 
 const CONFIG_CODES: Record<string, string> = {

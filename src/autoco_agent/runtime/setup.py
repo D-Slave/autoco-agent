@@ -2,7 +2,7 @@
 
 - `fix`는 사용자가 터미널에서 칠 명령이다. 화면·서버는 실행하지 않는다.
 - git 사용자 이름·이메일은 있는지만 본다(값은 읽어 보이지 않는다).
-- 레포 미리 점검은 gh로 API만 읽는다(복제 없음). 통과한 레포 이름만 설정(`setup.checkedRepos`)에 남긴다.
+- 레포 미리 점검은 gh로 API만 읽는다(복제 없음). 점검한 레포는 등록한 레포 표(`repos`, 설계 P4 4.1)에 결과와 함께 남긴다.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import base64
 import binascii
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import quote
 
@@ -19,17 +20,14 @@ from sqlalchemy import Engine
 from autoco_agent.config import Settings
 from autoco_agent.core.errors import StepErrorCode
 from autoco_agent.db import triggers
-from autoco_agent.db.skills import get_setting
 from autoco_agent.nodes.checks_config import FILE_NAME, MAX_BYTES, ChecksConfigError, parse_config
 from autoco_agent.runtime.environment import ToolCheck, _run, install_hint
 from autoco_agent.runtime.github_api import GitHubApiError, repo_path, with_query
-from autoco_agent.runtime.notify.notifier import put_value
+from autoco_agent.runtime.local_repo import local_config_check
 from autoco_agent.runtime.poller import label_params
 from autoco_agent.runtime.runners import RUNNERS, RunnerSpec
 
 Status = Literal["ok", "action", "optional"]
-CHECKED_KEY = "setup.checkedRepos"
-CHECKED_LIMIT = 20
 DETAIL_LIMIT = 300
 PERMISSION_ORDER = ("admin", "maintain", "push", "triage", "pull")
 PERMISSION_NAMES = {
@@ -201,16 +199,6 @@ async def git_identity(settings: Settings) -> GitIdentity | None:
     return GitIdentity(name=found[0], email=found[1])
 
 
-def checked_repos(db: Engine) -> list[str]:
-    raw, _ = get_setting(db, CHECKED_KEY)
-    return [r for r in raw if isinstance(r, str)][-CHECKED_LIMIT:] if isinstance(raw, list) else []
-
-
-def remember_repo(db: Engine, repo: str) -> None:
-    current = [r for r in checked_repos(db) if r.lower() != repo.lower()]
-    put_value(db, CHECKED_KEY, [*current, repo][-CHECKED_LIMIT:])
-
-
 def _check(key: str, passed: bool | None, detail: str | None = None) -> dict[str, Any]:
     return {"key": key, "passed": passed, "detail": detail[:DETAIL_LIMIT] if detail else detail}
 
@@ -235,32 +223,40 @@ def label_names(db: Engine, repo: str) -> list[str]:
     return labels
 
 
-async def _config_check(api: Getter, repo: str, branch: str) -> tuple[dict[str, Any], list[str]]:
+async def _config_check(
+    api: Getter, repo: str, branch: str
+) -> tuple[dict[str, Any], list[str], bytes | None]:
+    """(검사 줄, setup이 여는 호스트, 기본 브랜치의 파일 내용(없거나 읽지 못하면 None))."""
     code_missing = StepErrorCode.CHECKS_NOT_CONFIGURED.value
     code_invalid = StepErrorCode.CHECKS_CONFIG_INVALID.value
     try:
         body = await api.get(with_query(repo_path(repo, "contents", FILE_NAME), ref=branch))
     except GitHubApiError as error:
         if error.kind == "not_found":
-            return _check("checksConfig", False, code_missing), []
+            return _check("checksConfig", False, code_missing), [], None
         raise
     if not isinstance(body, dict) or body.get("type") != "file":
-        return _check("checksConfig", False, f"{code_invalid}: {FILE_NAME}가 파일이 아닙니다"), []
+        return _check("checksConfig", False, f"{code_invalid}: {FILE_NAME}가 파일이 아닙니다"), [], None
     size = body.get("size")
     if isinstance(size, int) and size > MAX_BYTES:
-        return _check(
-            "checksConfig", False, f"{code_invalid}: {FILE_NAME}가 {MAX_BYTES // 1024}KB보다 큽니다"
-        ), []
+        return (
+            _check("checksConfig", False, f"{code_invalid}: {FILE_NAME}가 {MAX_BYTES // 1024}KB보다 큽니다"),
+            [],
+            None,
+        )
     if body.get("encoding") != "base64":
-        return _check("checksConfig", False, f"{code_invalid}: {FILE_NAME}를 읽을 수 없습니다"), []
+        return _check("checksConfig", False, f"{code_invalid}: {FILE_NAME}를 읽을 수 없습니다"), [], None
     try:
         raw = base64.b64decode(str(body.get("content", "")), validate=False)
+    except binascii.Error:
+        return _check("checksConfig", False, f"{code_invalid}: {FILE_NAME}를 읽을 수 없습니다"), [], None
+    try:
         config = parse_config(raw)
-    except (binascii.Error, ValueError) as error:
-        message = str(error) if isinstance(error, ChecksConfigError) else f"{FILE_NAME}를 읽을 수 없습니다"
-        return _check("checksConfig", False, f"{code_invalid}: {message}"), []
+    except ChecksConfigError as error:
+        return _check("checksConfig", False, f"{code_invalid}: {error}"), [], raw
     hosts = sorted({host for step in config.setup for host in step.network})
-    return _check("checksConfig", True, f"setup {len(config.setup)}개, checks {len(config.checks)}개"), hosts
+    summary = f"setup {len(config.setup)}개, checks {len(config.checks)}개"
+    return _check("checksConfig", True, summary), hosts, raw
 
 
 async def _label_check(api: Getter, repo: str, labels: list[str]) -> dict[str, Any]:
@@ -280,8 +276,13 @@ async def _label_check(api: Getter, repo: str, labels: list[str]) -> dict[str, A
     return _check("label", True, ", ".join(labels))
 
 
-async def repo_check(api: Getter, repo: str, labels: list[str]) -> dict[str, Any]:
-    """레포 미리 점검. 레포가 없으면 나머지는 `passed: null`. gh가 없거나 실패하면 `GitHubApiError`를 그대로 올린다."""
+async def repo_check(
+    api: Getter, repo: str, labels: list[str], local_folder: Path | None = None, local: bool = False
+) -> dict[str, Any]:
+    """레포 미리 점검. 레포가 없으면 나머지는 `passed: null`. gh가 없거나 실패하면 `GitHubApiError`를 그대로 올린다.
+
+    `local`이면(로컬 폴더를 등록한 레포) 로컬 `.autoco-agent.yml` 줄을 덧붙인다(설계 P4 4.3). 미리 보기라 `passed`에 넣지 않는다.
+    """
     try:
         info = await api.get(repo_path(repo))
     except GitHubApiError as error:
@@ -305,13 +306,19 @@ async def repo_check(api: Getter, repo: str, labels: list[str]) -> dict[str, Any
         _check("defaultBranch", branch is not None, branch),
     ]
     hosts: list[str] = []
+    remote: bytes | None = None
     if branch is None:
         checks.append(_check("checksConfig", None, SKIPPED))
     else:
-        config, hosts = await _config_check(api, repo, branch)
+        config, hosts, remote = await _config_check(api, repo, branch)
         checks.append(config)
     checks.append(await _label_check(api, repo, labels))
     passed = all(
         check["passed"] is not False and (check["key"] == "label" or check["passed"]) for check in checks
     )
+    if local:
+        if branch is None:
+            checks.append({**_check("localChecksConfig", None, SKIPPED), "state": "skipped"})
+        else:
+            checks.append(local_config_check(local_folder, remote))
     return {"repo": name, "checks": checks, "setupHosts": hosts, "passed": passed}

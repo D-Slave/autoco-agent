@@ -18,9 +18,10 @@ def test_migrations_create_tables_in_wal_mode(tmp_path: Path) -> None:
     tables = set(inspect(engine).get_table_names())
     assert {"flows", "runs", "steps", "run_events", "meta", "alembic_version"} <= tables
     assert {"skills", "skill_files", "skill_sources", "settings", "run_skills", "trigger_events"} <= tables
+    assert {"notifications_sent", "repos"} <= tables
     with engine.connect() as connection:
         assert connection.execute(text("PRAGMA journal_mode")).scalar() == "wal"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0007"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0008"
     engine.dispose()
 
 
@@ -73,4 +74,37 @@ def test_source_key_becomes_unique_keeping_the_oldest(tmp_path: Path) -> None:
     assert unique["ix_skills_source_key"]
     with pytest.raises(IntegrityError), engine.begin() as connection:
         _insert_skill(connection, "again", "GITHUB:o/r:b", "2026-12-07 00:00:00")
+    engine.dispose()
+
+
+def test_checked_repos_setting_moves_into_repos_table(tmp_path: Path) -> None:
+    """시작하기가 settings에 적던 "점검한 레포"를 repos 표로 옮긴다(P4 4.1). 순서는 점검 시각으로, 겹침·이상한 값은 뺀다."""
+    engine = create_db_engine(tmp_path / "data.db")
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS_DIR))
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0007")
+        connection.execute(
+            text(
+                "INSERT INTO settings (key, value_json, version, updated_at)"
+                " VALUES ('setup.checkedRepos', :v, 1, '2026-12-01 00:00:00')"
+            ),
+            {"v": '["octo/old", 5, "octo/new", "OCTO/old"]'},
+        )
+    migrate(engine)
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT repo, repo_lower, title, local_path, last_passed FROM repos ORDER BY last_checked_at"
+            )
+        ).fetchall()
+        left = connection.execute(
+            text("SELECT count(*) FROM settings WHERE key = 'setup.checkedRepos'")
+        ).scalar()
+    assert [tuple(r) for r in rows] == [
+        ("octo/old", "octo/old", "octo/old", None, 1),
+        ("octo/new", "octo/new", "octo/new", None, 1),
+    ]
+    assert left == 0
     engine.dispose()

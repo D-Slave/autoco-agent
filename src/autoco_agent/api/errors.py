@@ -57,6 +57,14 @@ MESSAGES: dict[str, str] = {
     "SLACK_NOT_CONFIGURED": "Slack 웹훅 주소가 없거나 읽을 수 없습니다",
     "NOTIFY_FAILED": "알림을 보내지 못했습니다",
     "INVALID_REPO": "레포는 owner/name 모양이어야 합니다",
+    "REPO_NOT_FOUND": "등록한 레포가 없습니다",
+    "REPO_LIMIT": "레포는 200개까지 등록할 수 있습니다",
+    "REPO_MISMATCH": "폴더의 origin 레포와 적은 레포가 다릅니다",
+    "PATH_NOT_ALLOWED": "홈 폴더 아래의 절대 경로만 쓸 수 있습니다(데이터 폴더 제외)",
+    "PATH_NOT_FOUND": "폴더가 없습니다",
+    "FOLDER_UNREADABLE": "폴더를 읽을 수 없습니다",
+    "NOT_GIT_REPO": "git 레포 폴더가 아닙니다",
+    "NOT_GITHUB_REPO": "GitHub 레포가 아닙니다(origin이 없거나 다른 곳). owner/name을 직접 넣으세요",
 }
 
 
