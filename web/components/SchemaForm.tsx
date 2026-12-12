@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { RepoInput } from "@/components/RepoInput";
 import { coerceInput, enumOptions, modelsFor, widgetOf, withFieldValue, type ParsedSchema } from "@/lib/schema";
 import type { FieldSchema, FieldValue, FormValues, ModelChoice } from "@/lib/types";
 
@@ -139,6 +140,18 @@ function SchemaField({
         />
       );
       break;
+    case "repo": {
+      const { id: inputId, ...rest } = common;
+      control = (
+        <RepoInput
+          id={inputId}
+          value={typeof value === "string" ? value : ""}
+          onChange={(text) => onChange(coerceInput(field, text))}
+          inputProps={{ ...rest, maxLength: field.maxLength }}
+        />
+      );
+      break;
+    }
     case "textarea":
       control = (
         <textarea

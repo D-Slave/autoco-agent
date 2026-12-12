@@ -646,3 +646,39 @@ export interface RepoCheckResult {
   setupHosts: string[];
   passed: boolean;
 }
+
+/** 등록한 레포(P4 API 5장). */
+export interface Repo {
+  id: string;
+  repo: string;
+  title: string;
+  /** 내 컴퓨터의 레포 폴더(읽기만). 없으면 null */
+  localPath: string | null;
+  createdAt: string;
+  lastCheckedAt: string | null;
+  lastPassed: boolean | null;
+  lastCheck: RepoCheckResult | null;
+}
+
+export interface FolderEntry {
+  name: string;
+  path: string;
+  isRepo: boolean;
+}
+
+/** `GET /api/fs/folders`: 홈 아래 폴더 한 단계. */
+export interface FolderListing {
+  path: string;
+  home: string;
+  parent: string | null;
+  isRepo: boolean;
+  folders: FolderEntry[];
+  truncated: boolean;
+}
+
+/** `POST /api/repos/inspect`: 폴더의 origin에서 알아낸 레포. */
+export interface RepoInspect {
+  path: string;
+  repo: string;
+  branch: string | null;
+}

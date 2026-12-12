@@ -25,6 +25,8 @@ export interface E2EState {
   key: string;
   port: number;
   home: string;
+  /** 서버의 HOME(시험 폴더). 레포 화면의 폴더 고르기는 이 아래만 본다 */
+  userHome: string;
   fakeBin: string;
   remotes: string;
   path: string;
@@ -194,11 +196,14 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
   const pathDirs = [world.bin, tools, ...SYSTEM_PATH];
   assertOnlyFakes(pathDirs, world.bin);
 
-  for (const dir of ["gh-config", "claude-config", "codex-home"]) mkdirSync(join(root, dir));
+  for (const dir of ["gh-config", "claude-config", "codex-home", "user-home"]) mkdirSync(join(root, dir));
   const home = join(root, "data");
+  // 서버의 홈 폴더도 시험 폴더로: 레포 화면의 폴더 고르기가 내 진짜 홈을 보이지 않게(P4 4.2)
+  const userHome = join(root, "user-home");
   const port = await freePort();
   const env: NodeJS.ProcessEnv = {
     ...baseEnv(pathDirs, home),
+    HOME: userHome,
     AUTOCO_AGENT_GITHUB_URL: `file://${world.remotes}`,
     // 샌드박스 안에서 도는 노드(설계 v3 등)의 가짜 claude도 호출 기록을 남기게(시험 전용 설정)
     AUTOCO_AGENT_TEST_SANDBOX_WRITE: world.bin,
@@ -227,6 +232,7 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
     key,
     port,
     home,
+    userHome,
     fakeBin: world.bin,
     remotes: world.remotes,
     path: env.PATH ?? "",

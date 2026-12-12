@@ -25,7 +25,12 @@ class Params(BaseModel):
     model_config = ConfigDict(extra="forbid", title="라벨 트리거")
 
     repo: str = Field(
-        default="", title="레포", description="owner/name", pattern=r"^$|" + REPO_PATTERN, max_length=140
+        default="",
+        title="레포",
+        description="owner/name",
+        pattern=r"^$|" + REPO_PATTERN,
+        max_length=140,
+        json_schema_extra={"x-widget": "repo"},
     )
     label: str = Field(
         default="autoco", title="라벨", description="이 라벨이 붙으면 실행한다", pattern=LABEL_PATTERN

@@ -1255,3 +1255,40 @@ textarea {
   flex-direction: column;
   gap: 0.3rem;
 }
+
+/* 레포 화면(P4 4.4): 폴더 고르기 */
+.folder-picker {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem;
+  margin: 0.5rem 0;
+}
+.folder-list {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+.folder-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.15rem 0;
+}
+.folder-open {
+  background: none;
+  border: none;
+  padding: 0.1rem 0.2rem;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.folder-open:hover,
+.folder-open:focus-visible {
+  text-decoration: underline;
+}
+.repo-register {
+  margin: 0.25rem 0 0;
+}
