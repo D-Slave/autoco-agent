@@ -3,12 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ApprovalBox } from "@/components/ApprovalBox";
+import { useLimits } from "@/components/BudgetViews";
 import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
 import { FlowCanvas } from "@/components/FlowCanvas";
 import { CheckResults, OutputValue, type StepRef } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
 import { useRunStream } from "@/components/useRunStream";
 import { ApiError, errorText } from "@/lib/api";
+import { formatAmount, limitTokens } from "@/lib/budget";
 import { COST_NOTE, formatCost, formatDuration, formatMs, formatTime, formatTokens, stepErrorHint, stepErrorTitle, sumUsage, totalTokens } from "@/lib/format";
 import { portTypeTitle, specOf, type NodeTypeIndex } from "@/lib/graph";
 import { maxIteration, type StreamStatus } from "@/lib/runEvents";
@@ -73,6 +75,7 @@ const LOG_KIND_LABELS: Record<string, string> = {
 export function RunDetailView({ runId }: { runId: string }) {
   const api = useApi();
   const nodeTypes = useNodeTypes();
+  const limits = useLimits();
   const { state, error, dispatch, refresh } = useRunStream(runId);
   const [selected, setSelected] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -131,6 +134,7 @@ export function RunDetailView({ runId }: { runId: string }) {
   };
 
   const totals = sumUsage([...run.steps, ...(run.history ?? [])].map((s) => s.usage));
+  const runLimit = limits.data?.limits.run ?? null;
 
   return (
     <main className="run-detail">
@@ -154,6 +158,18 @@ export function RunDetailView({ runId }: { runId: string }) {
                 <span data-testid="partial-steps" title="모델 결과가 끝까지 오지 않은 단계는 흐름 중에 센 토큰만 있고 비용은 모를 수 있습니다">
                   {" "}
                   (도중까지 센 단계 {totals.partialSteps})
+                </span>
+              ) : null}
+              {runLimit && (runLimit.tokens !== null || runLimit.costUsd !== null) ? (
+                <span data-testid="run-limit" title="실행 한 번 한도. 토큰은 입력+출력+캐시 쓰기로 셉니다(캐시 읽기 뺌)">
+                  {" "}
+                  · 실행 한도{" "}
+                  {[
+                    runLimit.tokens !== null ? `토큰 ${formatAmount("tokens", limitTokens(totals))} / ${formatAmount("tokens", runLimit.tokens)}` : null,
+                    runLimit.costUsd !== null ? `비용 ${formatAmount("costUsd", totals.costUsd ?? 0)} / ${formatAmount("costUsd", runLimit.costUsd)}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
               ) : null}
             </p>

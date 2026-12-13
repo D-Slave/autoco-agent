@@ -612,7 +612,14 @@ export interface DesignRunSummary extends RunSummary {
 }
 
 // ── P2 알림(P2 API 2장). Slack 주소는 어떤 응답에도 없다. ──
-export type NotificationEvent = "waitingHuman" | "failed" | "succeeded" | "rejectedOrCancelled" | "labelTriggered";
+export type NotificationEvent =
+  | "waitingHuman"
+  | "failed"
+  | "succeeded"
+  | "rejectedOrCancelled"
+  | "labelTriggered"
+  | "budgetExceeded"
+  | "budgetWarning";
 export type SlackProblem = "missing" | "bad_url" | "bad_permissions" | "not_owner" | "symlink" | "too_large";
 
 export interface NotificationSettings {
