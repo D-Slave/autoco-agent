@@ -36,6 +36,7 @@ from autoco_agent.config import Settings
 from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.db import flows as flows_repo
 from autoco_agent.db import usage as usage_repo
+from autoco_agent.db.budget import Breach
 from autoco_agent.db.engine import create_db_engine, migrate
 from autoco_agent.db.models import FlowRow, utcnow
 from autoco_agent.nodes import build_registry
@@ -43,6 +44,7 @@ from autoco_agent.runtime.datadir import ensure_data_dir, ensure_key
 from autoco_agent.runtime.environment import EnvironmentProbe
 from autoco_agent.runtime.events import EventHub
 from autoco_agent.runtime.executor import Executor
+from autoco_agent.runtime.notify.message import Notice, safe_number, safe_repo
 from autoco_agent.runtime.notify.notifier import Notifier
 from autoco_agent.runtime.poller import LabelPoller
 from autoco_agent.runtime.update import UpdateChecker
@@ -78,7 +80,20 @@ def build_services(settings: Settings, registry: NodeRegistry | None = None) -> 
         return str(run["id"])
 
     services.poller = LabelPoller(settings, db, start_labeled_run)
-    services.notifier = Notifier(settings, db)
+    notifier = services.notifier = Notifier(settings, db)
+
+    def budget_skipped(flow: FlowRow, repo: str, issue: int, breach: Breach) -> None:
+        notifier.push(
+            Notice(
+                "budgetExceeded", None, flow.name, safe_repo(repo), safe_number(issue), budget=breach.text()
+            )
+        )
+
+    def budget_warning(breach: Breach) -> None:
+        notifier.push(Notice("budgetWarning", None, "", budget=breach.text()))
+
+    services.poller.on_budget = budget_skipped
+    services.executor.on_budget_warning = budget_warning
     services.updater = UpdateChecker(settings, db)
     hub.listen(services.notifier.wake)
     services.environment.poller_status = services.poller.status

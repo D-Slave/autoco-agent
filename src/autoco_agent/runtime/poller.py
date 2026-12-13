@@ -24,6 +24,7 @@ from sqlalchemy import Engine
 from autoco_agent.config import Settings
 from autoco_agent.db import flows as flows_repo
 from autoco_agent.db import triggers as repo
+from autoco_agent.db.budget import Breach, BudgetExceeded
 from autoco_agent.db.models import FlowRow
 from autoco_agent.nodes.trigger_label import Params as LabelParams
 from autoco_agent.runtime.github_api import (
@@ -43,6 +44,7 @@ TICK_SECONDS = 30.0
 
 # 흐름, 실행 입력, 트리거 정보 → 새 실행 id(실패하면 예외)
 StartRun = Callable[[FlowRow, dict[str, Any], dict[str, Any]], str]
+BudgetSkipped = Callable[[FlowRow, str, int, Breach], None]
 
 
 @dataclass(frozen=True)
@@ -116,6 +118,8 @@ class LabelPoller:
         self.rate_limited_until: datetime | None = None
         self._next_due: dict[str, datetime] = {}
         self._task: asyncio.Task[None] | None = None
+        # 하루·한 달 한도로 라벨 실행을 건너뛰면 부른다(알림기가 받는다)
+        self.on_budget: BudgetSkipped | None = None
 
     # 상태 -------------------------------------------------------------------------------
     def status(self) -> dict[str, Any]:
@@ -231,6 +235,13 @@ class LabelPoller:
         trigger = {"kind": "label", "label": params.label, "actor": event.actor, "eventId": event.event_id}
         try:
             run_id = self.start_run(row, {"repo": params.repo, "issue": number}, trigger)
+        except BudgetExceeded as exceeded:
+            # 한도를 올려도 다시 돌지 않는다(처리한 이벤트): 라벨을 다시 붙이면 새 이벤트로 돈다
+            log.info("label event on #%d skipped: budget limit reached", number)
+            repo.finish_event(self.db, recorded, "budget", None)
+            if self.on_budget is not None:
+                self.on_budget(row, params.repo, number, exceeded.breach)
+            return None
         except Exception:
             log.exception("label trigger could not start a run")
             repo.finish_event(self.db, recorded, "failed", None)

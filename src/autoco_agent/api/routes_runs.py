@@ -22,6 +22,7 @@ from autoco_agent.core.registry import NodeRegistry
 from autoco_agent.core.run_state import TERMINAL_RUN, RunStatus
 from autoco_agent.core.skills import SkillError
 from autoco_agent.core.validation import validate_graph
+from autoco_agent.db import budget
 from autoco_agent.db import flows as flows_repo
 from autoco_agent.db import runs as repo
 from autoco_agent.db import usage as usage_repo
@@ -88,10 +89,16 @@ def create_run_from(
     """검증 → 트리거 입력 → 스킬 사본 고정 → 실행 만들기(흐름 실행·새 설계·라벨 폴러가 같이 쓴다).
 
     `trigger`가 있으면 폴러가 검사한 입력(`raw_inputs`)을 그대로 쓰고 실행에 트리거 정보를 남긴다.
+    하루·한 달 비용 한도에 이미 닿았으면 만들지 않는다: 화면은 409, 라벨 폴러는 `BudgetExceeded`(설계 P5 4.3).
     """
     issues = validate_graph(graph, services.registry, skill_lookup(services.db))
     if issues:
         raise ApiError(422, "FLOW_INVALID", issues=validation_json(issues)["issues"])
+    breach = budget.check_start(services.db, utcnow())
+    if breach is not None:
+        if trigger is not None:
+            raise budget.BudgetExceeded(breach)
+        raise ApiError(409, "BUDGET_EXCEEDED", limit=breach.public(), detail=breach.text())
     inputs = (
         raw_inputs if trigger is not None else _trigger_inputs(services.registry, graph.nodes, raw_inputs)
     )

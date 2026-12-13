@@ -32,6 +32,8 @@ class EventFlags(BaseModel):
     succeeded: bool | None = None
     rejectedOrCancelled: bool | None = None
     labelTriggered: bool | None = None
+    budgetExceeded: bool | None = None
+    budgetWarning: bool | None = None
 
 
 class ChannelFlag(BaseModel):

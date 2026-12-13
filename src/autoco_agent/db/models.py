@@ -180,7 +180,7 @@ class TriggerEventRow(SQLModel, table=True):
     issue: int
     event_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     actor: str = Field(max_length=100)
-    # started · denied · failed
+    # started · denied · failed · budget(하루·한 달 비용 한도에 닿아 실행을 만들지 않음, 설계 P5 4.3)
     outcome: str = Field(max_length=20)
     run_id: str | None = Field(default=None, max_length=32)
     created_at: datetime = Field(default_factory=utcnow)

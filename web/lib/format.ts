@@ -172,6 +172,7 @@ const STEP_ERROR_TITLES: Record<string, string> = {
   MERGE_CONDITIONS_UNMET: "병합 조건이 모자람",
   CI_TIMEOUT: "CI 기다리기 시간 초과",
   FEEDBACK_TIMEOUT: "PR 리뷰 기다리기 시간 초과",
+  BUDGET_EXCEEDED: "비용 한도에 닿음",
   INTERNAL: "서버 내부 오류",
 };
 

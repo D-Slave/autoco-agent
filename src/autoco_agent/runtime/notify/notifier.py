@@ -55,6 +55,8 @@ DEFAULT_EVENTS: dict[str, bool] = {
     "succeeded": True,
     "rejectedOrCancelled": False,
     "labelTriggered": False,
+    "budgetExceeded": True,
+    "budgetWarning": True,
 }
 DEFAULT_CHANNELS: dict[str, bool] = {"desktop": True, "slack": True}
 
@@ -128,6 +130,7 @@ class Notifier:
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._pending: dict[EventKind, _Pending] = {}
+        self._direct: list[Notice] = []  # 실행 사건이 아닌 알림(비용 한도)
 
     # 수명 ----------------------------------------------------------------------------
     async def start(self) -> None:
@@ -147,6 +150,11 @@ class Notifier:
 
     def wake(self, _run_id: str | None = None) -> None:
         self._wake.set()
+
+    def push(self, notice: Notice) -> None:
+        """실행 사건으로 오지 않는 알림(한도로 건너뛴 라벨 실행·한도 알림 기준)을 다음 차례에 보낸다."""
+        self._direct.append(notice)
+        self.wake()
 
     # 바깥에서 부르는 보내기(시험 보내기) -------------------------------------------------
     async def send(self, channel: Channel, message: Message) -> None:
@@ -189,6 +197,10 @@ class Notifier:
 
     async def process(self) -> None:
         """새 사건을 읽어 보내고, 1분이 찬 묶음을 보낸다(테스트가 직접 부른다)."""
+        direct, self._direct = self._direct, []
+        for pushed in direct:
+            if load_preferences(self.db)["events"][SETTING_OF[pushed.kind]]:
+                await self._offer(pushed)
         while True:
             cursor, _ = get_setting(self.db, CURSOR_KEY)
             after = cursor if isinstance(cursor, int) else 0
@@ -229,6 +241,10 @@ class Notifier:
             return None
         steps = runs_repo.current_steps(self.db, run.id)
         kind, key, error_title = self._classify(run, status, steps)
+        budget = _budget_detail(steps) if status == RunStatus.FAILED.value else None
+        if budget is not None:
+            # 한도로 실패한 실행은 한도 알림 하나만(같은 열쇠라 실패 알림과 겹치지 않는다)
+            kind = "budgetExceeded"
         if kind is None or key is None:
             return None
         if not load_preferences(self.db)["events"][SETTING_OF[kind]]:
@@ -244,6 +260,7 @@ class Notifier:
             issue=safe_number(inputs.get("issue")),
             pr=_pr_number(steps),
             error_title=error_title,
+            budget=budget,
         )
 
     def _classify(
@@ -335,6 +352,14 @@ def _error_title(steps: list[StepRow]) -> str | None:
                 return step_error_message(StepErrorCode(step.error_code))
             except ValueError:
                 return step_error_message(StepErrorCode.INTERNAL)
+    return None
+
+
+def _budget_detail(steps: list[StepRow]) -> str | None:
+    """한도로 멈춘 단계의 덧붙임(실행기가 만든 고정 모양 글). 없으면 None."""
+    for step in steps:
+        if step.status == StepStatus.FAILED.value and step.error_code == StepErrorCode.BUDGET_EXCEEDED.value:
+            return (step.error_detail or step_error_message(StepErrorCode.BUDGET_EXCEEDED))[:200]
     return None
 
 

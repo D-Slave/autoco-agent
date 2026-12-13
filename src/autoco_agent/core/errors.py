@@ -34,6 +34,7 @@ class StepErrorCode(StrEnum):
     MERGE_CONDITIONS_UNMET = "MERGE_CONDITIONS_UNMET"
     CI_TIMEOUT = "CI_TIMEOUT"
     FEEDBACK_TIMEOUT = "FEEDBACK_TIMEOUT"
+    BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
     INTERNAL = "INTERNAL"
 
 
@@ -66,6 +67,7 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.MERGE_CONDITIONS_UNMET: "병합 조건(로컬 검사·GitHub 검사·사람 승인)이 갖춰지지 않았습니다",
     StepErrorCode.CI_TIMEOUT: "GitHub 검사가 시간 제한 안에 끝나지 않았습니다",
     StepErrorCode.FEEDBACK_TIMEOUT: "기다리는 시간 안에 PR 승인도 지적도 없었습니다",
+    StepErrorCode.BUDGET_EXCEEDED: "비용 한도에 닿아 모델 단계를 멈췄습니다(사용량 화면에서 한도를 바꿀 수 있습니다)",
     StepErrorCode.INTERNAL: "내부 오류로 단계가 실패했습니다",
 }
 
