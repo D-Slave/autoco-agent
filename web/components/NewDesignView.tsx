@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { GuardedLink } from "@/components/AppShell";
+import { BudgetBlock } from "@/components/BudgetViews";
 import { ErrorBox, Notice, useNodeTypes } from "@/components/common";
 import {
   defaultFlowId,
@@ -16,6 +17,7 @@ import { SchemaForm } from "@/components/SchemaForm";
 import { useApi } from "@/components/SessionProvider";
 import { SkillPicker, useSkills } from "@/components/SkillPicker";
 import { ApiError, isRecord } from "@/lib/api";
+import { budgetBreachOf, type Breach } from "@/lib/budget";
 import { useLeaveGuard, useLoad } from "@/lib/hooks";
 import { defaultsOf, validateValues, valuesFrom, type ParsedSchema } from "@/lib/schema";
 import { describeSelection, designNodeOf, MAX_RUN_SKILL_BYTES, skillErrorText, skillIdsFrom, usable } from "@/lib/skills";
@@ -161,6 +163,7 @@ function DesignForm({
   const [serverDesignFields, setServerDesignFields] = useState<string[]>([]);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [breach, setBreach] = useState<Breach | null>(null);
   const [busy, setBusy] = useState(false);
 
   useLeaveGuard(dirty && !busy);
@@ -196,6 +199,7 @@ function DesignForm({
     setServerInputFields([]);
     setServerDesignFields([]);
     setIssues([]);
+    setBreach(null);
     try {
       const run = await api.post<RunDetail>("/api/design/runs", {
         flowId,
@@ -223,7 +227,9 @@ function DesignForm({
           setIssues(err.extra.issues.filter(isRecord) as unknown as Issue[]);
         }
       }
-      setError(skillErrorText(err));
+      const blocked = budgetBreachOf(err);
+      if (blocked) setBreach(blocked);
+      else setError(skillErrorText(err));
       setBusy(false);
     }
   };
@@ -321,6 +327,7 @@ function DesignForm({
         </div>
       )}
 
+      <BudgetBlock breach={breach} />
       <div className="row end">
         <button
           type="submit"

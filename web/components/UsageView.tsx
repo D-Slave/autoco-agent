@@ -3,9 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
+import { LimitsSection } from "@/components/BudgetViews";
 import { ErrorBox } from "@/components/common";
 import { useApi } from "@/components/SessionProvider";
-import { COST_NOTE, formatCost, formatTime, formatTokens, totalTokens } from "@/lib/format";
+import { browserZone, COST_NOTE, formatCost, formatTime, formatTokens, totalTokens } from "@/lib/format";
+
+export { browserZone };
 import { useLoad } from "@/lib/hooks";
 import { runnerUsageLabel } from "@/lib/runners";
 import type { FlowSummary, UsageReport } from "@/lib/types";
@@ -23,15 +26,6 @@ export function usageDays(value: string | null): Days {
 export function usageFrom(days: number, now: Date = new Date()): string {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
   return start.toISOString().replace(".000Z", "Z");
-}
-
-/** 이 화면의 시간대(IANA). 서버가 날짜를 이 시간대로 묶는다(설계 P5 3.3). */
-export function browserZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-  } catch {
-    return "";
-  }
 }
 
 /** 날짜 칸 이름. 서버가 준 날짜(`YYYY-MM-DD`, 옛 서버는 UTC 0시 ISO)의 월/일. */
@@ -118,6 +112,7 @@ export function UsageView({ days, flowId }: { days: Days; flowId: string | null 
           만들어, 실패·취소된 단계의 사용량이 빠져 있고 Codex 단계의 입력 토큰에 캐시 읽기가 들어 있습니다.
         </p>
       )}
+      <LimitsSection />
       <ErrorBox error={report.error} onRetry={report.reload} />
       {report.loading && !data && <p className="muted">불러오는 중…</p>}
 

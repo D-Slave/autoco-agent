@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { BudgetBlock } from "@/components/BudgetViews";
 import { useApi } from "@/components/SessionProvider";
 import { SchemaForm } from "@/components/SchemaForm";
 import { ApiError, errorText } from "@/lib/api";
+import { budgetBreachOf, type Breach } from "@/lib/budget";
 import { specOf, type NodeTypeIndex } from "@/lib/graph";
 import { defaultsOf, parseFormSchema, validateValues } from "@/lib/schema";
 import type { FormValues, Graph, Issue, RunDetail } from "@/lib/types";
@@ -33,6 +35,7 @@ export function RunStartDialog({
   const [issues, setIssues] = useState<Issue[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [breach, setBreach] = useState<Breach | null>(null);
 
   const clientErrors = parsed && touched ? validateValues(parsed.schema, values) : {};
   const errors: Record<string, string> = { ...clientErrors };
@@ -48,6 +51,7 @@ export function RunStartDialog({
     setError(null);
     setServerFields([]);
     setIssues([]);
+    setBreach(null);
     try {
       const run = await api.post<RunDetail>(`/api/flows/${encodeURIComponent(flowId)}/runs`, { inputs: values });
       onStarted(run);
@@ -56,7 +60,9 @@ export function RunStartDialog({
       if (err instanceof ApiError && err.code === "FLOW_INVALID" && Array.isArray(err.extra.issues)) {
         setIssues(err.extra.issues as Issue[]);
       }
-      setError(errorText(err));
+      const blocked = budgetBreachOf(err);
+      if (blocked) setBreach(blocked);
+      else setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -97,6 +103,7 @@ export function RunStartDialog({
               )}
             </div>
           )}
+          <BudgetBlock breach={breach} />
           <div className="row end">
             <button type="button" className="btn" onClick={onClose} disabled={busy}>
               닫기

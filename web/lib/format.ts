@@ -115,6 +115,15 @@ export function sumUsage(usages: (Usage | null | undefined)[]): RunUsage | null 
 export const COST_NOTE =
   "비용은 Claude CLI가 API 가격으로 셈한 추정값입니다. 구독(Pro·Max)으로 쓰면 실제로 내는 돈이 아니고, Codex 단계는 토큰만 셉니다(+ 표시).";
 
+/** 이 화면의 시간대(IANA). 사용량 날짜 묶기와 한도의 하루·한 달 경계에 쓴다(설계 P5 3.3·4.1). */
+export function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "-";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -179,6 +188,7 @@ const STEP_ERROR_TITLES: Record<string, string> = {
 /** 사용자가 할 일이 분명한 코드의 안내(고정 문구). */
 const STEP_ERROR_HINTS: Record<string, string> = {
   CLAUDE_TOO_OLD: `Claude Code ${MIN_CLAUDE_VERSION} 이상이 필요합니다(읽기 전용 실행 옵션 --restricted). 터미널에서 \`claude update\`를 실행한 뒤 다시 실행하세요.`,
+  BUDGET_EXCEEDED: "사용량 화면의 한도 칸에서 쓴 양을 보고, 한도를 올리거나 다음 날(달)까지 기다린 뒤 새로 실행하세요.",
   INTERNAL: "예상하지 못한 서버 오류입니다. 자세한 내용은 run.sh를 띄운 터미널의 서버 로그에만 있습니다. 다시 실행해 보고, 되풀이되면 이슈로 알려 주세요(로그의 비밀값은 지우고).",
   MODEL_NOT_CONFIGURED: "claude(또는 codex) CLI를 설치하고 터미널에서 로그인하세요. 환경 점검 화면에서 상태를 볼 수 있습니다.",
   MODEL_AUTH_FAILED: "터미널에서 claude(또는 codex)에 다시 로그인한 뒤 다시 실행하세요.",

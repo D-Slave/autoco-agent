@@ -14,6 +14,8 @@ export const EVENT_LABELS: Record<NotificationEvent, string> = {
   succeeded: "실행 성공",
   rejectedOrCancelled: "반려·취소로 끝남",
   labelTriggered: "라벨 트리거가 실행을 시작함",
+  budgetExceeded: "비용 한도에 닿음(모델 단계를 멈춤·라벨 실행을 건너뜀)",
+  budgetWarning: "비용 한도 알림 기준을 넘음(하루·한 달에 한 번)",
 };
 
 export const SLACK_PROBLEMS: Record<SlackProblem, string> = {
@@ -102,7 +104,9 @@ export function NotificationsView() {
                 {EVENT_LABELS[key]}
               </label>
             ))}
-            <p className="muted small">같은 사건이 1분 안에 몰리면 하나로 묶어 보냅니다.</p>
+            <p className="muted small">
+              같은 사건이 1분 안에 몰리면 하나로 묶어 보냅니다. 한도에 닿아 실패한 실행은 &lsquo;실행 실패&rsquo; 대신 &lsquo;비용 한도에 닿음&rsquo;으로 한 번만 알립니다.
+            </p>
           </section>
 
           <section className="card" data-testid="notify-desktop">
