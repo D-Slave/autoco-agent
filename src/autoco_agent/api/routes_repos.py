@@ -1,7 +1,7 @@
 """레포 등록(설계 P4 4장, API 계약 `docs/specs/2026-12-12-p4-api.md` 3장).
 
 `GET/POST /api/repos`, `DELETE /api/repos/{id}`, `POST /api/repos/{id}/check`, `POST /api/repos/inspect`,
-`GET /api/fs/folders`. 로컬 폴더는 읽기만 하고(git을 돌리지 않음) 홈 폴더 아래만 받는다.
+`GET /api/fs/folders`, `GET /api/repos/{id}/issues`(이슈 보드). 로컬 폴더는 읽기만 하고(git을 돌리지 않음) 홈 폴더 아래만 받는다.
 """
 
 from __future__ import annotations
@@ -13,12 +13,15 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from autoco_agent.api import repo_issues
 from autoco_agent.api.deps import services_of
 from autoco_agent.api.errors import ApiError
 from autoco_agent.api.routes_setup import check_and_record
+from autoco_agent.api.skill_views import api_error
 from autoco_agent.db import repos
 from autoco_agent.db.models import RepoRow
 from autoco_agent.nodes.common import valid_repo
+from autoco_agent.runtime.github_api import GitHubApi, GitHubApiError
 from autoco_agent.runtime.local_repo import LocalRepoError, inspect_folder, list_folders
 from autoco_agent.runtime.views import iso
 
@@ -127,6 +130,30 @@ async def check_repo(repo_id: str, request: Request) -> dict[str, Any]:
     result = await check_and_record(services, row.id, row.repo)
     saved = repos.get_repo(services.db, repo_id)
     return {"result": result, "repo": repo_json(saved) if saved else None}
+
+
+@router.get("/api/repos/{repo_id}/issues")
+async def repo_issue_board(
+    repo_id: str,
+    request: Request,
+    state: Annotated[repo_issues.IssueState, Query()] = "open",
+) -> dict[str, Any]:
+    """GitHub 이슈(최근 갱신 순 100개까지)와 이슈별 이 컴퓨터의 실행."""
+    services = services_of(request)
+    row = repos.get_repo(services.db, repo_id)
+    if row is None:
+        raise ApiError(404, "REPO_NOT_FOUND")
+    try:
+        raw = await GitHubApi(services.settings).get(repo_issues.issues_path(row.repo, state))
+    except GitHubApiError as error:
+        raise api_error(error) from None
+    issues = repo_issues.github_issues(raw)
+    return {
+        "repo": repo_json(row),
+        "state": state,
+        "issues": repo_issues.board(issues, repo_issues.runs_by_issue(services.db, row.repo)),
+        "truncated": isinstance(raw, list) and len(raw) >= repo_issues.PER_PAGE,
+    }
 
 
 @router.get("/api/fs/folders")
