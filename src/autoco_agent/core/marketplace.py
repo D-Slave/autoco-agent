@@ -5,8 +5,10 @@
   `git-subdir`(`url`이 GitHub `owner/repo` 줄임말일 때만, `path`, 선택 `ref`·`sha`).
 - 지원 안 함(목록에 이유만): `url`·`git-subdir`의 다른 주소(URL), `npm`(NPM), `pip`(PIP), `archive`(ARCHIVE),
   명령을 실행하는 소스(COMMAND, 절대 실행하지 않는다), 그 밖(UNKNOWN), 모양이 틀림(INVALID).
-- 플러그인 안 스킬 위치는 표준 배치 `<플러그인>/skills/<이름>/SKILL.md`. 스킬 모음 레포(marketplace.json 없음)는
-  `skills/*/SKILL.md`와 루트의 `*/SKILL.md`.
+- 플러그인 안 스킬 위치는 표준 배치 `<플러그인>/skills/<이름>/SKILL.md`. 플러그인 항목에 `skills`(경로 목록, 플러그인 폴더
+  기준 `./…`)가 있으면 표준 배치 대신 그 경로만 본다: 경로가 스킬 폴더(`<경로>/SKILL.md`)이거나 스킬 폴더를 담은 폴더
+  (`<경로>/*/SKILL.md`). 공식 `anthropics/skills`처럼 플러그인 여럿이 같은 폴더(`./`)를 쓰고 스킬을 나눠 적는 경우.
+  스킬 모음 레포(marketplace.json 없음)는 `skills/*/SKILL.md`와 루트의 `*/SKILL.md`.
 """
 
 from __future__ import annotations
@@ -14,13 +16,14 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from autoco_agent.core.skills import one_line, valid_sha
 
 MAX_PLUGINS = 200
 MAX_SKILLS_PER_PLUGIN = 100
+MAX_SKILL_PATHS = 100
 NAME_LIMIT = 100
 DESCRIPTION_LIMIT = 300
 _REF = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
@@ -49,6 +52,8 @@ class PluginSource:
     ref: str | None = None
     sha: str | None = None
     dir: str = ""
+    # 플러그인 항목의 `skills` 경로(플러그인 폴더 기준, 정규화). None이면 표준 배치
+    skill_dirs: tuple[str, ...] | None = None
 
 
 def relative_dir(raw: str) -> str | None:
@@ -109,6 +114,21 @@ def _object_source(name: str, description: str, source: dict[str, Any]) -> Plugi
     return _unsupported(name, description, "UNKNOWN")
 
 
+def _skill_dirs(raw: Any) -> tuple[str, ...] | None:
+    """플러그인 항목의 `skills`(글 하나 또는 목록). `./`로 시작하는 상대 경로만, 틀린 항목은 뺀다. 없으면 None."""
+    if raw is None:
+        return None
+    items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    found: list[str] = []
+    for item in items[:MAX_SKILL_PATHS]:
+        if not isinstance(item, str) or not (item == "." or item.startswith("./")):
+            continue
+        folder = relative_dir(item)
+        if folder is not None and folder not in found:
+            found.append(folder)
+    return tuple(found)
+
+
 def _plugin(entry: Any, root: str) -> PluginSource | None:
     if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
         return None
@@ -119,10 +139,14 @@ def _plugin(entry: Any, root: str) -> PluginSource | None:
     description = one_line(raw_description, DESCRIPTION_LIMIT) if isinstance(raw_description, str) else ""
     source = entry.get("source")
     if isinstance(source, str):
-        return _relative(name, description, source, root)
-    if isinstance(source, dict):
-        return _object_source(name, description, source)
-    return _unsupported(name, description, "INVALID")
+        plugin = _relative(name, description, source, root)
+    elif isinstance(source, dict):
+        plugin = _object_source(name, description, source)
+    else:
+        return _unsupported(name, description, "INVALID")
+    if not plugin.supported:
+        return plugin
+    return replace(plugin, skill_dirs=_skill_dirs(entry.get("skills")))
 
 
 def parse_marketplace(data: Any) -> tuple[str, list[PluginSource]]:
@@ -144,16 +168,34 @@ def parse_marketplace(data: Any) -> tuple[str, list[PluginSource]]:
     return one_line(name, NAME_LIMIT), parsed
 
 
-def plugin_skill_paths(tree_paths: Iterable[str], folder: str) -> list[str]:
-    """트리(blob 경로들)에서 `<folder>/skills/<이름>/SKILL.md`."""
-    prefix = f"{folder}/skills/" if folder else "skills/"
+def _children(paths: Iterable[str], folder: str) -> list[str]:
+    """`<folder>/<이름>/SKILL.md`(이름은 숨김 아님, 한 단계)."""
+    prefix = f"{folder}/" if folder else ""
     found = []
-    for path in tree_paths:
+    for path in paths:
         if not path.startswith(prefix) or not path.endswith("/SKILL.md"):
             continue
         middle = path[len(prefix) : -len("/SKILL.md")]
         if middle and "/" not in middle and not middle.startswith("."):
             found.append(path)
+    return found
+
+
+def plugin_skill_paths(tree_paths: Iterable[str], folder: str, skill_dirs: tuple[str, ...] | None = None) -> list[str]:
+    """트리(blob 경로들)에서 플러그인의 스킬. 기본은 `<folder>/skills/<이름>/SKILL.md`.
+    `skill_dirs`가 있으면 그 경로(플러그인 폴더 기준)만: 스킬 폴더 자체이거나 스킬 폴더를 담은 폴더."""
+    paths = list(tree_paths)
+    if skill_dirs is None:
+        return sorted(_children(paths, posixpath.join(folder, "skills") if folder else "skills"))[:MAX_SKILLS_PER_PLUGIN]
+    present = set(paths)
+    found: set[str] = set()
+    for sub in skill_dirs:
+        target = posixpath.join(folder, sub) if folder and sub else (folder or sub)
+        own = f"{target}/SKILL.md" if target else "SKILL.md"
+        if target and own in present:
+            found.add(own)
+        else:
+            found.update(_children(paths, target))
     return sorted(found)[:MAX_SKILLS_PER_PLUGIN]
 
 

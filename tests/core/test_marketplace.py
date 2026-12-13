@@ -81,3 +81,44 @@ def test_skill_paths() -> None:
         "skills/y/SKILL.md",
         "x/SKILL.md",
     ]
+
+
+def test_plugin_skills_paths_pick_their_own_skills() -> None:
+    """공식 `anthropics/skills` 모양: 플러그인 여럿이 `./`를 쓰고 `skills`에 스킬 폴더를 나눠 적는다."""
+    _, plugins = parse_marketplace(
+        {
+            "name": "anthropic-agent-skills",
+            "plugins": [
+                {"name": "document-skills", "source": "./", "strict": False, "skills": ["./skills/xlsx", "./skills/pdf"]},
+                {"name": "one", "source": "./", "skills": "./skills/claude-api"},
+                {"name": "folder", "source": "./tools", "skills": ["./more"]},
+                {"name": "bad", "source": "./", "skills": ["../x", "/abs", "skills/nodot", "./.hidden", 3, "./skills/xlsx", "./skills/xlsx"]},
+                {"name": "plain", "source": "./tools"},
+            ],
+        }
+    )
+    by_name = {p.name: p for p in plugins}
+    assert by_name["document-skills"].skill_dirs == ("skills/xlsx", "skills/pdf")
+    assert by_name["one"].skill_dirs == ("skills/claude-api",)
+    assert by_name["bad"].skill_dirs == ("skills/xlsx",)
+    assert by_name["plain"].skill_dirs is None
+
+    tree = [
+        "skills/xlsx/SKILL.md",
+        "skills/xlsx/scripts/a.py",
+        "skills/pdf/SKILL.md",
+        "skills/docx/SKILL.md",
+        "skills/claude-api/SKILL.md",
+        "tools/more/a/SKILL.md",
+        "tools/more/b/SKILL.md",
+        "tools/skills/c/SKILL.md",
+    ]
+    doc = by_name["document-skills"]
+    assert plugin_skill_paths(tree, doc.dir, doc.skill_dirs) == ["skills/pdf/SKILL.md", "skills/xlsx/SKILL.md"]
+    one = by_name["one"]
+    assert plugin_skill_paths(tree, one.dir, one.skill_dirs) == ["skills/claude-api/SKILL.md"]
+    # 스킬 폴더를 담은 폴더도 받는다. `skills`가 있으면 표준 배치(tools/skills)는 보지 않는다
+    folder = by_name["folder"]
+    assert plugin_skill_paths(tree, folder.dir, folder.skill_dirs) == ["tools/more/a/SKILL.md", "tools/more/b/SKILL.md"]
+    plain = by_name["plain"]
+    assert plugin_skill_paths(tree, plain.dir, plain.skill_dirs) == ["tools/skills/c/SKILL.md"]

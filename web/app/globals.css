@@ -1349,3 +1349,12 @@ textarea {
 .limits-table input {
   width: 100%;
 }
+
+/* 흐름 편집에서 스킬 추가 */
+.official-source {
+  align-items: center;
+  gap: 0.75rem;
+}
+.skill-search {
+  width: 14rem;
+}
