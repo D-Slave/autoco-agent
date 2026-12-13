@@ -9,7 +9,8 @@ import { GuardedLink } from "@/components/AppShell";
 import { checksHref, missingChecks } from "@/components/ChecksConfigDialog";
 import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
 import { Markdown } from "@/components/Markdown";
-import { issueHref, rememberRepo, repoHref } from "@/components/RepoLayout";
+import { NewDesignView } from "@/components/NewDesignView";
+import { issueDesignHref, issueHref, rememberRepo, repoHref } from "@/components/RepoLayout";
 import { IssueRunDialog, PhaseBadge, phaseOf } from "@/components/RepoIssuesView";
 import { RunDetailView } from "@/components/RunDetailView";
 import { ExternalLink } from "@/components/RunValues";
@@ -104,6 +105,9 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
           </p>
         </div>
         <div className="row">
+          <GuardedLink href={issueDesignHref(repoId, number)} className="btn" testId="issue-design">
+            설계 시작
+          </GuardedLink>
           <button type="button" className="btn btn-primary" onClick={() => setRunning(true)} data-testid="issue-run">
             흐름 실행
           </button>
@@ -145,7 +149,7 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
         <RunDetailView key={shownRunId} runId={shownRunId} embedded onChange={detail.reload} />
       ) : (
         <p className="muted" data-testid="issue-no-runs">
-          아직 이 이슈로 돌린 실행이 없습니다. <strong>흐름 실행</strong>으로 시작하세요.
+          아직 이 이슈로 돌린 실행이 없습니다. <strong>설계 시작</strong>이나 <strong>흐름 실행</strong>으로 시작하세요.
         </p>
       )}
 
@@ -189,6 +193,39 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
           }}
         />
       )}
+    </main>
+  );
+}
+
+/** 이슈에서 여는 설계 시작: 새 설계 양식을 레포·이슈를 고정해 보이고, 시작하면 이슈 화면에서 그 실행을 본다. */
+export function IssueDesignView({ repoId, number }: { repoId: string; number: number }) {
+  const api = useApi();
+  const detail = useLoad(`issue:${repoId}:${number}`, () =>
+    api.get<IssueDetail>(`/api/repos/${encodeURIComponent(repoId)}/issues/${number}`),
+  );
+  useEffect(() => rememberRepo(repoId), [repoId]);
+  if (detail.error && !detail.data) {
+    return (
+      <main>
+        <ErrorBox error={detail.error} onRetry={detail.reload} />
+        <GuardedLink href={issueHref(repoId, number)}>이슈로 돌아가기</GuardedLink>
+      </main>
+    );
+  }
+  if (!detail.data) return <p className="muted">불러오는 중…</p>;
+  const { repo, issue } = detail.data;
+  return (
+    <main data-testid="issue-design-page">
+      <p className="small breadcrumb">
+        <GuardedLink href={repoHref(repoId)}>{repo.repo}</GuardedLink> <span className="muted">›</span>{" "}
+        <GuardedLink href={issueHref(repoId, number)}>#{issue.number}</GuardedLink> <span className="muted">›</span> 설계 시작
+      </p>
+      <div className="page-head">
+        <h1 className="issue-heading">
+          설계 시작 <span className="muted">#{issue.number}</span> <span className="issue-title">{issue.title}</span>
+        </h1>
+      </div>
+      <NewDesignView rerunId={null} fixed={{ repoId, repo: repo.repo, issue: issue.number }} />
     </main>
   );
 }

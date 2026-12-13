@@ -82,6 +82,20 @@ describe("NewDesignView", () => {
     });
   });
 
+  it("이슈 화면에서 연 설계: 레포·이슈를 고정해 보이고, 시작하면 그 이슈 화면으로 간다", async () => {
+    const REPO_ID = "a".repeat(32);
+    const { wrapper, calls } = fakeApi(routes({ "POST /api/design/runs": { status: 201, body: { id: RUN_ID } } }));
+    render(<NewDesignView rerunId={null} fixed={{ repoId: REPO_ID, repo: "octo/hello", issue: 5 }} />, { wrapper });
+    const form = await screen.findByTestId("new-design-form");
+    expect(within(form).getByTestId("design-fixed-issue").textContent).toBe("octo/hello #5");
+    expect(within(form).queryByLabelText("레포")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "새 설계" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "설계 시작" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/repos/issue/?id=${REPO_ID}&n=5&run=${RUN_ID}`));
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.body).toMatchObject({ flowId: FLOW_ID, repo: "octo/hello", issue: 5 });
+  });
+
   it("Codex와 외부 스킬을 함께 고르면 경고한다", async () => {
     const { wrapper } = fakeApi(routes());
     render(<NewDesignView rerunId={null} />, { wrapper });

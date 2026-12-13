@@ -235,3 +235,17 @@ export function RunList({ flowId, status, period }: { flowId: string | null; sta
     </main>
   );
 }
+
+/** 실행 탭의 보기: 모든 실행 / 설계 기록(`ai.design` 단계가 있는 실행). */
+export function RunsTabs({ design }: { design: boolean }) {
+  return (
+    <nav className="run-tabs" aria-label="실행 보기">
+      <GuardedLink href="/runs/" className={design ? "run-tab" : "run-tab active"}>
+        모든 실행
+      </GuardedLink>
+      <GuardedLink href="/runs/?view=design" className={design ? "run-tab active" : "run-tab"}>
+        설계 기록
+      </GuardedLink>
+    </nav>
+  );
+}
