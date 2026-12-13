@@ -59,7 +59,7 @@ STEP_ERROR_MESSAGES: dict[StepErrorCode, str] = {
     StepErrorCode.FEEDBACK_UNHANDLED: "되돌림 지적을 받을 연결이 없어 멈췄습니다(지적은 단계 출력에 있습니다)",
     StepErrorCode.CHANGE_EMPTY: "구현이 아무 파일도 바꾸지 않았습니다",
     StepErrorCode.CHANGE_TOO_LARGE: "변경이 크기 상한을 넘습니다",
-    StepErrorCode.CHECKS_NOT_CONFIGURED: "레포에 검사 설정 파일(.autoco-agent.yml)이 없습니다",
+    StepErrorCode.CHECKS_NOT_CONFIGURED: "검사 설정이 없습니다(레포의 .autoco-agent.yml도, 레포 관리에서 정한 검사 설정도 없음)",
     StepErrorCode.CHECKS_CONFIG_INVALID: "검사 설정 파일(.autoco-agent.yml)이 형식에 맞지 않습니다",
     StepErrorCode.CHECKS_FAILED_TO_START: "검사 명령을 시작할 수 없습니다",
     StepErrorCode.SENSITIVE_CHANGE: "민감 경로(.github/ 등)를 바꾼 변경이라 진행하지 않았습니다",

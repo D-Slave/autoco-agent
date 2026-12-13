@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import { ChecksConfigDialog } from "@/components/ChecksConfigDialog";
 import { ErrorBox, Notice } from "@/components/common";
 import { useRepos } from "@/components/RepoInput";
 import { reposChanged } from "@/components/RepoLayout";
@@ -17,15 +18,17 @@ import type { FolderListing, Repo, RepoCheckResult, RepoInspect } from "@/lib/ty
  * 레포 화면(설계 P4 4.4): 등록한 레포 표와 레포 추가(owner/name 또는 내 컴퓨터의 레포 폴더).
  * 로컬 폴더는 서버가 파일로 읽기만 한다(그 폴더에서 git·실행을 하지 않는다). 경로·이름은 텍스트로만 그린다.
  */
-export function ReposView({ startAdding = false }: { startAdding?: boolean }) {
+export function ReposView({ startAdding = false, startChecks = null }: { startAdding?: boolean; startChecks?: string | null }) {
   const api = useApi();
   const repos = useRepos();
   const [adding, setAdding] = useState(startAdding);
+  const [configuring, setConfiguring] = useState<string | null>(startChecks);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [checked, setChecked] = useState<{ id: string; result: RepoCheckResult } | null>(null);
   const list = repos.data?.repos ?? [];
+  const configRepo = list.find((r) => r.id === configuring) ?? null;
 
   const check = async (repo: Repo) => {
     setBusy(repo.id);
@@ -100,6 +103,11 @@ export function ReposView({ startAdding = false }: { startAdding?: boolean }) {
                   <td className="small">{repo.localPath ? <code>{repo.localPath}</code> : <span className="muted">없음</span>}</td>
                   <td>
                     <span className={`badge ${last.tone}`}>{last.text}</span>
+                    {repo.appChecks && (
+                      <span className="badge tone-info" title="앱에 저장한 검사 설정이 있습니다">
+                        앱 검사 설정
+                      </span>
+                    )}
                     {repo.lastCheckedAt && <div className="muted small">{formatTime(repo.lastCheckedAt)}</div>}
                   </td>
                   <td className="row end">
@@ -108,6 +116,9 @@ export function ReposView({ startAdding = false }: { startAdding?: boolean }) {
                     </Link>
                     <button type="button" className="btn btn-small" onClick={() => void check(repo)} disabled={busy !== null}>
                       {busy === repo.id ? "점검 중…" : "점검"}
+                    </button>
+                    <button type="button" className="btn btn-small" data-testid="checks-config-open" onClick={() => setConfiguring(repo.id)} disabled={busy !== null}>
+                      검사 설정
                     </button>
                     <button type="button" className="btn btn-small btn-danger" onClick={() => void remove(repo)} disabled={busy !== null}>
                       지우기
@@ -123,6 +134,18 @@ export function ReposView({ startAdding = false }: { startAdding?: boolean }) {
         <section className="card" aria-label="점검 결과">
           <RepoCheckList result={checked.result} />
         </section>
+      )}
+      {configRepo && (
+        <ChecksConfigDialog
+          repo={configRepo}
+          onClose={() => setConfiguring(null)}
+          onSaved={(message) => {
+            setConfiguring(null);
+            setNotice(message);
+            reposChanged();
+            void check(configRepo); // 점검 결과(검사 설정 줄)를 바로 맞춘다
+          }}
+        />
       )}
       {adding && (
         <RepoAddDialog

@@ -26,7 +26,7 @@ export const REPO_CHECK_LABELS: Record<RepoCheckKey, string> = {
 };
 
 const CONFIG_CODES: Record<string, string> = {
-  CHECKS_NOT_CONFIGURED: "기본 브랜치에 없습니다. 구현·검사가 있는 흐름(예제 v2)에 필요합니다",
+  CHECKS_NOT_CONFIGURED: "기본 브랜치에 없습니다. 구현·검사가 있는 흐름(예제 v2)에 필요합니다. 레포 관리의 검사 설정으로 앱에 저장해도 됩니다",
   CHECKS_CONFIG_INVALID: "형식에 맞지 않습니다",
 };
 

@@ -1665,3 +1665,18 @@ textarea {
   background: var(--info-bg);
   border-radius: 6px;
 }
+
+/* 검사 설정 창의 YAML 입력 */
+.code-input {
+  width: 100%;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface, inherit);
+  color: inherit;
+  resize: vertical;
+  margin: 8px 0;
+}

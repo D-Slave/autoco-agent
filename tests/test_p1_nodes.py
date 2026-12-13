@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from autoco_agent.api.app import create_app
 from autoco_agent.config import Settings
+from autoco_agent.runtime import app_checks
 from autoco_agent.runtime.sandbox import sandbox_kind
 from tests.conftest import BASE_URL, login
 from tests.fakes.world import TOKEN, World, _git, make_world
@@ -217,6 +218,21 @@ def test_checks_not_configured(api: TestClient, world: World) -> None:
     run = start(api, code_flow())
     failed = wait_status(api, run["id"], "FAILED", "WAITING_HUMAN", timeout=60)
     assert step(failed, "check")["errorCode"] == "CHECKS_NOT_CONFIGURED", dump(failed)
+
+
+def test_app_config_is_used_when_the_repo_has_no_file(api: TestClient, world: World) -> None:
+    """레포에 .autoco-agent.yml이 없으면 앱에 저장한 검사 설정(작업 폴더 밖)으로 돈다. 레포 파일이 있으면 그쪽이 먼저."""
+    app_checks.write_config(
+        world.settings,
+        "Octo/Hello",
+        CONFIG_FAIL.replace("항상 실패", "앱 설정 검사").replace("exit 3", "exit 0"),
+    )
+    world.scenario("design-ok\nimplement-ok\nreview-approve\n")
+    run = start(api, code_flow())
+    waiting = wait_status(api, run["id"], "WAITING_HUMAN", "FAILED", timeout=60)
+    assert waiting["status"] == "WAITING_HUMAN", dump(waiting)
+    checked = step(waiting, "check")["outputs"]["passed"]["checks"]
+    assert checked["passed"] is True and checked["results"][0]["name"] == "앱 설정 검사"
 
 
 def test_config_changed_by_the_model_is_not_used(api: TestClient, world: World) -> None:

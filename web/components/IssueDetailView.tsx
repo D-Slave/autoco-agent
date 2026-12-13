@@ -6,7 +6,8 @@
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
-import { ErrorBox, StatusBadge, useNodeTypes } from "@/components/common";
+import { checksHref, missingChecks } from "@/components/ChecksConfigDialog";
+import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
 import { Markdown } from "@/components/Markdown";
 import { issueHref, rememberRepo, repoHref } from "@/components/RepoLayout";
 import { IssueRunDialog, PhaseBadge, phaseOf } from "@/components/RepoIssuesView";
@@ -108,6 +109,15 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
           </button>
         </div>
       </div>
+
+      {missingChecks(repo) && (
+        <Notice tone="warn">
+          <span data-testid="issue-checks-missing">
+            이 레포는 검사 설정이 없어 <strong>검사 실행</strong>이 있는 흐름(구현 흐름)은 검사 단계에서 멈춥니다.{" "}
+            <GuardedLink href={checksHref(repo.id)}>검사 설정 정하기</GuardedLink>
+          </span>
+        </Notice>
+      )}
 
       <details className="issue-body" open={runs.length === 0} data-testid="issue-body">
         <summary>이슈 내용</summary>

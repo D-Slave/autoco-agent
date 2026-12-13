@@ -12,8 +12,9 @@ from autoco_agent.api.deps import Services, services_of
 from autoco_agent.api.errors import ApiError
 from autoco_agent.api.skill_views import api_error
 from autoco_agent.db import repos
+from autoco_agent.nodes.checks_config import ChecksConfigError
 from autoco_agent.nodes.common import valid_repo
-from autoco_agent.runtime import setup
+from autoco_agent.runtime import app_checks, setup
 from autoco_agent.runtime.github_api import GitHubApi, GitHubApiError
 from autoco_agent.runtime.local_repo import LocalRepoError, allowed_folder
 from autoco_agent.runtime.notify import channels
@@ -56,6 +57,13 @@ async def repo_check(body: RepoCheckRequest, request: Request) -> dict[str, Any]
     return await check_and_record(services, row.id if row else None, repo)
 
 
+def _app_config(services: Services, repo: str) -> bytes | None:
+    try:
+        return app_checks.read_config(services.settings, repo)
+    except ChecksConfigError:
+        return None  # 저장할 때 크기를 막으므로 손으로 넣은 파일뿐(검사 노드는 형식 오류로 알린다)
+
+
 async def check_and_record(services: Services, repo_id: str | None, repo: str) -> dict[str, Any]:
     """레포 점검(+ 로컬 폴더를 등록했으면 로컬 검사 설정 줄). 통과하면 등록한 레포 표에 넣고, 이미 있으면 결과를 적는다."""
     row = repos.get_repo(services.db, repo_id) if repo_id else None
@@ -73,6 +81,7 @@ async def check_and_record(services: Services, repo_id: str | None, repo: str) -
             labels,
             local_folder=folder,
             local=bool(row and row.local_path),
+            app_config=_app_config(services, repo),
         )
     except GitHubApiError as error:
         raise api_error(error) from None
