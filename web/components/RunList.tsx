@@ -174,7 +174,7 @@ export function RunList({ flowId, status, period }: { flowId: string | null; sta
             </p>
           ) : (
             <p>
-              <GuardedLink href="/">흐름</GuardedLink>을 만든 뒤 실행할 수 있습니다.
+              <GuardedLink href="/flows/">흐름</GuardedLink>을 만든 뒤 실행할 수 있습니다.
             </p>
           )}
         </div>

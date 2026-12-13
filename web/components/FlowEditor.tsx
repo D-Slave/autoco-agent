@@ -72,7 +72,7 @@ export function FlowEditor({ flowId }: { flowId: string }) {
     return (
       <main>
         {notFound ? <Notice tone="warn">흐름이 없습니다(지워졌을 수 있습니다).</Notice> : <ErrorBox error={flow.error ?? nodeTypes.error} onRetry={flow.reload} />}
-        <GuardedLink href="/">흐름 목록으로</GuardedLink>
+        <GuardedLink href="/flows/">흐름 목록으로</GuardedLink>
       </main>
     );
   }
@@ -236,7 +236,7 @@ function EditorBody({
       await api.delete(`/api/flows/${encodeURIComponent(saved.id)}`);
       setDirty(false);
       setLeaveGuard(null);
-      router.push("/");
+      router.push("/flows/");
     } catch (err) {
       setBanner({ tone: "bad", text: errorText(err) });
     }
@@ -290,7 +290,7 @@ function EditorBody({
   return (
     <main className="editor">
       <div className="editor-toolbar">
-        <GuardedLink href="/" className="btn btn-small">
+        <GuardedLink href="/flows/" className="btn btn-small">
           ← 목록
         </GuardedLink>
         <label className="sr-only" htmlFor="flow-name">

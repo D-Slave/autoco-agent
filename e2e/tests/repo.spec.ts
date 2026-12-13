@@ -25,12 +25,14 @@ test("레포 화면에서 폴더를 골라 등록하고, 점검하고, 실행 �
   const folder = makeLocalRepo();
   await openWithKey(page);
 
-  // 위 메뉴 "레포"
-  await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "레포" }).click();
-  await page.waitForURL(/\/repos\/$/);
+  // 위 메뉴 "레포"(맨 앞) → 왼쪽 레포 목록의 "+ 레포 추가"(레포 관리 화면에서 추가 창이 열린다)
+  const nav = page.getByRole("navigation", { name: "주 메뉴" });
+  await expect(nav.getByRole("link").first()).toHaveText("레포");
+  await nav.getByRole("link", { name: "레포" }).click();
+  await page.getByTestId("repo-side").getByRole("link", { name: "+ 레포 추가" }).click();
+  await page.waitForURL(/\/repos\/manage\/\?add=1$/);
 
   // 레포 추가 → 홈(~)에서 code → hello(git) 고르기 → origin의 레포·브랜치 → 등록
-  await page.getByRole("button", { name: "+ 레포 추가" }).click();
   const dialog = page.getByRole("dialog", { name: "레포 추가" });
   const picker = dialog.getByTestId("folder-picker");
   await expect(picker.getByTestId("folder-current")).toHaveText("~");
@@ -57,7 +59,7 @@ test("레포 화면에서 폴더를 골라 등록하고, 점검하고, 실행 �
   await expect(repoRow).toContainText("쓸 수 있음");
 
   // 실행 창의 레포 칸: 등록한 레포가 목록에 있고, 목록에 없는 레포를 넣으면 등록을 권한다
-  await page.goto(`${state().baseUrl}/`);
+  await page.goto(`${state().baseUrl}/flows/`);
   await page.getByTestId("flow-table").locator("tr", { hasText: EXAMPLE_FLOW_NAME }).getByRole("button", { name: "실행" }).click();
   const run = page.getByRole("dialog", { name: "실행 시작" });
   const input = run.locator("#run-input-repo");
@@ -70,7 +72,7 @@ test("레포 화면에서 폴더를 골라 등록하고, 점검하고, 실행 �
   await run.getByRole("button", { name: "닫기" }).click();
 
   // 목록에서 지운다(다른 시험의 시작하기 상태를 그대로 두도록). 로컬 폴더는 그대로
-  await page.goto(`${state().baseUrl}/repos/`);
+  await page.goto(`${state().baseUrl}/repos/manage/`);
   await page.getByTestId("repo-table").locator('tr[data-repo="octo/hello"]').getByRole("button", { name: "지우기" }).click();
   await expect(page.locator('tr[data-repo="octo/hello"]')).toHaveCount(0);
 });

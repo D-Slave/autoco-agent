@@ -1,7 +1,7 @@
 "use client";
 
-import { ReposView } from "@/components/ReposView";
+import { RepoHome } from "@/components/RepoLayout";
 
 export default function ReposPage() {
-  return <ReposView />;
+  return <RepoHome />;
 }

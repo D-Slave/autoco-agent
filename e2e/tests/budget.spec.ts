@@ -35,7 +35,7 @@ test("실행 한 번 토큰 한도에 닿으면 도는 설계 단계를 멈추�
 
   // 설계 단계가 토큰을 세며 끝나지 않는 가짜 claude: 미터가 적을 때(5초마다) 한도에 닿는다
   setClaudeScenario("hang-usage");
-  await page.goto(`${state().baseUrl}/`);
+  await page.goto(`${state().baseUrl}/flows/`);
   await openRunDialog(page);
   const dialog = page.getByRole("dialog", { name: "실행 시작" });
   await dialog.locator("#run-input-repo").fill("octo/hello");
@@ -84,7 +84,7 @@ test("하루 토큰 한도에 닿아 있으면 실행 창이 이유를 보이고
   await expect(page.getByTestId("limits-exceeded")).toContainText("하루 토큰 한도 1 중");
 
   const before = (await page.evaluate(async () => (await (await fetch("/api/runs")).json()).runs.length)) as number;
-  await page.goto(`${state().baseUrl}/`);
+  await page.goto(`${state().baseUrl}/flows/`);
   await openRunDialog(page);
   const dialog = page.getByRole("dialog", { name: "실행 시작" });
   await expect(dialog.getByTestId("budget-block")).toContainText("하루 토큰 한도 1 중");
@@ -92,7 +92,7 @@ test("하루 토큰 한도에 닿아 있으면 실행 창이 이유를 보이고
   await dialog.locator("#run-input-issue").fill("3");
   await dialog.getByRole("button", { name: "실행" }).click();
   await expect(dialog.getByTestId("budget-block")).toContainText("비용 한도에 닿아 실행을 시작할 수 없습니다");
-  expect(new URL(page.url()).pathname).toBe("/");
+  expect(new URL(page.url()).pathname).toBe("/flows/");
   const after = (await page.evaluate(async () => (await (await fetch("/api/runs")).json()).runs.length)) as number;
   expect(after).toBe(before);
 
