@@ -22,6 +22,7 @@ from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
 from autoco_agent.nodes.change import IDENTITY, ChangeValue, SecretInChange, guard_secrets, secret_failure
 from autoco_agent.nodes.common import ApprovalValue, SpecValue, github_failure, parse_input
+from autoco_agent.nodes.design_report import demote
 from autoco_agent.nodes.github_pr import (
     DOC_PATH_LIMIT,
     PR_URL,
@@ -72,6 +73,8 @@ def pr_body(change: ChangeValue, spec: SpecValue | None, issue: int | None, doc:
     lines = ["autoco-agent가 만든 변경입니다.", ""]
     if spec is not None:
         lines += [f"## 설계: {_one_line(spec.title, 200)}", ""]
+        if spec.report:
+            lines += ["<details><summary>설계 요약</summary>", "", demote(spec.report), "", "</details>", ""]
         lines += [f"- {task.key}. {_one_line(task.title, 200)}" for task in spec.tasks]
         lines.append("")
     if change.summary.strip():

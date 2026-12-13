@@ -149,7 +149,12 @@ def _check_claude_call(world: World, run_id: str) -> None:
     assert args[args.index("--allowedTools") + 1] == "Read,Grep,Glob"
     assert args[args.index("--permission-mode") + 1] == "default"
     assert {"--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(args)
-    assert json.loads(args[args.index("--json-schema") + 1])["required"] == ["title", "markdown", "tasks"]
+    assert json.loads(args[args.index("--json-schema") + 1])["required"] == [
+        "title",
+        "markdown",
+        "report",
+        "tasks",
+    ]
     prompt_file = Path(args[args.index("--append-system-prompt-file") + 1])
     assert prompt_file.parent.name == "prompts" and prompt_file.name == "design.md"
     assert (prompt_file.stat().st_mode & 0o777) == 0o600

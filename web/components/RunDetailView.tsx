@@ -188,30 +188,39 @@ export function RunDetailView({ runId }: { runId: string }) {
         </div>
       </div>
 
-      <dl className="kv small">
-        {Object.entries(run.inputs).map(([key, value]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            <dd>{typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value)}</dd>
-          </div>
-        ))}
-        {triggerText(run.trigger) && (
-          <div>
-            <dt>시작</dt>
-            <dd>{triggerText(run.trigger)}</dd>
-          </div>
+      <div className="run-grid">
+        {nodeTypes.data ? (
+          <FlowCanvas
+            graph={run.graph}
+            index={nodeTypes.data.index}
+            portTypes={nodeTypes.data.response.portTypes}
+            editable={false}
+            selectedNodeId={selected}
+            onSelectNode={setSelected}
+            statusByNode={statusByNode}
+            iterationByNode={iterationByNode}
+            loops={run.loops}
+            height="24rem"
+          />
+        ) : (
+          <ErrorBox error={nodeTypes.error} onRetry={nodeTypes.reload} />
         )}
-        <div>
-          <dt>흐름</dt>
-          <dd>
-            <GuardedLink href={`/flows/edit/?id=${encodeURIComponent(run.flowId)}`}>편집 화면</GuardedLink>
-            <span className="muted"> (실행은 시작 때의 사본으로 돈다)</span>
-          </dd>
-        </div>
-      </dl>
-      {run.workDirRemoved && <p className="muted small">보관 기간이 지나 작업 폴더를 지웠습니다.</p>}
-      {actionError && <Notice tone="warn">{actionError}</Notice>}
+        <aside className="side-panel">
+          {selectedStep && nodeTypes.data ? (
+            <StepDetail
+              step={selectedStep}
+              history={(run.history ?? []).filter((s) => s.nodeId === selectedStep.nodeId)}
+              stepRef={{ runId: run.id, stepId: selectedStep.id, workDirRemoved: run.workDirRemoved }}
+              index={nodeTypes.data.index}
+              portTypes={nodeTypes.data.response.portTypes}
+            />
+          ) : (
+            <StepTable steps={run.steps} onSelect={setSelected} />
+          )}
+        </aside>
+      </div>
 
+      {actionError && <Notice tone="warn">{actionError}</Notice>}
       {waiting.map((step) => {
         const subjects = approvalSubjects(run, step);
         const index = nodeTypes.data?.index;
@@ -244,37 +253,28 @@ export function RunDetailView({ runId }: { runId: string }) {
         );
       })}
 
-      <div className="run-grid">
-        {nodeTypes.data ? (
-          <FlowCanvas
-            graph={run.graph}
-            index={nodeTypes.data.index}
-            portTypes={nodeTypes.data.response.portTypes}
-            editable={false}
-            selectedNodeId={selected}
-            onSelectNode={setSelected}
-            statusByNode={statusByNode}
-            iterationByNode={iterationByNode}
-            loops={run.loops}
-            height="24rem"
-          />
-        ) : (
-          <ErrorBox error={nodeTypes.error} onRetry={nodeTypes.reload} />
+      <dl className="kv small">
+        {Object.entries(run.inputs).map(([key, value]) => (
+          <div key={key}>
+            <dt>{key}</dt>
+            <dd>{typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value)}</dd>
+          </div>
+        ))}
+        {triggerText(run.trigger) && (
+          <div>
+            <dt>시작</dt>
+            <dd>{triggerText(run.trigger)}</dd>
+          </div>
         )}
-        <aside className="side-panel">
-          {selectedStep && nodeTypes.data ? (
-            <StepDetail
-              step={selectedStep}
-              history={(run.history ?? []).filter((s) => s.nodeId === selectedStep.nodeId)}
-              stepRef={{ runId: run.id, stepId: selectedStep.id, workDirRemoved: run.workDirRemoved }}
-              index={nodeTypes.data.index}
-              portTypes={nodeTypes.data.response.portTypes}
-            />
-          ) : (
-            <StepTable steps={run.steps} onSelect={setSelected} />
-          )}
-        </aside>
-      </div>
+        <div>
+          <dt>흐름</dt>
+          <dd>
+            <GuardedLink href={`/flows/edit/?id=${encodeURIComponent(run.flowId)}`}>편집 화면</GuardedLink>
+            <span className="muted"> (실행은 시작 때의 사본으로 돈다)</span>
+          </dd>
+        </div>
+      </dl>
+      {run.workDirRemoved && <p className="muted small">보관 기간이 지나 작업 폴더를 지웠습니다.</p>}
 
       <LogPanel logs={state.logs} dropped={state.droppedLogs} selectedNode={selected} onClearFilter={() => setSelected(null)} />
     </main>

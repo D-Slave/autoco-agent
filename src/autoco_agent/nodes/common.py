@@ -81,6 +81,8 @@ class SpecValue(BaseModel):
 
     title: str = Field(min_length=1, max_length=200)
     markdown: str = Field(min_length=1, max_length=200_000)
+    # 사람용 요약(규칙을 통과한 것만). 예전 결과나 규칙을 어긴 결과는 None
+    report: str | None = Field(default=None, max_length=8000)
     tasks: list[TaskValue] = Field(max_length=8)
     runner: str = "claude"
 
