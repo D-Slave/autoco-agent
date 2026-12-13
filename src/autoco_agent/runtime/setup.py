@@ -259,6 +259,19 @@ async def _config_check(
     return _check("checksConfig", True, summary), hosts, raw
 
 
+def _app_config_check(app_config: bytes) -> tuple[dict[str, Any], list[str]]:
+    """레포에 파일이 없을 때 앱에 저장한 검사 설정으로 본 줄(설계 2026-12-14-app-checks-config)."""
+    try:
+        config = parse_config(app_config)
+    except ChecksConfigError as error:
+        code_invalid = StepErrorCode.CHECKS_CONFIG_INVALID.value
+        return _check("checksConfig", False, f"{code_invalid}: 앱에 저장한 설정: {error}"), []
+    hosts = sorted({host for step in config.setup for host in step.network})
+    return _check(
+        "checksConfig", True, f"앱에 저장한 설정: setup {len(config.setup)}개, checks {len(config.checks)}개"
+    ), hosts
+
+
 async def _label_check(api: Getter, repo: str, labels: list[str]) -> dict[str, Any]:
     if not labels:
         return _check("label", None, NO_LABEL_TRIGGER)
@@ -277,7 +290,12 @@ async def _label_check(api: Getter, repo: str, labels: list[str]) -> dict[str, A
 
 
 async def repo_check(
-    api: Getter, repo: str, labels: list[str], local_folder: Path | None = None, local: bool = False
+    api: Getter,
+    repo: str,
+    labels: list[str],
+    local_folder: Path | None = None,
+    local: bool = False,
+    app_config: bytes | None = None,
 ) -> dict[str, Any]:
     """레포 미리 점검. 레포가 없으면 나머지는 `passed: null`. gh가 없거나 실패하면 `GitHubApiError`를 그대로 올린다.
 
@@ -311,6 +329,12 @@ async def repo_check(
         checks.append(_check("checksConfig", None, SKIPPED))
     else:
         config, hosts, remote = await _config_check(api, repo, branch)
+        if (
+            remote is None
+            and app_config is not None
+            and config["detail"] == StepErrorCode.CHECKS_NOT_CONFIGURED.value
+        ):
+            config, hosts = _app_config_check(app_config)
         checks.append(config)
     checks.append(await _label_check(api, repo, labels))
     passed = all(

@@ -679,6 +679,16 @@ export interface Repo {
   lastCheck: RepoCheckResult | null;
   /** 이 컴퓨터의 승인 대기·진행 중 실행 수(목록 API만). */
   runs?: { waiting: number; active: number };
+  /** 앱에 저장한 검사 설정이 있는지(레포에 .autoco-agent.yml이 없어도 검사 실행이 돈다). */
+  appChecks?: boolean;
+}
+
+/** `GET /api/repos/{id}/checks-config`: 앱에 저장한 검사 설정(없으면 package.json으로 만든 초안). */
+export interface ChecksConfigResponse {
+  repo: string;
+  file: string;
+  text: string | null;
+  suggestion: string | null;
 }
 
 /** 이슈 보드의 실행 하나(이 컴퓨터에서 그 이슈로 돌린 것). */

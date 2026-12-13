@@ -1,6 +1,7 @@
 """`check.run`: 레포 설정 파일의 검사 명령을 샌드박스에서 돌린다(설계 P1 5장·6장).
 
 - 명령은 **기본 브랜치 커밋(`baseSha`)의 `.autoco-agent.yml`**에서만 읽는다. 구현이 이 파일을 바꿔도 이번 실행의 명령은 그대로다.
+  레포에 그 파일이 없으면 **앱에 저장한 검사 설정**(`runtime/app_checks`, 작업 폴더 밖)을 쓴다.
 - 단계마다 샌드박스 하나: 쓰기는 작업 폴더·단계 임시 폴더(`.git`·프롬프트 폴더는 막음), 바깥 연결은 `setup`의 `network` 호스트만.
 - `setup`이 하나라도 실패하면 거기서 멈추고, `checks`는 모두 돌려 실패를 한꺼번에 알린다.
 - 출력은 stdout·stderr를 합쳐 끝 200줄만 가려서 남긴다. 끝나면 작업 폴더를 커밋 상태로 되돌린다(무시 파일은 둔다).
@@ -31,6 +32,7 @@ from autoco_agent.nodes.checks_config import (
     plan,
 )
 from autoco_agent.nodes.common import github_failure, parse_input
+from autoco_agent.runtime import app_checks
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.github import OUTPUT_LINES, GitHub, GitHubError
 from autoco_agent.runtime.process import Oversize, ProcessStartError, child_env, run_process
@@ -143,12 +145,17 @@ async def _restore(github: GitHub, repo_dir: Path) -> None:
 
 
 async def _load_steps(
-    ctx: StepContext, github: GitHub, repo_dir: Path, base_sha: str
+    ctx: StepContext, github: GitHub, repo_dir: Path, change: ChangeValue
 ) -> list[PlannedStep] | Failed:
     try:
-        raw = await read_config_bytes(github, repo_dir, base_sha)
-        if raw is None:
-            return Failed(StepErrorCode.CHECKS_NOT_CONFIGURED)
+        raw = await read_config_bytes(github, repo_dir, change.baseSha)
+        if raw is not None:
+            ctx.log("worker", f"검사 설정: 레포의 {FILE_NAME}(기본 브랜치 커밋)")
+        else:
+            raw = app_checks.read_config(ctx.settings, change.repo)
+            if raw is None:
+                return Failed(StepErrorCode.CHECKS_NOT_CONFIGURED)
+            ctx.log("worker", "검사 설정: 앱에 저장한 설정(레포에 파일이 없음)")
         return plan(parse_config(raw))
     except ChecksConfigError as error:
         return Failed(StepErrorCode.CHECKS_CONFIG_INVALID, ctx.scrubber.head(str(error), 500))
@@ -196,7 +203,7 @@ async def execute(ctx: StepContext, params: Params, inputs: dict[str, Any]) -> N
         return Failed(StepErrorCode.INVALID_INPUT, "가져온 레포가 작업 폴더에 없습니다")
     ctx.require(Permission.READ_REPO)
     github = GitHub(ctx)
-    steps = await _load_steps(ctx, github, repo_dir, change.baseSha)
+    steps = await _load_steps(ctx, github, repo_dir, change)
     if isinstance(steps, Failed):
         return steps
     status = await current_status(ctx.settings.child_path)
@@ -240,7 +247,7 @@ DEFINITION = NodeDefinition(
         type="check.run",
         type_version=1,
         title="검사 실행",
-        description="레포 .autoco-agent.yml(기본 브랜치 커밋)의 setup·checks를 샌드박스에서 돌린다. 실패하면 되돌림으로",
+        description="레포 .autoco-agent.yml(기본 브랜치 커밋, 없으면 레포 관리의 검사 설정)의 setup·checks를 샌드박스에서 돌린다. 실패하면 되돌림으로",
         category="check",
         inputs=(Port("change", PortType.CHANGE, "변경"),),
         outputs=(

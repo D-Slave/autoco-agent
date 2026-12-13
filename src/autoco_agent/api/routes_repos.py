@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from pathlib import Path
 from typing import Annotated, Any
@@ -18,10 +20,13 @@ from autoco_agent.api.deps import services_of
 from autoco_agent.api.errors import ApiError
 from autoco_agent.api.routes_setup import check_and_record
 from autoco_agent.api.skill_views import api_error
+from autoco_agent.config import Settings
 from autoco_agent.db import repos
 from autoco_agent.db.models import RepoRow
+from autoco_agent.nodes.checks_config import FILE_NAME, MAX_BYTES, ChecksConfigError
 from autoco_agent.nodes.common import valid_repo
-from autoco_agent.runtime.github_api import GitHubApi, GitHubApiError
+from autoco_agent.runtime import app_checks
+from autoco_agent.runtime.github_api import GitHubApi, GitHubApiError, repo_path
 from autoco_agent.runtime.local_repo import LocalRepoError, inspect_folder, list_folders
 from autoco_agent.runtime.views import iso
 
@@ -40,7 +45,7 @@ def _local_error(error: LocalRepoError) -> ApiError:
     return ApiError(LOCAL_ERROR_STATUS[error.code], error.code)
 
 
-def repo_json(row: RepoRow) -> dict[str, Any]:
+def repo_json(row: RepoRow, settings: Settings) -> dict[str, Any]:
     last = json.loads(row.last_check_json) if row.last_check_json else None
     return {
         "id": row.id,
@@ -51,6 +56,8 @@ def repo_json(row: RepoRow) -> dict[str, Any]:
         "lastCheckedAt": iso(row.last_checked_at),
         "lastPassed": row.last_passed,
         "lastCheck": last,
+        # 앱에 저장한 검사 설정이 있는지(레포에 .autoco-agent.yml이 없어도 검사 실행이 돈다)
+        "appChecks": app_checks.has_config(settings, row.repo),
     }
 
 
@@ -76,7 +83,7 @@ async def get_repos(request: Request) -> dict[str, Any]:
     none = {"waiting": 0, "active": 0}
     return {
         "repos": [
-            {**repo_json(row), "runs": activity.get(row.repo.lower(), none)}
+            {**repo_json(row, services.settings), "runs": activity.get(row.repo.lower(), none)}
             for row in repos.list_repos(services.db)
         ]
     }
@@ -119,7 +126,7 @@ async def create_repo(body: RepoCreateRequest, request: Request, response: Respo
         raise ApiError(409, "REPO_LIMIT") from None
     if not created:
         response.status_code = 200
-    return {**repo_json(row), "created": created}
+    return {**repo_json(row, services.settings), "created": created}
 
 
 @router.delete("/api/repos/{repo_id}", status_code=204)
@@ -137,7 +144,7 @@ async def check_repo(repo_id: str, request: Request) -> dict[str, Any]:
         raise ApiError(404, "REPO_NOT_FOUND")
     result = await check_and_record(services, row.id, row.repo)
     saved = repos.get_repo(services.db, repo_id)
-    return {"result": result, "repo": repo_json(saved) if saved else None}
+    return {"result": result, "repo": repo_json(saved, services.settings) if saved else None}
 
 
 @router.get("/api/repos/{repo_id}/issues")
@@ -157,7 +164,7 @@ async def repo_issue_board(
         raise api_error(error) from None
     issues = repo_issues.github_issues(raw)
     return {
-        "repo": repo_json(row),
+        "repo": repo_json(row, services.settings),
         "state": state,
         "issues": repo_issues.board(issues, repo_issues.runs_by_issue(services.db, row.repo)),
         "truncated": isinstance(raw, list) and len(raw) >= repo_issues.PER_PAGE,
@@ -184,9 +191,85 @@ async def repo_issue_detail(repo_id: str, number: int, request: Request) -> dict
         raise ApiError(404, "ISSUE_NOT_FOUND")
     runs = repo_issues.runs_by_issue(services.db, row.repo, only=number, per_issue=repo_issues.RUNS_IN_DETAIL)
     return {
-        "repo": repo_json(row),
+        "repo": repo_json(row, services.settings),
         "issue": {**issue, "body": repo_issues.issue_body(raw), "runs": runs.get(number, [])},
     }
+
+
+class ChecksConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    text: str = Field(min_length=1, max_length=MAX_BYTES)
+
+
+def _repo_or_404(request: Request, repo_id: str) -> RepoRow:
+    row = repos.get_repo(services_of(request).db, repo_id)
+    if row is None:
+        raise ApiError(404, "REPO_NOT_FOUND")
+    return row
+
+
+def _content_bytes(body: Any) -> bytes | None:
+    if not isinstance(body, dict) or body.get("type") != "file" or body.get("encoding") != "base64":
+        return None
+    try:
+        return base64.b64decode(str(body.get("content", "")), validate=False)
+    except binascii.Error:
+        return None
+
+
+async def _suggestion(settings: Settings, repo: str) -> str | None:
+    """기본 브랜치의 package.json 스크립트로 만든 초안. 읽지 못하면 None(화면은 빈 틀을 보인다)."""
+    api = GitHubApi(settings)
+    try:
+        listing = await api.get(repo_path(repo, "contents"))
+        files = (
+            {item["name"] for item in listing if isinstance(item, dict) and isinstance(item.get("name"), str)}
+            if isinstance(listing, list)
+            else set()
+        )
+        if "package.json" not in files:
+            return None
+        package = _content_bytes(await api.get(repo_path(repo, "contents", "package.json")))
+    except GitHubApiError:
+        return None
+    return app_checks.suggest(package, files)
+
+
+@router.get("/api/repos/{repo_id}/checks-config")
+async def get_checks_config(repo_id: str, request: Request) -> dict[str, Any]:
+    """앱에 저장한 검사 설정(없으면 레포 package.json으로 만든 초안)."""
+    services = services_of(request)
+    row = _repo_or_404(request, repo_id)
+    try:
+        raw = app_checks.read_config(services.settings, row.repo)
+    except ChecksConfigError:
+        raw = None
+    text = raw.decode("utf-8", errors="replace") if raw is not None else None
+    return {
+        "repo": row.repo,
+        "file": FILE_NAME,
+        "text": text,
+        "suggestion": None if text is not None else await _suggestion(services.settings, row.repo),
+    }
+
+
+@router.put("/api/repos/{repo_id}/checks-config")
+async def put_checks_config(repo_id: str, body: ChecksConfigRequest, request: Request) -> dict[str, Any]:
+    services = services_of(request)
+    row = _repo_or_404(request, repo_id)
+    try:
+        config = app_checks.write_config(services.settings, row.repo, body.text)
+    except ChecksConfigError as error:
+        raise ApiError(400, "CHECKS_CONFIG_INVALID", detail=str(error)[:500]) from None
+    return {"repo": row.repo, "text": body.text, "summary": app_checks.summary(config)}
+
+
+@router.delete("/api/repos/{repo_id}/checks-config", status_code=204)
+async def delete_checks_config(repo_id: str, request: Request) -> Response:
+    row = _repo_or_404(request, repo_id)
+    app_checks.delete_config(services_of(request).settings, row.repo)
+    return Response(status_code=204)
 
 
 @router.get("/api/fs/folders")

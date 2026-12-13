@@ -5,8 +5,10 @@ import { Suspense } from "react";
 import { ReposView } from "@/components/ReposView";
 
 function Manage() {
-  const add = useSearchParams().get("add") === "1";
-  return <ReposView key={add ? "add" : "list"} startAdding={add} />;
+  const params = useSearchParams();
+  const add = params.get("add") === "1";
+  const checks = params.get("checks");
+  return <ReposView key={add ? "add" : `list:${checks ?? ""}`} startAdding={add} startChecks={checks} />;
 }
 
 export default function ReposManagePage() {
