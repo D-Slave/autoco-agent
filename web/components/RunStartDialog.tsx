@@ -16,6 +16,7 @@ export function RunStartDialog({
   flowName,
   graph,
   index,
+  initialValues,
   onClose,
   onStarted,
 }: {
@@ -23,13 +24,19 @@ export function RunStartDialog({
   flowName: string;
   graph: Graph;
   index: NodeTypeIndex;
+  /** 미리 채울 입력(예: 이슈 보드의 레포·이슈 번호). 입력 칸에 있는 이름만 쓴다. */
+  initialValues?: FormValues;
   onClose: () => void;
   onStarted: (run: RunDetail) => void;
 }) {
   const api = useApi();
   const trigger = graph.nodes.map((n) => specOf(index, n)).find((spec) => spec?.trigger === true);
   const parsed = trigger ? parseFormSchema(trigger.runInputsSchema) : null;
-  const [values, setValues] = useState<FormValues>(() => (parsed ? defaultsOf(parsed.schema) : {}));
+  const [values, setValues] = useState<FormValues>(() => {
+    if (!parsed) return {};
+    const preset = Object.entries(initialValues ?? {}).filter(([name]) => name in parsed.schema.properties);
+    return { ...defaultsOf(parsed.schema), ...Object.fromEntries(preset) };
+  });
   const [touched, setTouched] = useState(false);
   const [serverFields, setServerFields] = useState<string[]>([]);
   const [issues, setIssues] = useState<Issue[]>([]);

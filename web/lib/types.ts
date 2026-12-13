@@ -679,6 +679,37 @@ export interface Repo {
   lastCheck: RepoCheckResult | null;
 }
 
+/** 이슈 보드의 실행 하나(이 컴퓨터에서 그 이슈로 돌린 것). */
+export interface IssueRun {
+  id: string;
+  flowId: string;
+  flowName: string;
+  status: RunStatus;
+  createdAt: string | null;
+  finishedAt: string | null;
+  pr: { url: string; number: number | null } | null;
+}
+
+/** GitHub 이슈 하나(본문 없음) + 최근 실행(최근 순). */
+export interface BoardIssue {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  url: string | null;
+  labels: string[];
+  author: string;
+  comments: number;
+  updatedAt: string | null;
+  runs: IssueRun[];
+}
+
+export interface IssueBoard {
+  repo: Repo;
+  state: "open" | "closed" | "all";
+  issues: BoardIssue[];
+  truncated: boolean;
+}
+
 export interface FolderEntry {
   name: string;
   path: string;

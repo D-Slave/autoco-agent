@@ -1443,3 +1443,58 @@ textarea {
   max-height: 32rem;
   overflow: auto;
 }
+.board-toolbar {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+.board-filters {
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.15rem 0.65rem;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.chip-on {
+  background: var(--info-bg);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.label-chip {
+  display: inline-block;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.4rem;
+  margin-right: 0.3rem;
+  font-size: 0.85em;
+}
+.issue-table td {
+  vertical-align: top;
+}
+.issue-title {
+  overflow-wrap: anywhere;
+}
+.issue-history td {
+  background: var(--neutral-bg);
+}
+.flow-pick {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.flow-pick-item {
+  width: 100%;
+  text-align: left;
+}
+.repo-link {
+  color: inherit;
+}

@@ -262,3 +262,13 @@ def steps_of_runs(db: Engine, run_ids: list[str]) -> dict[str, list[StepRow]]:
         for step in session.exec(statement):
             grouped[step.run_id].append(step)
     return grouped
+
+
+def runs_for_repo(db: Engine, repo: str, limit: int) -> list[RunRow]:
+    """실행 입력의 레포가 그 레포인 실행(대소문자 무시, 만든 시각 최근 순)."""
+    target = func.lower(func.json_extract(RunRow.inputs_json, "$.repo"))
+    statement = (
+        select(RunRow).where(target == repo.lower()).order_by(col(RunRow.created_at).desc()).limit(limit)
+    )
+    with Session(db) as session:
+        return list(session.exec(statement))

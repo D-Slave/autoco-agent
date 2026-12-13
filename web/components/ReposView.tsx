@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ErrorBox, Notice } from "@/components/common";
 import { useRepos } from "@/components/RepoInput";
@@ -65,7 +66,7 @@ export function ReposView() {
         </button>
       </div>
       <p className="muted small">
-        흐름을 돌릴 GitHub 레포입니다. 실행 창·설계·트리거의 레포 칸에서 고릅니다. 로컬 폴더는 origin·브랜치·아직 push하지 않은 검사 설정을 읽기만 하고,
+        흐름을 돌릴 GitHub 레포입니다. 레포를 누르면 그 레포의 이슈와 이슈별 진행 상태를 보고 바로 실행합니다. 실행 창·설계·트리거의 레포 칸에서 고릅니다. 로컬 폴더는 origin·브랜치·아직 push하지 않은 검사 설정을 읽기만 하고,
         실행은 언제나 GitHub에서 새로 가져온 작업 폴더에서 합니다.
       </p>
       {notice && <Notice tone="ok">{notice}</Notice>}
@@ -89,7 +90,9 @@ export function ReposView() {
               return (
                 <tr key={repo.id} data-repo={repo.repo}>
                   <td>
-                    <strong>{repo.repo}</strong>
+                    <Link href={`/repos/detail/?id=${encodeURIComponent(repo.id)}`} className="repo-link">
+                      <strong>{repo.repo}</strong>
+                    </Link>
                     {repo.title !== repo.repo && <div className="muted small">{repo.title}</div>}
                   </td>
                   <td className="small">{repo.localPath ? <code>{repo.localPath}</code> : <span className="muted">없음</span>}</td>
@@ -98,6 +101,9 @@ export function ReposView() {
                     {repo.lastCheckedAt && <div className="muted small">{formatTime(repo.lastCheckedAt)}</div>}
                   </td>
                   <td className="row end">
+                    <Link href={`/repos/detail/?id=${encodeURIComponent(repo.id)}`} className="btn btn-small btn-primary">
+                      이슈
+                    </Link>
                     <button type="button" className="btn btn-small" onClick={() => void check(repo)} disabled={busy !== null}>
                       {busy === repo.id ? "점검 중…" : "점검"}
                     </button>
