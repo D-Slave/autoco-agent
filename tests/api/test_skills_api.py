@@ -492,6 +492,45 @@ def test_marketplace_register_list_install(api: TestClient, world: World) -> Non
     assert api.get(f"/api/skill-sources/{source['id']}/skills").json()["error"]["code"] == "SOURCE_NOT_FOUND"
 
 
+def test_marketplace_plugins_with_skill_paths_list_only_their_skills(api: TestClient, world: World) -> None:
+    """공식 `anthropics/skills` 모양: 플러그인이 모두 `./`이고 `skills`에 제 스킬만 적는다. 스킬이 겹쳐 나오지 않는다."""
+    market = {
+        "name": "anthropic-agent-skills",
+        "plugins": [
+            {
+                "name": "document-skills",
+                "source": "./",
+                "strict": False,
+                "skills": ["./skills/xlsx", "./skills/pdf"],
+            },
+            {"name": "example-skills", "source": "./", "strict": False, "skills": ["./skills/skill-creator"]},
+        ],
+    }
+    gh.repo_info(world.bin, "octo/market")
+    gh.head(world.bin, "octo/market", "main", SHA1)
+    gh.file_json(world.bin, "octo/market", ".claude-plugin/marketplace.json", json.dumps(market))
+    gh.tree(
+        world.bin,
+        "octo/market",
+        SHA1,
+        [
+            "skills/xlsx/SKILL.md",
+            "skills/pdf/SKILL.md",
+            "skills/skill-creator/SKILL.md",
+            "skills/docx/SKILL.md",
+        ],
+    )
+    created = api.post("/api/skill-sources", json={"repo": "octo/market"})
+    assert created.status_code == 201, created.text
+    assert (created.json()["pluginCount"], created.json()["skillCount"]) == (2, 3)
+    listed = api.get(f"/api/skill-sources/{created.json()['id']}/skills").json()
+    assert sorted((s["plugin"], s["name"]) for s in listed["skills"]) == [
+        ("document-skills", "pdf"),
+        ("document-skills", "xlsx"),
+        ("example-skills", "skill-creator"),
+    ]
+
+
 def test_collection_repo_and_invalid_marketplace(api: TestClient, world: World) -> None:
     gh.repo_info(world.bin, "octo/pack")
     gh.head(world.bin, "octo/pack", "main", SHA1)

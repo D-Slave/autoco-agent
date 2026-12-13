@@ -10,6 +10,7 @@ import { formatTime, safeHttpsUrl } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
 import { pickedFrom, planUpload, readUpload, REPO_PATTERN, shortSha, skillErrorText, type UploadPlan } from "@/lib/skills";
 import type {
+  SkillStage,
   GithubSearchResponse,
   LocalSkillsResponse,
   MarketplaceSource,
@@ -19,6 +20,11 @@ import type {
 } from "@/lib/types";
 
 export type AddTab = "upload" | "local" | "github" | "marketplace";
+
+const DEFAULT_STAGES: SkillStage[] = ["design"];
+
+/** 공식 스킬 저장소(Anthropic). 자동으로 등록하지 않고, 마켓플레이스 탭에서 단추 하나로 등록한다 */
+export const OFFICIAL_SKILLS_REPO = "anthropics/skills";
 
 const TABS: { key: AddTab; label: string }[] = [
   { key: "upload", label: "파일 올리기" },
@@ -32,10 +38,13 @@ export function SkillAddDialog({
   onClose,
   onSaved,
   initialTab = "upload",
+  stages = DEFAULT_STAGES,
 }: {
   onClose: () => void;
   onSaved: (result: SaveResult) => void;
   initialTab?: AddTab;
+  /** 설치할 때 정할 단계. 흐름 편집의 스킬 노드에서 열면 이은 AI 작업 노드의 단계 */
+  stages?: SkillStage[];
 }) {
   const [tab, setTab] = useState<AddTab>(initialTab);
   return (
@@ -74,10 +83,10 @@ export function SkillAddDialog({
           ))}
         </div>
         <div role="tabpanel" id={`skill-panel-${tab}`} aria-labelledby={`skill-tab-${tab}`} className="tab-panel">
-          {tab === "upload" && <UploadTab onSaved={onSaved} />}
-          {tab === "local" && <LocalTab onSaved={onSaved} />}
-          {tab === "github" && <GithubTab onSaved={onSaved} />}
-          {tab === "marketplace" && <MarketplaceTab onSaved={onSaved} />}
+          {tab === "upload" && <UploadTab onSaved={onSaved} stages={stages} />}
+          {tab === "local" && <LocalTab onSaved={onSaved} stages={stages} />}
+          {tab === "github" && <GithubTab onSaved={onSaved} stages={stages} />}
+          {tab === "marketplace" && <MarketplaceTab onSaved={onSaved} stages={stages} />}
         </div>
       </div>
     </div>
@@ -86,7 +95,7 @@ export function SkillAddDialog({
 
 // ── 1. 파일 올리기
 
-function UploadTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
+function UploadTab({ onSaved, stages }: { onSaved: (result: SaveResult) => void; stages: SkillStage[] }) {
   const api = useApi();
   const [plan, setPlan] = useState<UploadPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +113,7 @@ function UploadTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
     setError(null);
     try {
       const files = await readUpload(plan.files);
-      const result = await api.post<SaveResult>("/api/skills/upload", { files, stages: ["design"] });
+      const result = await api.post<SaveResult>("/api/skills/upload", { files, stages });
       onSaved({ ...result, skipped: [...plan.skipped, ...result.skipped] });
     } catch (err) {
       setError(skillErrorText(err));
@@ -164,7 +173,7 @@ function UploadTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
 
 // ── 2. 내 Claude 스킬
 
-function LocalTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
+function LocalTab({ onSaved, stages }: { onSaved: (result: SaveResult) => void; stages: SkillStage[] }) {
   const api = useApi();
   const local = useLoad("local-skills", () => api.get<LocalSkillsResponse>("/api/skills/local"));
   const [busy, setBusy] = useState<string | null>(null);
@@ -174,7 +183,7 @@ function LocalTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
     setBusy(name);
     setError(null);
     try {
-      onSaved(await api.post<SaveResult>("/api/skills/local/import", { name, stages: ["design"] }));
+      onSaved(await api.post<SaveResult>("/api/skills/local/import", { name, stages }));
     } catch (err) {
       setError(skillErrorText(err));
       setBusy(null);
@@ -221,7 +230,17 @@ interface PreviewTarget {
   plugin?: string | null;
 }
 
-function PreviewInstall({ target, onBack, onSaved }: { target: PreviewTarget; onBack: () => void; onSaved: (result: SaveResult) => void }) {
+function PreviewInstall({
+  target,
+  onBack,
+  onSaved,
+  stages,
+}: {
+  target: PreviewTarget;
+  onBack: () => void;
+  onSaved: (result: SaveResult) => void;
+  stages: SkillStage[];
+}) {
   const api = useApi();
   const query = new URLSearchParams({ repo: target.repo, path: target.path });
   if (target.ref) query.set("ref", target.ref);
@@ -241,7 +260,7 @@ function PreviewInstall({ target, onBack, onSaved }: { target: PreviewTarget; on
         path: p.path,
         commitSha: p.commitSha,
         contentHash: p.contentHash,
-        stages: ["design"],
+        stages,
         sourceId: target.sourceId ?? null,
         plugin: target.plugin ?? null,
       });
@@ -295,7 +314,7 @@ function PreviewInstall({ target, onBack, onSaved }: { target: PreviewTarget; on
 
 // ── 3. GitHub 검색
 
-function GithubTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
+function GithubTab({ onSaved, stages }: { onSaved: (result: SaveResult) => void; stages: SkillStage[] }) {
   const api = useApi();
   const [q, setQ] = useState("");
   const [result, setResult] = useState<{ q: string; data: GithubSearchResponse } | null>(null);
@@ -323,7 +342,7 @@ function GithubTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
     if (query) void search(query, 1);
   };
 
-  if (target) return <PreviewInstall target={target} onBack={() => setTarget(null)} onSaved={onSaved} />;
+  if (target) return <PreviewInstall target={target} onBack={() => setTarget(null)} onSaved={onSaved} stages={stages} />;
 
   return (
     <div data-testid="github-tab">
@@ -411,7 +430,7 @@ const PLUGIN_REASONS: Record<string, string> = {
   UNREACHABLE: "레포를 읽지 못함",
 };
 
-function MarketplaceTab({ onSaved }: { onSaved: (result: SaveResult) => void }) {
+function MarketplaceTab({ onSaved, stages }: { onSaved: (result: SaveResult) => void; stages: SkillStage[] }) {
   const api = useApi();
   const sources = useLoad("skill-sources", () => api.get<{ sources: MarketplaceSource[] }>("/api/skill-sources"));
   const [repo, setRepo] = useState("");
@@ -421,7 +440,9 @@ function MarketplaceTab({ onSaved }: { onSaved: (result: SaveResult) => void }) 
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
-    const value = repo.trim();
+    await register(repo.trim());
+  };
+  const register = async (value: string) => {
     if (!REPO_PATTERN.test(value)) {
       setError("owner/repo 모양으로 넣으세요");
       return;
@@ -450,11 +471,13 @@ function MarketplaceTab({ onSaved }: { onSaved: (result: SaveResult) => void }) 
           sources.reload();
         }}
         onSaved={onSaved}
+        stages={stages}
       />
     );
   }
 
   const list = sources.data?.sources ?? [];
+  const hasOfficial = list.some((s) => s.repo.toLowerCase() === OFFICIAL_SKILLS_REPO);
   return (
     <div data-testid="marketplace-tab">
       <form className="row" onSubmit={add}>
@@ -476,9 +499,20 @@ function MarketplaceTab({ onSaved }: { onSaved: (result: SaveResult) => void }) 
       </form>
       {error && <Notice tone="bad">{error}</Notice>}
       {sources.error ? <Notice tone="bad">{skillErrorText(sources.error)}</Notice> : null}
+      {sources.data && !hasOfficial && (
+        <div className="card official-source row" data-testid="official-source">
+          <div className="grow">
+            <strong>공식 스킬 저장소</strong> <code className="small">{OFFICIAL_SKILLS_REPO}</code>
+            <div className="muted small">Anthropic이 공개한 예시 스킬 모음(문서 다루기·스킬 만들기 등). 등록하면 목록을 읽어 옵니다.</div>
+          </div>
+          <button type="button" className="btn btn-primary btn-small" disabled={busy} onClick={() => void register(OFFICIAL_SKILLS_REPO)}>
+            {busy ? "읽는 중…" : "등록하고 열기"}
+          </button>
+        </div>
+      )}
       {sources.data && list.length === 0 && (
         <div className="empty small" data-testid="marketplace-empty">
-          <p>등록한 마켓플레이스가 없습니다. 기본으로 등록된 곳은 없습니다.</p>
+          <p>등록한 마켓플레이스가 없습니다.</p>
           <p className="muted">
             Claude 플러그인 마켓플레이스 형식(<code>.claude-plugin/marketplace.json</code>)의 GitHub 레포, 또는 <code>skills/*/SKILL.md</code> 배치의
             스킬 모음 레포를 <code>owner/repo</code> 모양으로 넣으세요.
@@ -511,11 +545,13 @@ function SourceSkills({
   onBack,
   onRemoved,
   onSaved,
+  stages,
 }: {
   id: string;
   onBack: () => void;
   onRemoved: () => void;
   onSaved: (result: SaveResult) => void;
+  stages: SkillStage[];
 }) {
   const api = useApi();
   const path = `/api/skill-sources/${encodeURIComponent(id)}/skills`;
@@ -523,6 +559,7 @@ function SourceSkills({
   const [target, setTarget] = useState<PreviewTarget | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   const refresh = async () => {
     setBusy(true);
@@ -547,7 +584,7 @@ function SourceSkills({
     }
   };
 
-  if (target) return <PreviewInstall target={target} onBack={() => setTarget(null)} onSaved={onSaved} />;
+  if (target) return <PreviewInstall target={target} onBack={() => setTarget(null)} onSaved={onSaved} stages={stages} />;
 
   const source = data.data?.source;
   const url = safeHttpsUrl(source?.url);
@@ -601,12 +638,27 @@ function SourceSkills({
               </ul>
             </>
           )}
-          <h4>스킬</h4>
+          <div className="row">
+            <h4 className="grow">스킬</h4>
+            {data.data.skills.length > 0 && (
+              <input
+                type="search"
+                className="skill-search"
+                aria-label="스킬 찾기"
+                placeholder="이름·플러그인으로 찾기"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                data-testid="source-skill-search"
+              />
+            )}
+          </div>
           {data.data.skills.length === 0 ? (
             <p className="muted">설치할 수 있는 스킬이 없습니다.</p>
+          ) : filterSourceSkills(data.data.skills, query).length === 0 ? (
+            <p className="muted">찾는 스킬이 없습니다.</p>
           ) : (
             <ul className="pick-list">
-              {data.data.skills.map((s) => (
+              {filterSourceSkills(data.data.skills, query).map((s) => (
                 <li key={`${s.repo}/${s.path}`} className="skill-row" data-market-skill={s.name}>
                   <div className="grow">
                     <strong>{s.name}</strong> <span className="muted small">{s.plugin}</span>
@@ -633,4 +685,14 @@ function SourceSkills({
       </p>
     </div>
   );
+}
+
+/** 마켓플레이스 스킬 거르기: 이름·플러그인 이름에 낱말이 모두 들어 있는 것(대소문자 무시). */
+export function filterSourceSkills<T extends { name: string; plugin: string | null }>(skills: T[], query: string): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return skills;
+  return skills.filter((s) => {
+    const text = `${s.name} ${s.plugin ?? ""}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
 }

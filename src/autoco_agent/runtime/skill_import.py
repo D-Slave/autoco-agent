@@ -371,7 +371,7 @@ async def _plugin_json(
                 "repo": plugin.repo,
                 "commitSha": None,
             }
-    paths = plugin_skill_paths(await _tree(api, trees, repo, sha), plugin.dir)
+    paths = plugin_skill_paths(await _tree(api, trees, repo, sha), plugin.dir, plugin.skill_dirs)
     return {
         **base,
         "supported": True,

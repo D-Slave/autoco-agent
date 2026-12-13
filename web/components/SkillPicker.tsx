@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox } from "@/components/common";
 import { useApi } from "@/components/SessionProvider";
+import { SkillAddDialog } from "@/components/SkillAddDialog";
 import { formatBytes } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
 import {
@@ -49,6 +51,7 @@ export function SingleSkillField({
   stages: SkillStage[];
 }) {
   const skills = useSkills(null);
+  const [adding, setAdding] = useState(false);
   const list = (skills.data?.skills ?? []).filter((s) => !s.builtin);
   const chosenId = value[0] ?? "";
   const chosen = list.find((s) => s.id === chosenId);
@@ -60,21 +63,39 @@ export function SingleSkillField({
       <ErrorBox error={skills.error} onRetry={skills.reload} />
       {skills.data ? (
         <>
-          <select id={id} value={chosenId} onChange={(e) => onChange(e.target.value ? [e.target.value] : [])}>
-            <option value="">스킬을 고르세요</option>
-            {chosenId && !chosen && <option value={chosenId}>없는 스킬({chosenId.slice(0, 8)})</option>}
-            {list.map((skill) => (
-              <option key={skill.id} value={skill.id}>
-                {skill.name} · {skill.stages.map((s) => STAGE_LABELS[s]).join("·")}
-                {skill.enabled ? "" : " (꺼짐)"}
-              </option>
-            ))}
-          </select>
+          <div className="row">
+            <select id={id} className="grow" value={chosenId} onChange={(e) => onChange(e.target.value ? [e.target.value] : [])}>
+              <option value="">스킬을 고르세요</option>
+              {chosenId && !chosen && <option value={chosenId}>없는 스킬({chosenId.slice(0, 8)})</option>}
+              {list.map((skill) => (
+                <option key={skill.id} value={skill.id}>
+                  {skill.name} · {skill.stages.map((s) => STAGE_LABELS[s]).join("·")}
+                  {skill.enabled ? "" : " (꺼짐)"}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="btn btn-small" onClick={() => setAdding(true)} data-testid={`${idPrefix}-add`}>
+              스킬 추가
+            </button>
+          </div>
           {chosen && <p className="muted small">{sourceText(chosen)}</p>}
           {list.length === 0 && (
             <p className="muted small">
-              내 스킬이 없습니다. <GuardedLink href="/skills/">스킬</GuardedLink>에서 올리거나 들여오세요.
+              내 스킬이 없습니다. <strong>스킬 추가</strong>로 공식 스킬 저장소·GitHub·내 Claude 스킬에서 들여오거나,{" "}
+              <GuardedLink href="/design/skills/">스킬</GuardedLink> 화면에서 관리하세요.
             </p>
+          )}
+          {adding && (
+            <SkillAddDialog
+              initialTab="marketplace"
+              stages={stages.length > 0 ? stages : ["design"]}
+              onClose={() => setAdding(false)}
+              onSaved={(result) => {
+                setAdding(false);
+                skills.reload();
+                onChange([result.skill.id]);
+              }}
+            />
           )}
           {chosenId && stages.length > 0 && (
             <ul className="skill-stage-checks small" data-testid={`${idPrefix}-stages`}>
