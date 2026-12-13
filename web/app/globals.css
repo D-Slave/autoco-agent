@@ -1498,3 +1498,170 @@ textarea {
 .repo-link {
   color: inherit;
 }
+.repo-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.repo-side-wrap {
+  position: sticky;
+  top: 4rem;
+}
+.repo-side {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 0.6rem;
+}
+.repo-side-title {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0.1rem 0.4rem 0.4rem;
+}
+.repo-side ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.1rem;
+}
+.repo-side-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+.repo-side-link:hover {
+  background: var(--neutral-bg);
+}
+.repo-side-link.active {
+  background: var(--info-bg);
+  color: var(--primary);
+}
+.repo-side-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.repo-side-badges {
+  display: flex;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+.repo-side-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+.repo-main {
+  min-width: 0;
+}
+.repo-main > main,
+.repo-main > p {
+  margin-top: 0;
+}
+@media (max-width: 900px) {
+  .repo-layout {
+    grid-template-columns: 1fr;
+  }
+  .repo-side-wrap {
+    position: static;
+  }
+}
+.issue-link {
+  color: var(--text);
+  text-decoration: none;
+}
+.issue-link:hover .issue-title {
+  text-decoration: underline;
+}
+.breadcrumb {
+  margin: 0 0 0.4rem;
+}
+.issue-heading {
+  margin-bottom: 0.25rem;
+}
+.issue-body {
+  margin: 0.5rem 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+}
+.issue-body > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.issue-body > .markdown {
+  margin-top: 0.5rem;
+  max-height: 24rem;
+  overflow: auto;
+}
+.stage-line {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+.stage {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.15rem 0.65rem;
+  font-size: 0.88em;
+  background: var(--surface);
+}
+.stage-arrow {
+  color: var(--muted);
+}
+.stage.tone-ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.stage.tone-warn {
+  border-color: var(--warn);
+  color: var(--warn);
+  font-weight: 600;
+}
+.stage.tone-info {
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.stage.tone-bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.stage.tone-muted,
+.stage.tone-neutral {
+  color: var(--muted);
+}
+.run-embedded {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.run-embedded h2 {
+  font-size: 1.15rem;
+  margin: 0;
+}
+.issue-runs {
+  margin-top: 1.25rem;
+}
+.issue-runs h2 {
+  font-size: 1rem;
+}
+.issue-runs li.selected {
+  background: var(--info-bg);
+  border-radius: 6px;
+}

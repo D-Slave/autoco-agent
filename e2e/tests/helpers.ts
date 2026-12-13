@@ -28,10 +28,11 @@ export function forgetFakeOpenPr(): void {
   rmSync(join(state().fakeBin, "pr-open"), { force: true });
 }
 
-/** 터미널에 찍힌 열쇠 주소를 연다 → 세션이 생기고 주소에서 #key가 사라진다. */
+/** 터미널에 찍힌 열쇠 주소를 연다 → 세션이 생기고 주소에서 #key가 사라진다. 그다음 흐름 목록으로 간다(첫 화면은 레포). */
 export async function openWithKey(page: Page): Promise<void> {
   await page.goto(state().keyUrl);
   await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("");
+  await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "흐름" }).click();
   await expect(page.getByTestId("flow-table")).toBeVisible();
 }
 

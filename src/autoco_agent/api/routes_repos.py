@@ -1,7 +1,7 @@
 """레포 등록(설계 P4 4장, API 계약 `docs/specs/2026-12-12-p4-api.md` 3장).
 
 `GET/POST /api/repos`, `DELETE /api/repos/{id}`, `POST /api/repos/{id}/check`, `POST /api/repos/inspect`,
-`GET /api/fs/folders`, `GET /api/repos/{id}/issues`(이슈 보드). 로컬 폴더는 읽기만 하고(git을 돌리지 않음) 홈 폴더 아래만 받는다.
+`GET /api/fs/folders`, `GET /api/repos/{id}/issues`(이슈 보드), `GET /api/repos/{id}/issues/{number}`(이슈 상세). 로컬 폴더는 읽기만 하고(git을 돌리지 않음) 홈 폴더 아래만 받는다.
 """
 
 from __future__ import annotations
@@ -70,8 +70,16 @@ class RepoCreateRequest(BaseModel):
 
 @router.get("/api/repos")
 async def get_repos(request: Request) -> dict[str, Any]:
+    """등록한 레포와 레포마다 이 컴퓨터의 승인 대기·진행 중 실행 수."""
     services = services_of(request)
-    return {"repos": [repo_json(row) for row in repos.list_repos(services.db)]}
+    activity = repo_issues.repo_activity(services.db)
+    none = {"waiting": 0, "active": 0}
+    return {
+        "repos": [
+            {**repo_json(row), "runs": activity.get(row.repo.lower(), none)}
+            for row in repos.list_repos(services.db)
+        ]
+    }
 
 
 @router.post("/api/repos/inspect")
@@ -153,6 +161,31 @@ async def repo_issue_board(
         "state": state,
         "issues": repo_issues.board(issues, repo_issues.runs_by_issue(services.db, row.repo)),
         "truncated": isinstance(raw, list) and len(raw) >= repo_issues.PER_PAGE,
+    }
+
+
+@router.get("/api/repos/{repo_id}/issues/{number}")
+async def repo_issue_detail(repo_id: str, number: int, request: Request) -> dict[str, Any]:
+    """이슈 하나(본문 포함)와 그 이슈의 실행(최근 순 50개, 단계 상태 포함)."""
+    services = services_of(request)
+    row = repos.get_repo(services.db, repo_id)
+    if row is None:
+        raise ApiError(404, "REPO_NOT_FOUND")
+    if number <= 0:
+        raise ApiError(404, "ISSUE_NOT_FOUND")
+    try:
+        raw = await GitHubApi(services.settings).get(repo_issues.issue_path(row.repo, number))
+    except GitHubApiError as error:
+        if error.kind == "not_found":
+            raise ApiError(404, "ISSUE_NOT_FOUND") from None
+        raise api_error(error) from None
+    issue = repo_issues.github_issue(raw)
+    if issue is None:
+        raise ApiError(404, "ISSUE_NOT_FOUND")
+    runs = repo_issues.runs_by_issue(services.db, row.repo, only=number, per_issue=repo_issues.RUNS_IN_DETAIL)
+    return {
+        "repo": repo_json(row),
+        "issue": {**issue, "body": repo_issues.issue_body(raw), "runs": runs.get(number, [])},
     }
 
 

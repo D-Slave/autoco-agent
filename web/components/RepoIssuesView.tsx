@@ -5,8 +5,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
+import { issueHref, rememberRepo } from "@/components/RepoLayout";
 import { RunStartDialog } from "@/components/RunStartDialog";
 import { ExternalLink } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
@@ -59,8 +60,13 @@ export function latestPr(issue: BoardIssue): IssueRun["pr"] {
   return issue.runs.find((run) => run.pr !== null)?.pr ?? null;
 }
 
-function runHref(run: IssueRun): string {
-  return `/runs/detail/?id=${encodeURIComponent(run.id)}`;
+/** 진행 단계 배지(이슈 목록·이슈 상세가 같이 쓴다). */
+export function PhaseBadge({ phase }: { phase: Phase }) {
+  return (
+    <span className={`badge ${PHASE_TONES[phase]}`} data-testid="issue-phase" data-phase={phase}>
+      {PHASE_LABELS[phase]}
+    </span>
+  );
 }
 
 export function RepoIssuesView({ repoId }: { repoId: string }) {
@@ -81,6 +87,7 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
   }, [issues]);
   const shown = filter === "all" ? issues : issues.filter((issue) => phaseOf(issue) === filter);
   useInterval(board.reload, counts.active > 0 ? POLL_MS : null);
+  useEffect(() => rememberRepo(repoId), [repoId]);
 
   const toggle = (number: number) =>
     setOpen((current) => {
@@ -93,9 +100,6 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
   const repo = board.data?.repo;
   return (
     <main>
-      <p className="small">
-        <Link href="/repos/">← 레포 목록</Link>
-      </p>
       <div className="page-head">
         <h1 data-testid="board-repo">{repo?.repo ?? "레포"}</h1>
         {repo && <ExternalLink url={`https://github.com/${repo.repo}/issues`} label="GitHub에서 보기" />}
@@ -164,7 +168,9 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
                   <tr data-issue={issue.number} data-phase={phase}>
                     <td>
                       <div>
-                        <ExternalLink url={issue.url} label={`#${issue.number}`} /> <span className="issue-title">{issue.title}</span>
+                        <Link href={issueHref(repoId, issue.number)} className="issue-link" data-testid="issue-open">
+                          <span className="muted">#{issue.number}</span> <span className="issue-title">{issue.title}</span>
+                        </Link>
                         {issue.state === "closed" && <span className="badge tone-muted">닫힘</span>}
                       </div>
                       <div className="muted small">
@@ -178,9 +184,7 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
                       </div>
                     </td>
                     <td>
-                      <span className={`badge ${PHASE_TONES[phase]}`} data-testid="issue-phase">
-                        {PHASE_LABELS[phase]}
-                      </span>
+                      <PhaseBadge phase={phase} />
                       {pr && (
                         <div className="small">
                           <ExternalLink url={pr.url} label={pr.number ? `PR #${pr.number}` : "PR"} />
@@ -190,7 +194,7 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
                     <td className="small">
                       {latest ? (
                         <>
-                          <Link href={runHref(latest)}>{latest.flowName}</Link>
+                          <Link href={issueHref(repoId, issue.number, latest.id)}>{latest.flowName}</Link>
                           <div className="muted">{formatTime(latest.createdAt)}</div>
                           {issue.runs.length > 1 || expanded ? (
                             <button type="button" className="link-button small" onClick={() => toggle(issue.number)} aria-expanded={expanded}>
@@ -204,12 +208,12 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
                     </td>
                     <td className="row end">
                       {phase === "waiting" && latest && (
-                        <Link href={runHref(latest)} className="btn btn-small btn-primary" data-testid="issue-approve">
+                        <Link href={issueHref(repoId, issue.number, latest.id)} className="btn btn-small btn-primary" data-testid="issue-approve">
                           승인하러
                         </Link>
                       )}
                       {phase === "active" && latest && (
-                        <Link href={runHref(latest)} className="btn btn-small">
+                        <Link href={issueHref(repoId, issue.number, latest.id)} className="btn btn-small">
                           보기
                         </Link>
                       )}
@@ -229,7 +233,7 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
                         <ul className="step-list">
                           {issue.runs.map((run) => (
                             <li key={run.id}>
-                              <StatusBadge status={run.status} /> <Link href={runHref(run)}>{run.flowName}</Link>{" "}
+                              <StatusBadge status={run.status} /> <Link href={issueHref(repoId, issue.number, run.id)}>{run.flowName}</Link>{" "}
                               <span className="muted small">{formatTime(run.createdAt)}</span>
                               {run.pr && (
                                 <span className="small">
@@ -256,7 +260,7 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
           issue={target}
           lastFlowId={target.runs[0]?.flowId ?? null}
           onClose={() => setTarget(null)}
-          onStarted={(runId) => router.push(`/runs/detail/?id=${encodeURIComponent(runId)}`)}
+          onStarted={(runId) => router.push(issueHref(repoId, target.number, runId))}
         />
       )}
     </main>

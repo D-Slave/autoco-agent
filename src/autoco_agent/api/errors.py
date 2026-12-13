@@ -59,6 +59,7 @@ MESSAGES: dict[str, str] = {
     "NOTIFY_FAILED": "알림을 보내지 못했습니다",
     "INVALID_REPO": "레포는 owner/name 모양이어야 합니다",
     "REPO_NOT_FOUND": "등록한 레포가 없습니다",
+    "ISSUE_NOT_FOUND": "그 이슈가 없거나 PR입니다",
     "REPO_LIMIT": "레포는 200개까지 등록할 수 있습니다",
     "REPO_MISMATCH": "폴더의 origin 레포와 적은 레포가 다릅니다",
     "PATH_NOT_ALLOWED": "홈 폴더 아래의 절대 경로만 쓸 수 있습니다(데이터 폴더 제외)",

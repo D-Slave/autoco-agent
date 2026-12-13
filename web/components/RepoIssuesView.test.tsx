@@ -88,7 +88,8 @@ describe("이슈 보드", () => {
     expect(screen.getByTestId("board-repo").textContent).toBe("D-Slave/dasibom");
     const row = (n: number) => table.querySelector(`tr[data-issue="${n}"]`) as HTMLElement;
     expect(row(5).dataset.phase).toBe("none");
-    expect(within(row(2)).getByTestId("issue-approve").getAttribute("href")).toBe("/runs/detail/?id=run-WAITING_HUMAN");
+    expect(within(row(2)).getByTestId("issue-approve").getAttribute("href")).toBe(`/repos/issue/?id=${REPO_ID}&n=2&run=run-WAITING_HUMAN`);
+    expect(within(row(5)).getByTestId("issue-open").getAttribute("href")).toBe(`/repos/issue/?id=${REPO_ID}&n=5`);
     expect(within(row(1)).getByText("PR #9").getAttribute("href")).toBe("https://github.com/D-Slave/dasibom/pull/9");
     expect(within(row(4)).getByText("보기")).toBeTruthy();
 
@@ -138,7 +139,7 @@ describe("이슈 보드", () => {
     expect((dialog.querySelector("#run-input-repo") as HTMLInputElement).value).toBe("D-Slave/dasibom");
     expect((dialog.querySelector("#run-input-issue") as HTMLInputElement).value).toBe("5");
     fireEvent.click(within(dialog).getByRole("button", { name: "실행" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/runs/detail/?id=new-run"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/repos/issue/?id=${REPO_ID}&n=5&run=new-run`));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ inputs: { repo: "D-Slave/dasibom", issue: 5 } });
   });
 });

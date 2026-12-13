@@ -106,7 +106,7 @@ export function NewDesignView({ rerunId }: { rerunId: string | null }) {
         <div className="empty" data-testid="design-no-flow">
           <h2>설계 흐름이 없습니다</h2>
           <p>
-            &lsquo;수동 시작&rsquo;과 &lsquo;AI 설계&rsquo; 노드를 하나씩 가진 흐름이 있어야 합니다. <GuardedLink href="/">흐름</GuardedLink>에서 예제 흐름을
+            &lsquo;수동 시작&rsquo;과 &lsquo;AI 설계&rsquo; 노드를 하나씩 가진 흐름이 있어야 합니다. <GuardedLink href="/flows/">흐름</GuardedLink>에서 예제 흐름을
             다시 만들거나 새 흐름을 만드세요.
           </p>
         </div>

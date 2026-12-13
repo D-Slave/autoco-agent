@@ -27,7 +27,7 @@ function acceptDialogs(page: Page): void {
 }
 
 async function startExampleRun(page: Page, issue: number): Promise<string> {
-  await page.goto(`${state().baseUrl}/`);
+  await page.goto(`${state().baseUrl}/flows/`);
   const row = page.getByTestId("flow-table").locator("tr", { hasText: EXAMPLE_FLOW_NAME });
   await row.getByRole("button", { name: "실행" }).click();
   const dialog = page.getByRole("dialog", { name: "실행 시작" });

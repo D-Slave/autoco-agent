@@ -144,3 +144,36 @@ def test_github_issues_ignores_odd_items() -> None:
         }
     ]
     assert github_issues({"message": "x"}) == []
+
+
+def test_issue_detail_has_body_and_run_steps(api: TestClient, world: World) -> None:
+    gh.put(
+        world.bin, f"repos/{REPO}/issues/2", {**issue(2, "공유 카드"), "body": "## 원하는 것\n\n카드 공유"}
+    )
+    gh.put(world.bin, f"repos/{REPO}/issues/4", issue(4, "PR", pull_request={"url": "x"}))
+    repo_id = api.post("/api/repos", json={"repo": REPO}).json()["id"]
+    db: Engine = api.app.state.services.db  # type: ignore[attr-defined]
+    old = add_run(db, 2, "FAILED", 0)
+    new = add_run(db, 2, "WAITING_HUMAN", 5)
+    add_run(db, 3, "RUNNING", 6)
+
+    body = api.get(f"/api/repos/{repo_id}/issues/2").json()
+    item = body["issue"]
+    assert (item["number"], item["title"], item["body"]) == (2, "공유 카드", "## 원하는 것\n\n카드 공유")
+    assert [r["id"] for r in item["runs"]] == [new, old]
+    assert item["runs"][0]["steps"] == [
+        {"nodeId": "pr", "nodeType": "github.pr", "typeVersion": 1, "status": "SUCCEEDED", "iteration": 0}
+    ]
+
+    def error(number: int) -> str:
+        return str(api.get(f"/api/repos/{repo_id}/issues/{number}").json()["error"]["code"])
+
+    assert error(4) == "ISSUE_NOT_FOUND"  # PR
+    assert error(9) == "ISSUE_NOT_FOUND"  # GitHub 404
+    assert error(0) == "ISSUE_NOT_FOUND"
+    assert api.get("/api/repos/" + "0" * 32 + "/issues/2").json()["error"]["code"] == "REPO_NOT_FOUND"
+
+    # 레포 목록: 레포마다 승인 대기·진행 중 수(대소문자 무시)
+    add_run(db, 5, "QUEUED", 7, repo="Octo/Hello")
+    repos = api.get("/api/repos").json()["repos"]
+    assert repos[0]["runs"] == {"waiting": 1, "active": 2}

@@ -130,7 +130,7 @@ test("흐름을 내보내고 다시 가져오면 꺼진 새 흐름이 된다", a
   const body = await exported.text();
   expect(JSON.parse(body)).toMatchObject({ format: "autoco-flow", formatVersion: 1, name: EXAMPLE_V2_NAME });
 
-  await page.goto(`${state().baseUrl}/`);
+  await page.goto(`${state().baseUrl}/flows/`);
   await page.getByTestId("import-file").setInputFiles({ name: "flow.json", mimeType: "application/json", buffer: Buffer.from(body) });
   const result = page.getByTestId("import-result");
   await expect(result).toContainText(`${EXAMPLE_V2_NAME} (가져옴)`);

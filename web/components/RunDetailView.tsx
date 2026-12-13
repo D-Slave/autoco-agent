@@ -6,6 +6,8 @@ import { ApprovalBox } from "@/components/ApprovalBox";
 import { useLimits } from "@/components/BudgetViews";
 import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
 import { FlowCanvas } from "@/components/FlowCanvas";
+import { useRepos } from "@/components/RepoInput";
+import { issueHref } from "@/components/RepoLayout";
 import { CheckResults, OutputValue, type StepRef } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
 import { useRunStream } from "@/components/useRunStream";
@@ -19,6 +21,7 @@ import {
   type Graph,
   type LogEvent,
   type PortTypeInfo,
+  type Repo,
   type RunDetail,
   type RunTrigger,
   type Step,
@@ -72,8 +75,19 @@ const LOG_KIND_LABELS: Record<string, string> = {
   result: "요약",
 };
 
-export function RunDetailView({ runId }: { runId: string }) {
+/** 실행 레포·이슈가 등록한 레포면 이슈 화면 주소. */
+export function issuePageOf(inputs: Record<string, unknown>, repos: Repo[]): { href: string; label: string } | null {
+  const repo = typeof inputs.repo === "string" ? inputs.repo : null;
+  const issue = typeof inputs.issue === "number" && Number.isInteger(inputs.issue) ? inputs.issue : null;
+  if (!repo || !issue) return null;
+  const found = repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase());
+  return found ? { href: issueHref(found.id, issue), label: `${found.repo} #${issue}` } : null;
+}
+
+/** 실행 상세. `embedded`면 이슈 화면 안에 넣는 모양(제목이 한 단계 낮고 main이 아님). `onChange`는 실행·단계 상태가 바뀔 때. */
+export function RunDetailView({ runId, embedded = false, onChange }: { runId: string; embedded?: boolean; onChange?: () => void }) {
   const api = useApi();
+  const repos = useRepos(!embedded);
   const nodeTypes = useNodeTypes();
   const limits = useLimits();
   const { state, error, dispatch, refresh } = useRunStream(runId);
@@ -92,6 +106,14 @@ export function RunDetailView({ runId }: { runId: string }) {
   useEffect(() => {
     if (iterationNow > 0) void refresh();
   }, [iterationNow, refresh]);
+  const signature = run ? `${run.status}|${run.steps.map((s) => `${s.nodeId}:${s.status}`).join(",")}` : "";
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  });
+  useEffect(() => {
+    if (signature) onChangeRef.current?.();
+  }, [signature]);
   const iterationByNode = useMemo(() => {
     const map: Record<string, number> = {};
     for (const step of run?.steps ?? []) map[step.nodeId] = step.iteration ?? 0;
@@ -100,11 +122,12 @@ export function RunDetailView({ runId }: { runId: string }) {
 
   if (error && !run) {
     const notFound = error instanceof ApiError && error.code === "RUN_NOT_FOUND";
+    const Wrapper = embedded ? "section" : "main";
     return (
-      <main>
+      <Wrapper>
         {notFound ? <Notice tone="warn">실행이 없습니다.</Notice> : <ErrorBox error={error} onRetry={() => void refresh()} />}
-        <GuardedLink href="/runs/">실행 목록으로</GuardedLink>
-      </main>
+        {!embedded && <GuardedLink href="/runs/">실행 목록으로</GuardedLink>}
+      </Wrapper>
     );
   }
   if (!run) return <p className="muted">불러오는 중…</p>;
@@ -136,13 +159,21 @@ export function RunDetailView({ runId }: { runId: string }) {
   const totals = sumUsage([...run.steps, ...(run.history ?? [])].map((s) => s.usage));
   const runLimit = limits.data?.limits.run ?? null;
 
+  const Wrapper = embedded ? "section" : "main";
+  const Title = embedded ? "h2" : "h1";
+  const issuePage = embedded ? null : issuePageOf(run.inputs, repos.data?.repos ?? []);
   return (
-    <main className="run-detail">
+    <Wrapper className={embedded ? "run-detail run-embedded" : "run-detail"} data-testid="run-detail" data-run={run.id}>
+      {issuePage && (
+        <p className="small" data-testid="run-issue-link">
+          <GuardedLink href={issuePage.href}>← {issuePage.label} 이슈 화면</GuardedLink>
+        </p>
+      )}
       <div className="page-head">
         <div>
-          <h1>
+          <Title>
             {run.flowName} <span className="muted small">v{run.flowVersion}</span>
-          </h1>
+          </Title>
           <p className="muted small">
             실행 <code>{run.id.slice(0, 8)}</code> · 만든 시각 {formatTime(run.createdAt)} · 걸린 시간{" "}
             {formatDuration(run.startedAt, run.finishedAt)}
@@ -277,7 +308,7 @@ export function RunDetailView({ runId }: { runId: string }) {
       {run.workDirRemoved && <p className="muted small">보관 기간이 지나 작업 폴더를 지웠습니다.</p>}
 
       <LogPanel logs={state.logs} dropped={state.droppedLogs} selectedNode={selected} onClearFilter={() => setSelected(null)} />
-    </main>
+    </Wrapper>
   );
 }
 

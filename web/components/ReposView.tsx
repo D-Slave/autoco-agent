@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ErrorBox, Notice } from "@/components/common";
 import { useRepos } from "@/components/RepoInput";
+import { reposChanged } from "@/components/RepoLayout";
 import { useApi } from "@/components/SessionProvider";
 import { RepoCheckList } from "@/components/SetupView";
 import { errorText } from "@/lib/api";
@@ -16,10 +17,10 @@ import type { FolderListing, Repo, RepoCheckResult, RepoInspect } from "@/lib/ty
  * 레포 화면(설계 P4 4.4): 등록한 레포 표와 레포 추가(owner/name 또는 내 컴퓨터의 레포 폴더).
  * 로컬 폴더는 서버가 파일로 읽기만 한다(그 폴더에서 git·실행을 하지 않는다). 경로·이름은 텍스트로만 그린다.
  */
-export function ReposView() {
+export function ReposView({ startAdding = false }: { startAdding?: boolean }) {
   const api = useApi();
   const repos = useRepos();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(startAdding);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export function ReposView() {
     try {
       await api.delete(`/api/repos/${encodeURIComponent(repo.id)}`);
       repos.setData((current) => (current ? { repos: current.repos.filter((r) => r.id !== repo.id) } : current));
+      reposChanged();
       if (checked?.id === repo.id) setChecked(null);
     } catch (err) {
       setError(errorText(err));
@@ -60,7 +62,7 @@ export function ReposView() {
   return (
     <main>
       <div className="page-head">
-        <h1>레포</h1>
+        <h1>레포 관리</h1>
         <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
           + 레포 추가
         </button>
@@ -129,6 +131,7 @@ export function ReposView() {
             setAdding(false);
             setNotice(created ? `${repo.repo}를 등록했습니다.` : `이미 있던 ${repo.repo}를 바꿨습니다.`);
             repos.reload();
+            reposChanged();
           }}
         />
       )}

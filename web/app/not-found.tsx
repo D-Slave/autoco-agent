@@ -5,7 +5,7 @@ export default function NotFound() {
     <main>
       <h1>없는 화면입니다</h1>
       <p>
-        <Link href="/">흐름 목록으로</Link>
+        <Link href="/">처음 화면으로</Link>
       </p>
     </main>
   );

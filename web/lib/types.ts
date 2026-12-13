@@ -677,6 +677,8 @@ export interface Repo {
   lastCheckedAt: string | null;
   lastPassed: boolean | null;
   lastCheck: RepoCheckResult | null;
+  /** 이 컴퓨터의 승인 대기·진행 중 실행 수(목록 API만). */
+  runs?: { waiting: number; active: number };
 }
 
 /** 이슈 보드의 실행 하나(이 컴퓨터에서 그 이슈로 돌린 것). */
@@ -688,6 +690,8 @@ export interface IssueRun {
   createdAt: string | null;
   finishedAt: string | null;
   pr: { url: string; number: number | null } | null;
+  /** 노드마다 가장 큰 회차의 단계 상태(이슈 상세 API만). */
+  steps?: { nodeId: string; nodeType: string; typeVersion: number; status: StepStatus; iteration: number }[];
 }
 
 /** GitHub 이슈 하나(본문 없음) + 최근 실행(최근 순). */
@@ -701,6 +705,11 @@ export interface BoardIssue {
   comments: number;
   updatedAt: string | null;
   runs: IssueRun[];
+}
+
+export interface IssueDetail {
+  repo: Repo;
+  issue: BoardIssue & { body: string };
 }
 
 export interface IssueBoard {
