@@ -21,10 +21,12 @@ test("스킬을 올리고 GitHub에서 설치한 뒤 두 스킬로 설계하고 
   page.on("dialog", (dialog) => void dialog.accept());
   await openWithKey(page);
 
-  // 상단 메뉴 "설계" → 새 설계(기본 하위 메뉴)
-  await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "설계" }).click();
-  await page.waitForURL(/\/design\/new\/$/);
-  await expect(page.getByRole("navigation", { name: "설계 메뉴" }).getByRole("link", { name: "새 설계" })).toHaveClass(/active/);
+  // 상단 메뉴 "스킬" → 스킬 목록(하위 메뉴는 스킬·기본값)
+  await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "스킬" }).click();
+  await page.waitForURL(/\/design\/skills\/$/);
+  const subNav = page.getByRole("navigation", { name: "스킬 메뉴" });
+  await expect(subNav.getByRole("link", { name: "스킬" })).toHaveClass(/active/);
+  await expect(subNav.getByRole("link")).toHaveText(["스킬", "기본값"]);
 
   // 1) 파일 올리기: .md 두 개 + 받지 않는 스크립트
   let dialog = await openAddDialog(page);
@@ -93,8 +95,10 @@ test("스킬을 올리고 GitHub에서 설치한 뒤 두 스킬로 설계하고 
   expect(prompt).toContain("### refs/guide.md");
   expect(prompt).not.toContain("echo hi");
 
-  // 4) 설계 기록: 제목·스킬 이름(고른 순서)·같은 설정으로 다시
+  // 4) 설계 기록(실행 탭의 두 번째 보기, 예전 주소는 그리로 간다): 제목·스킬 이름(고른 순서)·같은 설정으로 다시
   await page.goto(`${state().baseUrl}/design/runs/`);
+  await page.waitForURL(/\/runs\/\?view=design$/);
+  await expect(page.getByRole("navigation", { name: "실행 보기" }).getByRole("link", { name: "설계 기록" })).toHaveClass(/active/);
   const row = page.getByTestId("design-run-table").locator(`tr[data-run="${runId}"]`);
   await expect(row).toContainText("octo/hello #31");
   await expect(row).toContainText("덧셈 함수 문서화");

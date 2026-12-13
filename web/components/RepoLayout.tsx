@@ -8,6 +8,7 @@ import { Suspense, useEffect, type ReactNode } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox } from "@/components/common";
 import { useRepos } from "@/components/RepoInput";
+import { SetupBanner } from "@/components/SetupView";
 import { useInterval } from "@/lib/hooks";
 import type { Repo } from "@/lib/types";
 
@@ -43,6 +44,11 @@ export function repoHref(id: string): string {
 export function issueHref(repoId: string, number: number, runId?: string): string {
   const run = runId ? `&run=${encodeURIComponent(runId)}` : "";
   return `/repos/issue/?id=${encodeURIComponent(repoId)}&n=${number}${run}`;
+}
+
+/** 이슈 화면에서 여는 설계 시작(레포·이슈 고정). */
+export function issueDesignHref(repoId: string, number: number): string {
+  return `/repos/design/?id=${encodeURIComponent(repoId)}&n=${number}`;
 }
 
 function shortName(repo: string): { owner: string; name: string } {
@@ -124,7 +130,10 @@ export function RepoLayout({ children }: { children: ReactNode }) {
           <ActiveSidebar />
         </Suspense>
       </aside>
-      <div className="repo-main">{children}</div>
+      <div className="repo-main">
+        <SetupBanner />
+        {children}
+      </div>
     </div>
   );
 }

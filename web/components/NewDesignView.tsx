@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { BudgetBlock } from "@/components/BudgetViews";
 import { ErrorBox, Notice, useNodeTypes } from "@/components/common";
+import { issueHref } from "@/components/RepoLayout";
 import {
   defaultFlowId,
   designSchema,
@@ -22,6 +23,13 @@ import { useLeaveGuard, useLoad } from "@/lib/hooks";
 import { defaultsOf, validateValues, valuesFrom, type ParsedSchema } from "@/lib/schema";
 import { describeSelection, designNodeOf, MAX_RUN_SKILL_BYTES, skillErrorText, skillIdsFrom, usable } from "@/lib/skills";
 import type { DesignSettings, FormValues, Issue, RunDetail, Skill } from "@/lib/types";
+
+/** 이슈 화면에서 연 설계: 레포·이슈를 고정하고, 시작하면 그 이슈 화면으로 돌아간다. */
+export interface FixedIssue {
+  repoId: string;
+  repo: string;
+  issue: number;
+}
 
 interface Initial {
   flowId: string | null;
@@ -43,16 +51,17 @@ function initialFrom(
   design: ParsedSchema,
   inputsSchema: ParsedSchema | null,
   rerun: RunDetail | null,
+  fixed: FixedIssue | null,
 ): Initial {
   const builtinIds = new Set(skills.filter((s) => s.builtin).map((s) => s.id));
   const keep = (ids: string[]) => ids.filter((id) => skills.some((s) => s.id === id && usable(s, "design")));
-  const baseInputs = inputsSchema ? defaultsOf(inputsSchema.schema) : {};
+  const baseInputs: FormValues = { ...(inputsSchema ? defaultsOf(inputsSchema.schema) : {}), ...(fixed ? { repo: fixed.repo, issue: fixed.issue } : {}) };
 
   if (rerun) {
     const node = designNodeOf(rerun.graph.nodes);
     const wanted = skillIdsFrom(node?.params.skills, builtinIds);
     const kept = keep(wanted);
-    const inputs: FormValues = { ...baseInputs, ...(inputsSchema ? valuesFrom(inputsSchema.schema, rerun.inputs) : {}) };
+    const inputs: FormValues = fixed ? baseInputs : { ...baseInputs, ...(inputsSchema ? valuesFrom(inputsSchema.schema, rerun.inputs) : {}) };
     return {
       flowId: defaultFlowId(flows, rerun.flowId),
       inputs,
@@ -72,7 +81,7 @@ function initialFrom(
 }
 
 /** 새 설계: 레포·이슈를 넣고 설계 흐름의 `ai.design` 속성만 이번 실행 사본에 바꿔 시작한다. */
-export function NewDesignView({ rerunId }: { rerunId: string | null }) {
+export function NewDesignView({ rerunId, fixed = null }: { rerunId: string | null; fixed?: FixedIssue | null }) {
   const api = useApi();
   const nodeTypes = useNodeTypes();
   const flows = useDesignFlows();
@@ -112,7 +121,7 @@ export function NewDesignView({ rerunId }: { rerunId: string | null }) {
         </div>
       );
     } else {
-      const initial = initialFrom(flows.data, settings.data, skills.data.skills, design, inputsSchema, rerun.data);
+      const initial = initialFrom(flows.data, settings.data, skills.data.skills, design, inputsSchema, rerun.data, fixed);
       body = (
         <DesignForm
           flows={flows.data}
@@ -121,11 +130,13 @@ export function NewDesignView({ rerunId }: { rerunId: string | null }) {
           inputsSchema={inputsSchema}
           initial={initial}
           rerun={rerunId !== null}
+          fixed={fixed}
         />
       );
     }
   }
 
+  if (fixed) return body;
   return (
     <main>
       <div className="page-head">
@@ -143,6 +154,7 @@ function DesignForm({
   inputsSchema,
   initial,
   rerun,
+  fixed,
 }: {
   flows: DesignFlow[];
   skills: Skill[];
@@ -150,6 +162,7 @@ function DesignForm({
   inputsSchema: ParsedSchema | null;
   initial: Initial;
   rerun: boolean;
+  fixed: FixedIssue | null;
 }) {
   const api = useApi();
   const router = useRouter();
@@ -214,7 +227,7 @@ function DesignForm({
         },
       });
       setDirty(false);
-      router.push(`/runs/detail/?id=${encodeURIComponent(run.id)}`);
+      router.push(fixed ? issueHref(fixed.repoId, fixed.issue, run.id) : `/runs/detail/?id=${encodeURIComponent(run.id)}`);
     } catch (err) {
       if (err instanceof ApiError) {
         const fields = err.fields;
@@ -245,7 +258,11 @@ function DesignForm({
 
       <section className="card">
         <h2>레포·이슈</h2>
-        {inputsSchema ? (
+        {fixed ? (
+          <p data-testid="design-fixed-issue">
+            <strong>{fixed.repo}</strong> #{fixed.issue}
+          </p>
+        ) : inputsSchema ? (
           <SchemaForm
             parsed={inputsSchema}
             values={inputs}

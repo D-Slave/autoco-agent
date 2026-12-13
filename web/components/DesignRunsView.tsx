@@ -34,7 +34,7 @@ export function DesignRunsView() {
         <div className="empty" data-testid="design-runs-empty">
           <h2>아직 설계가 없습니다</h2>
           <p>
-            <GuardedLink href="/design/new/">새 설계</GuardedLink>에서 레포와 이슈를 넣어 시작하세요.
+            레포 이슈 화면의 <strong>설계 시작</strong>이나 <GuardedLink href="/design/new/">새 설계</GuardedLink>에서 시작하세요.
           </p>
         </div>
       )}
