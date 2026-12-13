@@ -497,7 +497,12 @@ def test_marketplace_plugins_with_skill_paths_list_only_their_skills(api: TestCl
     market = {
         "name": "anthropic-agent-skills",
         "plugins": [
-            {"name": "document-skills", "source": "./", "strict": False, "skills": ["./skills/xlsx", "./skills/pdf"]},
+            {
+                "name": "document-skills",
+                "source": "./",
+                "strict": False,
+                "skills": ["./skills/xlsx", "./skills/pdf"],
+            },
             {"name": "example-skills", "source": "./", "strict": False, "skills": ["./skills/skill-creator"]},
         ],
     }
@@ -508,7 +513,12 @@ def test_marketplace_plugins_with_skill_paths_list_only_their_skills(api: TestCl
         world.bin,
         "octo/market",
         SHA1,
-        ["skills/xlsx/SKILL.md", "skills/pdf/SKILL.md", "skills/skill-creator/SKILL.md", "skills/docx/SKILL.md"],
+        [
+            "skills/xlsx/SKILL.md",
+            "skills/pdf/SKILL.md",
+            "skills/skill-creator/SKILL.md",
+            "skills/docx/SKILL.md",
+        ],
     )
     created = api.post("/api/skill-sources", json={"repo": "octo/market"})
     assert created.status_code == 201, created.text

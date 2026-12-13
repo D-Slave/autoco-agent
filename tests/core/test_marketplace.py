@@ -89,10 +89,27 @@ def test_plugin_skills_paths_pick_their_own_skills() -> None:
         {
             "name": "anthropic-agent-skills",
             "plugins": [
-                {"name": "document-skills", "source": "./", "strict": False, "skills": ["./skills/xlsx", "./skills/pdf"]},
+                {
+                    "name": "document-skills",
+                    "source": "./",
+                    "strict": False,
+                    "skills": ["./skills/xlsx", "./skills/pdf"],
+                },
                 {"name": "one", "source": "./", "skills": "./skills/claude-api"},
                 {"name": "folder", "source": "./tools", "skills": ["./more"]},
-                {"name": "bad", "source": "./", "skills": ["../x", "/abs", "skills/nodot", "./.hidden", 3, "./skills/xlsx", "./skills/xlsx"]},
+                {
+                    "name": "bad",
+                    "source": "./",
+                    "skills": [
+                        "../x",
+                        "/abs",
+                        "skills/nodot",
+                        "./.hidden",
+                        3,
+                        "./skills/xlsx",
+                        "./skills/xlsx",
+                    ],
+                },
                 {"name": "plain", "source": "./tools"},
             ],
         }
@@ -114,11 +131,17 @@ def test_plugin_skills_paths_pick_their_own_skills() -> None:
         "tools/skills/c/SKILL.md",
     ]
     doc = by_name["document-skills"]
-    assert plugin_skill_paths(tree, doc.dir, doc.skill_dirs) == ["skills/pdf/SKILL.md", "skills/xlsx/SKILL.md"]
+    assert plugin_skill_paths(tree, doc.dir, doc.skill_dirs) == [
+        "skills/pdf/SKILL.md",
+        "skills/xlsx/SKILL.md",
+    ]
     one = by_name["one"]
     assert plugin_skill_paths(tree, one.dir, one.skill_dirs) == ["skills/claude-api/SKILL.md"]
     # 스킬 폴더를 담은 폴더도 받는다. `skills`가 있으면 표준 배치(tools/skills)는 보지 않는다
     folder = by_name["folder"]
-    assert plugin_skill_paths(tree, folder.dir, folder.skill_dirs) == ["tools/more/a/SKILL.md", "tools/more/b/SKILL.md"]
+    assert plugin_skill_paths(tree, folder.dir, folder.skill_dirs) == [
+        "tools/more/a/SKILL.md",
+        "tools/more/b/SKILL.md",
+    ]
     plain = by_name["plain"]
     assert plugin_skill_paths(tree, plain.dir, plain.skill_dirs) == ["tools/skills/c/SKILL.md"]

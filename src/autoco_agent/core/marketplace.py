@@ -181,12 +181,16 @@ def _children(paths: Iterable[str], folder: str) -> list[str]:
     return found
 
 
-def plugin_skill_paths(tree_paths: Iterable[str], folder: str, skill_dirs: tuple[str, ...] | None = None) -> list[str]:
+def plugin_skill_paths(
+    tree_paths: Iterable[str], folder: str, skill_dirs: tuple[str, ...] | None = None
+) -> list[str]:
     """트리(blob 경로들)에서 플러그인의 스킬. 기본은 `<folder>/skills/<이름>/SKILL.md`.
     `skill_dirs`가 있으면 그 경로(플러그인 폴더 기준)만: 스킬 폴더 자체이거나 스킬 폴더를 담은 폴더."""
     paths = list(tree_paths)
     if skill_dirs is None:
-        return sorted(_children(paths, posixpath.join(folder, "skills") if folder else "skills"))[:MAX_SKILLS_PER_PLUGIN]
+        return sorted(_children(paths, posixpath.join(folder, "skills") if folder else "skills"))[
+            :MAX_SKILLS_PER_PLUGIN
+        ]
     present = set(paths)
     found: set[str] = set()
     for sub in skill_dirs:
