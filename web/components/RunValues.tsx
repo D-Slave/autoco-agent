@@ -3,6 +3,7 @@
 // 단계 출력 값 그리기(P0 API 4장·P1 API 3.3). 이슈·설계·모델 요약·리뷰 지적·검사 출력·diff는 신뢰하지 않는 글이라 텍스트로만 보인다.
 
 import { useState } from "react";
+import { Markdown } from "@/components/Markdown";
 import { useApi } from "@/components/SessionProvider";
 import { ApiError, errorText, isRecord } from "@/lib/api";
 import { safeHttpsUrl } from "@/lib/format";
@@ -79,31 +80,43 @@ export function OutputValue({ type, value, step }: { type: string; value: unknow
 
 function SpecView({ value }: { value: Record<string, unknown> }) {
   const tasks = Array.isArray(value.tasks) ? value.tasks.filter(isRecord) : [];
+  const report = str(value.report).trim();
+  const hasReport = report.length > 0;
   return (
-    <div>
+    <div className="spec-view">
       <p>
         <strong>{str(value.title)}</strong> {str(value.runner) && <span className="muted small">({str(value.runner)})</span>}
       </p>
-      {tasks.length > 0 && (
-        <ol className="tasks">
-          {tasks.map((task, i) => (
-            <li key={i}>
-              <strong>{str(task.key)}</strong> {str(task.title)}
-              {str(task.description) && <p className="small pre">{str(task.description)}</p>}
-              {Array.isArray(task.acceptanceCriteria) && task.acceptanceCriteria.length > 0 && (
-                <ul className="small">
-                  {task.acceptanceCriteria.map((c, j) => (
-                    <li key={j}>{str(c)}</li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ol>
+      {hasReport ? (
+        <Markdown text={report} testId="spec-report" />
+      ) : (
+        <p className="muted small" data-testid="spec-no-report">
+          사람용 요약이 없어 상세 설계를 바로 보입니다.
+        </p>
       )}
-      <details>
-        <summary>설계 문서(원문)</summary>
-        <pre className="pre-block">{str(value.markdown)}</pre>
+      {tasks.length > 0 && (
+        <details open={!hasReport} data-testid="spec-tasks">
+          <summary>태스크 {tasks.length}개</summary>
+          <ol className="tasks">
+            {tasks.map((task, i) => (
+              <li key={i}>
+                <strong>{str(task.key)}</strong> {str(task.title)}
+                {str(task.description) && <p className="small pre">{str(task.description)}</p>}
+                {Array.isArray(task.acceptanceCriteria) && task.acceptanceCriteria.length > 0 && (
+                  <ul className="small">
+                    {task.acceptanceCriteria.map((c, j) => (
+                      <li key={j}>{str(c)}</li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      <details open={!hasReport} data-testid="spec-detail">
+        <summary>상세 설계</summary>
+        <Markdown text={str(value.markdown)} testId="spec-markdown" />
       </details>
     </div>
   );

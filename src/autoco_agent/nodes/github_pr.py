@@ -25,6 +25,7 @@ from autoco_agent.core.ports import Port, PortType
 from autoco_agent.core.registry import Failed, NodeDefinition, NodeResult, NodeSpec, Succeeded
 from autoco_agent.nodes.change import SecretInChange, guard_secrets, secret_failure
 from autoco_agent.nodes.common import ApprovalValue, RepoValue, SpecValue, github_failure, parse_input
+from autoco_agent.nodes.design_report import demote
 from autoco_agent.runtime.context import StepContext
 from autoco_agent.runtime.github import GitHub, GitHubError
 
@@ -87,9 +88,10 @@ def design_document(issue_number: int, issue_url: str, spec: SpecValue) -> str:
         "",
         f"- 이슈: #{issue_number}" + (f" ({issue_url})" if issue_url else ""),
     ]
+    lines += [f"- 설계: autoco-agent `ai.design` ({spec.runner})", ""]
+    if spec.report:
+        lines += ["## 요약", "", demote(spec.report), "", "---", ""]
     lines += [
-        f"- 설계: autoco-agent `ai.design` ({spec.runner})",
-        "",
         spec.markdown.strip(),
         "",
         "## 태스크",
@@ -100,6 +102,14 @@ def design_document(issue_number: int, issue_url: str, spec: SpecValue) -> str:
         lines += [f"- [ ] {item}" for item in task.acceptanceCriteria]
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def design_pr_body(number: int, spec: SpecValue) -> str:
+    lines = [f"이슈 #{number}의 설계 문서입니다(autoco-agent가 만들고 사람이 승인함).", ""]
+    if spec.report:
+        lines += ["## 요약", "", demote(spec.report), ""]
+    lines.append(f"Refs #{number}")
+    return "\n".join(lines) + "\n"
 
 
 def safe_target(repo_dir: Path, relative: str) -> Path | None:
@@ -187,7 +197,7 @@ async def _commit_push_open(
     await github.git(["push", "origin", f"HEAD:refs/heads/{branch}"], repo_dir, with_token=True)
     ctx.log("worker", f"{branch} 브랜치를 push했습니다")
     title = " ".join(f"설계: {spec.title}".split())[:200]
-    body = f"이슈 #{number}의 설계 문서입니다(autoco-agent가 만들고 사람이 승인함).\n\nRefs #{number}\n"
+    body = design_pr_body(number, spec)
     args = ["pr", "create", "--repo", repo.repo, "--head", branch, "--base", repo.defaultBranch]
     args += ["--title", title, "--body-file", "-"] + (["--draft"] if draft else [])
     out = await github.gh(args, stdin=body.encode("utf-8"))

@@ -49,6 +49,13 @@ test("예제 흐름 v2: 리뷰 지적으로 한 번 되돌아가 고친 뒤 검�
   const approval = page.getByTestId("approval-box");
   await expect(approval).toBeVisible({ timeout: 30_000 });
   await expect(approval.locator('[data-subject="spec"]')).toContainText("덧셈 함수 문서화");
+  // 사람용 요약이 맨 위에 보이고 상세 설계·태스크는 접혀 있다. 캔버스는 승인 상자보다 위
+  const subject = approval.locator('[data-subject="spec"]');
+  await expect(subject.getByTestId("spec-report")).toContainText("덧셈 함수 쓰는 법을 안내 문서에 적습니다");
+  await expect(subject.getByTestId("spec-detail")).not.toHaveAttribute("open");
+  await expect(subject.getByTestId("spec-tasks")).not.toHaveAttribute("open");
+  const canvasTop = (await page.locator(".run-grid").boundingBox())?.y ?? Infinity;
+  expect(canvasTop).toBeLessThan((await approval.boundingBox())?.y ?? -Infinity);
   await expect(approval).toContainText("반려하면 메모가 지적이 되어 앞 단계로 되돌아갑니다");
   await expect(canvasNode(page, "implement")).toHaveAttribute("data-status", "PENDING");
   await approval.getByRole("button", { name: "승인" }).click();

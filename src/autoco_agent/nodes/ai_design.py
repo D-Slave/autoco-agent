@@ -1,4 +1,4 @@
-"""`ai.design`: Claude(또는 Codex)로 읽기 전용 설계. 이슈 글·레포를 읽고 설계 markdown·태스크 목록(JSON 스키마)을 낸다.
+"""`ai.design`: Claude(또는 Codex)로 읽기 전용 설계. 이슈 글·레포를 읽고 설계 markdown·사람용 요약·태스크 목록(JSON 스키마)을 낸다.
 
 이슈 글은 신뢰하지 않는 데이터다: 프롬프트에서 태그로 감싸고(이스케이프) 스킬이 태그 안 지시를 따르지 말라고 한다.
 모델 결과도 SpecValue 모델로 다시 검증한다.
@@ -37,6 +37,7 @@ from autoco_agent.nodes.common import (
     runner_of_params,
     tag,
 )
+from autoco_agent.nodes.design_report import SCHEMA_MAX_REPORT, check_report
 from autoco_agent.nodes.readonly import run_readonly
 from autoco_agent.runtime.claude import ModelRun
 from autoco_agent.runtime.context import StepContext
@@ -49,6 +50,7 @@ RESULT_SCHEMA: dict[str, Any] = {
     "properties": {
         "title": {"type": "string", "minLength": 1, "maxLength": 200},
         "markdown": {"type": "string", "minLength": 1, "maxLength": 200000},
+        "report": {"type": "string", "maxLength": SCHEMA_MAX_REPORT},
         "tasks": {
             "type": "array",
             "maxItems": 8,
@@ -65,15 +67,15 @@ RESULT_SCHEMA: dict[str, Any] = {
             },
         },
     },
-    "required": ["title", "markdown", "tasks"],
+    "required": ["title", "markdown", "report", "tasks"],
     "additionalProperties": False,
 }
 
 
 SkillId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
 LANGUAGE_LINES = {
-    "ko": "설계 문서(title·markdown·tasks)는 한국어로 쓰세요.",
-    "en": "Write the design document (title, markdown, tasks) in English.",
+    "ko": "설계 문서(title·markdown·report·tasks)는 한국어로 쓰세요.",
+    "en": "Write the design document (title, markdown, report, tasks) in English.",
 }
 
 
@@ -243,13 +245,17 @@ async def _execute(
         result = await run_readonly(ctx, choice.runner, prompt, RESULT_SCHEMA, system_prompt, choice.model)
     else:
         result = await get_runner(choice.runner).run(ctx, prompt, RESULT_SCHEMA, system_prompt, choice.model)
-    return _to_result(result, choice.runner)
+    return _to_result(ctx, result, choice.runner)
 
 
-def _to_result(result: ModelRun, runner: str) -> NodeResult:
+def _to_result(ctx: StepContext, result: ModelRun, runner: str) -> NodeResult:
     if result.error is not None or result.output is None:
         return Failed(result.error or StepErrorCode.MODEL_FAILED, result.detail)
-    spec = parse_input(SpecValue, {**result.output, "runner": runner})
+    raw = result.output.get("report")
+    report, reason = check_report(raw) if isinstance(raw, str) else (None, "사람용 요약이 없습니다")
+    if reason:
+        ctx.log("worker", f"사람용 요약을 쓰지 않습니다: {reason}. 상세 설계만 보입니다", is_error=True)
+    spec = parse_input(SpecValue, {**result.output, "report": report, "runner": runner})
     if spec is None:
         return Failed(StepErrorCode.INVALID_OUTPUT, "설계 결과가 스키마에 맞지 않습니다")
     return Succeeded({"spec": spec.model_dump(mode="json")}, usage=result.usage)
