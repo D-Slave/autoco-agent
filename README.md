@@ -6,7 +6,7 @@
 A local, node-based development automation agent. Download a release, run `./run.sh`, and build flows in your browser
 that run on your machine with your existing `claude`/`codex` and `gh` logins.
 
-> 상태: **v0.5.0**(P5, 비용 한도·사용량 정확도). 바뀐 것은 [`CHANGELOG.md`](CHANGELOG.md), 방향은 [`docs/vision.md`](docs/vision.md),
+> 상태: **v0.5.1**(P5, 비용 한도·사용량 정확도). 바뀐 것은 [`CHANGELOG.md`](CHANGELOG.md), 방향은 [`docs/vision.md`](docs/vision.md),
 > 설계는 [`docs/specs/`](docs/specs/)(최신 [`2026-12-13-p5.md`](docs/specs/2026-12-13-p5.md)), 보안은 [`SECURITY.md`](SECURITY.md), 개발은 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## 무엇을 하나
