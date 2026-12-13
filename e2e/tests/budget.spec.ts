@@ -47,7 +47,8 @@ test("실행 한 번 토큰 한도에 닿으면 도는 설계 단계를 멈추�
   await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "FAILED", { timeout: 40_000 });
   await expect(runStatus(page)).toHaveAttribute("data-status", "FAILED");
   await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "SKIPPED");
-  // 한도로 세는 토큰은 입력 + 출력 + 캐시 쓰기(200, 캐시 읽기 1,000은 뺌). 얼마까지 셌는지는 미터가 적은 때에 따라 다르다
+  // 한도로 세는 토큰은 입력 + 출력 + 캐시 쓰기(200, 캐시 읽기 1,000은 뺌). 얼마까지 셌는지는 미터가 적은 때에 따라 다르고,
+  // 오류 글의 값(한도에 닿은 때)과 합계 줄의 값(멈춘 뒤 마지막으로 적은 값)도 다를 수 있다
   const limitText = (await page.getByTestId("run-limit").textContent()) ?? "";
   const counted = Number(/실행 한도 토큰 ([\d,]+) \/ 100/.exec(limitText)?.[1].replaceAll(",", ""));
   expect(counted).toBeGreaterThanOrEqual(235);
@@ -55,7 +56,11 @@ test("실행 한 번 토큰 한도에 닿으면 도는 설계 단계를 멈추�
 
   await page.locator(".step-list").getByRole("button", { name: "design", exact: true }).click();
   await expect(page.getByText("비용 한도에 닿음").first()).toBeVisible();
-  await expect(page.getByText(`실행 한 번 토큰 한도 100 중 ${counted}`).first()).toBeVisible();
+  const breach = page.getByText(/실행 한 번 토큰 한도 100 중 \d+/).first();
+  await expect(breach).toBeVisible();
+  const reached = Number(/한도 100 중 ([\d,]+)/.exec((await breach.textContent()) ?? "")?.[1].replaceAll(",", ""));
+  expect(reached).toBeGreaterThanOrEqual(100);
+  expect(reached).toBeLessThanOrEqual(counted);
 
   // 실패 알림 대신 한도 알림 하나: 흐름 이름·레포·이슈 번호, 한도 글, 실행 주소
   const port = new URL(page.url()).port;
@@ -64,7 +69,7 @@ test("실행 한 번 토큰 한도에 닿으면 도는 설계 단계를 멈추�
     .toBeTruthy();
   const notice = fakeNotifications().find((n) => n.title === "autoco-agent · 비용 한도에 닿음" && n.body.includes(runId))!;
   expect(notice.body).toBe(
-    `${EXAMPLE_FLOW_NAME} · octo/hello#3\n실행 한 번 토큰 한도 100 중 ${counted}\nhttp://127.0.0.1:${port}/runs/detail/?id=${runId}`,
+    `${EXAMPLE_FLOW_NAME} · octo/hello#3\n실행 한 번 토큰 한도 100 중 ${reached}\nhttp://127.0.0.1:${port}/runs/detail/?id=${runId}`,
   );
   expect(fakeNotifications().filter((n) => n.title.startsWith("autoco-agent · 실행 실패") && n.body.includes(runId))).toHaveLength(0);
 });
