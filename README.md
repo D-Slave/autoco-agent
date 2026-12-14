@@ -7,7 +7,7 @@
 A local, node-based development automation agent. Register a repo, pick a GitHub issue, and run a flow
 (design → human approval → implement → review → checks → PR) on your machine with your existing `claude`/`codex` and `gh` logins.
 
-> 상태: **v0.5.1** + 다음 릴리스에 들어갈 변경(레포 작업 공간·이슈 화면·앱 검사 설정, [`CHANGELOG.md`](CHANGELOG.md)의 Unreleased).
+> 상태: **v0.6.0**(레포 작업 공간·이슈 화면·앱 검사 설정). 바뀐 것은 [`CHANGELOG.md`](CHANGELOG.md).
 > 방향은 [`docs/vision.md`](docs/vision.md), 설계는 [`docs/specs/`](docs/specs/), 보안은 [`SECURITY.md`](SECURITY.md), 개발은 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## 무엇을 하나
