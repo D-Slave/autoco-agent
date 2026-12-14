@@ -34,11 +34,13 @@ test("시작하기 띠에서 시작하기 화면을 열고 레포를 미리 점�
   await expect(repoCard).toHaveAttribute("data-status", "ok");
   await expect(repoCard).toContainText("octo/hello");
 
-  // gh로 API만 읽었다(복제·쓰기 없음)
-  const calls = fakeGhCalls().slice(before);
+  // gh로 API만 읽었다(복제·쓰기 없음). 환경 점검(`gh --version`·`gh auth status`)은 캐시가 끝나면
+  // 언제든 다시 돌 수 있는 읽기 전용 확인이라 빼고 본다
+  const calls = fakeGhCalls()
+    .slice(before)
+    .filter((args) => args[0] !== "auth" && args[0] !== "--version");
   expect(calls.length).toBeGreaterThan(0);
   for (const args of calls) {
-    if (args[0] === "auth") continue;
     expect(args.slice(0, 4)).toEqual(["api", "--include", "--method", "GET"]);
   }
 });
