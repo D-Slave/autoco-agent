@@ -1,8 +1,10 @@
-// 레포별 이슈 보드: 이슈마다 진행 상태, 상태로 거르기, 기록 펼치기, 이슈에서 흐름을 골라 레포·이슈를 채운 채 실행.
+// 레포별 이슈 보드: 이슈마다 진행 상태, 상태로 거르기, 기록 펼치기, 이슈에서 흐름을 골라 이슈 화면의 캔버스로 열기.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { phaseOf, RepoIssuesView } from "@/components/RepoIssuesView";
-import type { BoardIssue, IssueBoard, IssueRun } from "@/lib/types";
+import { RunStartDialog } from "@/components/RunStartDialog";
+import { indexNodeTypes } from "@/lib/graph";
+import type { BoardIssue, IssueBoard, IssueRun, NodeTypesResponse } from "@/lib/types";
 import { fakeApi } from "@/test/fakeApi";
 import nodeTypes from "@/test/nodeTypes.json";
 
@@ -113,8 +115,8 @@ describe("이슈 보드", () => {
     expect(calls.map((c) => c.url)).toContain(`/api/repos/${REPO_ID}/issues?state=closed`);
   });
 
-  it("이슈에서 흐름을 고르면 레포·이슈 번호를 채운 실행 창으로 시작한다", async () => {
-    const { wrapper, calls } = fakeApi({
+  it("이슈에서 흐름을 고르면 그 흐름을 이슈 화면의 캔버스(이번 실행용 편집)로 연다", async () => {
+    const { wrapper } = fakeApi({
       [`GET /api/repos/${REPO_ID}/issues`]: BOARD,
       "GET /api/flows": {
         flows: [
@@ -123,9 +125,6 @@ describe("이슈 보드", () => {
           { id: "flow-1", name: "설계 흐름", version: 1, nodeCount: 1, valid: true, createdAt: null, updatedAt: null, trigger: "trigger.manual" },
         ],
       },
-      "GET /api/flows/flow-1": FLOW,
-      "GET /api/node-types": nodeTypes,
-      "POST /api/flows/flow-1/runs": { status: 201, body: { id: "new-run" } },
     });
     render(<RepoIssuesView repoId={REPO_ID} />, { wrapper });
     const table = await screen.findByTestId("issue-table");
@@ -135,11 +134,34 @@ describe("이슈 보드", () => {
     expect(pick.textContent).not.toContain("라벨 흐름");
     expect(pick.textContent).not.toContain("고칠 흐름");
     fireEvent.click(within(pick).getByText("설계 흐름"));
-    const dialog = await screen.findByRole("dialog", { name: "실행 시작" });
+    expect(push).toHaveBeenCalledWith(`/repos/run/?id=${REPO_ID}&n=5&flow=flow-1`);
+  });
+
+  it("실행 창은 이번 실행용으로 고친 그래프를 함께 보낸다(sendGraph)", async () => {
+    const { wrapper, calls } = fakeApi({
+      "GET /api/node-types": nodeTypes,
+      "POST /api/flows/flow-1/runs": { status: 201, body: { id: "new-run" } },
+    });
+    const onStarted = vi.fn();
+    const index = indexNodeTypes((nodeTypes as NodeTypesResponse).nodeTypes);
+    render(
+      <RunStartDialog
+        flowId="flow-1"
+        flowName="설계 흐름"
+        graph={FLOW.graph}
+        index={index}
+        initialValues={{ repo: "D-Slave/dasibom", issue: 5 }}
+        sendGraph
+        onClose={() => undefined}
+        onStarted={onStarted}
+      />,
+      { wrapper },
+    );
+    const dialog = screen.getByRole("dialog", { name: "실행 시작" });
     expect((dialog.querySelector("#run-input-repo") as HTMLInputElement).value).toBe("D-Slave/dasibom");
     expect((dialog.querySelector("#run-input-issue") as HTMLInputElement).value).toBe("5");
     fireEvent.click(within(dialog).getByRole("button", { name: "실행" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith(`/repos/issue/?id=${REPO_ID}&n=5&run=new-run`));
-    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ inputs: { repo: "D-Slave/dasibom", issue: 5 } });
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ inputs: { repo: "D-Slave/dasibom", issue: 5 }, graph: FLOW.graph });
   });
 });

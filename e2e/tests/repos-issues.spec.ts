@@ -1,9 +1,9 @@
 // 레포 작업 공간: 첫 화면은 레포(왼쪽 레포 목록), 레포를 누르면 GitHub 이슈(가짜 gh, PR은 빠짐)와 이슈별 진행 상태,
-// 이슈를 누르면 이슈 상세. 이슈 상세에서 흐름을 골라 레포·이슈 번호가 채워진 실행 창으로 시작하고,
+// 이슈를 누르면 이슈 상세. 이슈 상세에서 흐름을 고르면 캔버스로 열려 노드를 이번 실행에만 고치고, 레포·이슈 번호가 채워진 실행 창으로 시작하고,
 // 같은 화면에서 진행 단계 줄·캔버스·승인 상자를 보고 승인한다. 왼쪽 목록에는 승인 대기 수가 보인다.
 // 이슈 화면의 설계 시작은 레포·이슈가 고정된 설계 양식을 열고, 시작하면 같은 이슈 화면으로 돌아온다.
 import { expect, test } from "@playwright/test";
-import { EXAMPLE_FLOW_NAME, openWithKey, putFakeApi, removeFakeApi, setClaudeScenario, state } from "./helpers";
+import { canvasNode, EXAMPLE_FLOW_NAME, openWithKey, putFakeApi, removeFakeApi, setClaudeScenario, state } from "./helpers";
 
 const ISSUES = "repos/octo/hello/issues";
 
@@ -60,6 +60,17 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     await expect(page.getByTestId("issue-body")).toContainText("add 함수 사용법을 적는다");
     await detail.getByTestId("issue-run").click();
     await page.getByTestId("flow-pick").getByRole("button", { name: EXAMPLE_FLOW_NAME }).click();
+
+    // 고른 흐름이 이슈 화면의 캔버스로 열린다: 노드 속성을 고치면 이번 실행에만 쓰고 원본은 그대로
+    await page.waitForURL(/\/repos\/run\/\?id=[0-9a-f]{32}&n=1&flow=[0-9a-f]{32}$/);
+    const flowId = new URL(page.url()).searchParams.get("flow") ?? "";
+    const toolbar = page.getByTestId("issue-run-toolbar");
+    await expect(toolbar).toContainText("octo/hello #1");
+    await canvasNode(page, "design").click();
+    await page.locator("#param-design-extraInstructions").fill("이번 실행만 쓰는 지시");
+    await expect(toolbar.getByTestId("run-copy-edited")).toBeVisible();
+    await expect(page.getByTestId("validation")).toHaveAttribute("data-valid", "true");
+    await toolbar.getByTestId("issue-run-start").click();
     const dialog = page.getByRole("dialog", { name: "실행 시작" });
     await expect(dialog.locator("#run-input-repo")).toHaveValue("octo/hello");
     await expect(dialog.locator("#run-input-issue")).toHaveValue("1");
@@ -68,6 +79,13 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     // 같은 이슈 화면에 실행이 들어온다: 진행 단계 줄 → 캔버스 → 승인 상자(캔버스 아래)
     await page.waitForURL(/\/repos\/issue\/\?id=[0-9a-f]{32}&n=1&run=[0-9a-f]{32}$/);
     const run = detail.getByTestId("run-detail");
+    const firstRunId = new URL(page.url()).searchParams.get("run") ?? "";
+    const runGraph = (await (await page.request.get(`${state().baseUrl}/api/runs/${firstRunId}`)).json()) as {
+      graph: { nodes: { id: string; params: Record<string, unknown> }[] };
+    };
+    expect(runGraph.graph.nodes.find((n) => n.id === "design")?.params.extraInstructions).toBe("이번 실행만 쓰는 지시");
+    const original = await (await page.request.get(`${state().baseUrl}/api/flows/${flowId}/export`)).text();
+    expect(original).not.toContain("이번 실행만 쓰는 지시");
     const approval = run.getByTestId("approval-box");
     await expect(approval).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("stage-line").locator('[data-node="approve"]')).toHaveAttribute("data-status", "WAITING_HUMAN");

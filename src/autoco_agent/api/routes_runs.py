@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any
@@ -31,6 +32,7 @@ from autoco_agent.runtime.executor import RunFinished, StepNotWaiting
 from autoco_agent.runtime.skill_apply import SkillUnavailable, freeze_skills, skill_lookup
 from autoco_agent.runtime.views import event_json, run_detail_json, run_summary_json, step_json
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 
 PING_SECONDS = 15.0
@@ -41,6 +43,8 @@ class RunCreate(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     inputs: dict[str, Any] = Field(default_factory=dict)
+    # 이번 실행에만 쓸 그래프(이슈 화면에서 노드를 고쳐 실행). 없으면 저장한 흐름 그대로. 흐름 원본은 바뀌지 않는다
+    graph: Graph | None = None
 
 
 class Decision(BaseModel):
@@ -125,7 +129,10 @@ async def start_run(flow_id: str, body: RunCreate, request: Request) -> dict[str
     flow = flows_repo.get_flow(services.db, flow_id)
     if flow is None:
         raise ApiError(404, "FLOW_NOT_FOUND")
-    return create_run_from(services, flow, flows_repo.graph_of(flow), body.inputs)
+    graph = body.graph if body.graph is not None else flows_repo.graph_of(flow)
+    if body.graph is not None:
+        log.info("run of flow %s uses an edited graph (%d nodes)", flow.id, len(graph.nodes))
+    return create_run_from(services, flow, graph, body.inputs)
 
 
 @router.get("/api/runs")

@@ -6,16 +6,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
-import { issueHref, rememberRepo } from "@/components/RepoLayout";
-import { RunStartDialog } from "@/components/RunStartDialog";
+import { ErrorBox, Notice, StatusBadge } from "@/components/common";
+import { issueHref, issueRunHref, rememberRepo } from "@/components/RepoLayout";
 import { ExternalLink } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
-import { errorText } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { LABEL_TRIGGER } from "@/lib/graph";
 import { useInterval, useLoad } from "@/lib/hooks";
-import type { BoardIssue, Flow, FlowSummary, IssueBoard, IssueRun } from "@/lib/types";
+import type { BoardIssue, FlowSummary, IssueBoard, IssueRun } from "@/lib/types";
 
 export type Phase = "none" | "active" | "waiting" | "done" | "stopped";
 
@@ -71,7 +69,6 @@ export function PhaseBadge({ phase }: { phase: Phase }) {
 
 export function RepoIssuesView({ repoId }: { repoId: string }) {
   const api = useApi();
-  const router = useRouter();
   const [state, setState] = useState<IssueBoard["state"]>("open");
   const [filter, setFilter] = useState<Phase | "all">("all");
   const [open, setOpen] = useState<Set<number>>(new Set());
@@ -256,65 +253,42 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
 
       {target && repo && (
         <IssueRunDialog
+          repoId={repoId}
           repo={repo.repo}
           issue={target}
           lastFlowId={target.runs[0]?.flowId ?? null}
           onClose={() => setTarget(null)}
-          onStarted={(runId) => router.push(issueHref(repoId, target.number, runId))}
         />
       )}
     </main>
   );
 }
 
-/** 이슈로 실행: 흐름을 고르면 그 흐름의 실행 창을 레포·이슈 번호를 채워 연다. */
+/** 이슈로 실행: 흐름을 고르면 그 흐름을 이슈 화면의 캔버스로 연다(노드를 더하고 고쳐 이번 실행에만 반영한 뒤 실행). */
 export function IssueRunDialog({
+  repoId,
   repo,
   issue,
   lastFlowId,
   onClose,
-  onStarted,
 }: {
+  repoId: string;
   repo: string;
   issue: BoardIssue;
   lastFlowId: string | null;
   onClose: () => void;
-  onStarted: (runId: string) => void;
 }) {
   const api = useApi();
-  const nodeTypes = useNodeTypes();
+  const router = useRouter();
   const flows = useLoad("flows", () => api.get<{ flows: FlowSummary[] }>("/api/flows"));
-  const [flow, setFlow] = useState<Flow | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const runnable = (flows.data?.flows ?? []).filter((f) => f.valid && f.trigger !== LABEL_TRIGGER);
   const ordered = [...runnable].sort((a, b) => Number(b.id === lastFlowId) - Number(a.id === lastFlowId));
 
-  const pick = async (summary: FlowSummary) => {
+  const pick = (summary: FlowSummary) => {
     setBusy(summary.id);
-    setError(null);
-    try {
-      setFlow(await api.get<Flow>(`/api/flows/${encodeURIComponent(summary.id)}`));
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(null);
-    }
+    router.push(issueRunHref(repoId, issue.number, summary.id));
   };
-
-  if (flow && nodeTypes.data) {
-    return (
-      <RunStartDialog
-        flowId={flow.id}
-        flowName={flow.name}
-        graph={flow.graph}
-        index={nodeTypes.data.index}
-        initialValues={{ repo, issue: issue.number }}
-        onClose={onClose}
-        onStarted={(run) => onStarted(run.id)}
-      />
-    );
-  }
 
   return (
     <div className="dialog-backdrop" role="presentation" onClick={onClose}>
@@ -333,7 +307,6 @@ export function IssueRunDialog({
           {repo} #{issue.number} <span className="issue-title">{issue.title}</span>
         </p>
         <ErrorBox error={flows.error} onRetry={flows.reload} />
-        {error && <Notice tone="bad">{error}</Notice>}
         {flows.data && ordered.length === 0 && (
           <p className="muted">
             바로 실행할 수 있는 흐름이 없습니다(라벨 트리거 흐름은 라벨로 시작합니다). <Link href="/flows/">흐름</Link>에서 만드세요.
@@ -342,7 +315,7 @@ export function IssueRunDialog({
         <ul className="flow-pick" data-testid="flow-pick">
           {ordered.map((summary) => (
             <li key={summary.id}>
-              <button type="button" className="btn flow-pick-item" onClick={() => void pick(summary)} disabled={busy !== null}>
+              <button type="button" className="btn flow-pick-item" onClick={() => pick(summary)} disabled={busy !== null}>
                 <strong>{summary.name}</strong>
                 {summary.id === lastFlowId && <span className="muted small"> · 지난번에 쓴 흐름</span>}
                 {busy === summary.id && <span className="muted small"> 여는 중…</span>}

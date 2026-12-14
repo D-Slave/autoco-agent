@@ -17,6 +17,7 @@ export function RunStartDialog({
   graph,
   index,
   initialValues,
+  sendGraph = false,
   onClose,
   onStarted,
 }: {
@@ -26,6 +27,8 @@ export function RunStartDialog({
   index: NodeTypeIndex;
   /** 미리 채울 입력(예: 이슈 보드의 레포·이슈 번호). 입력 칸에 있는 이름만 쓴다. */
   initialValues?: FormValues;
+  /** 저장한 흐름 대신 `graph`(이번 실행에만 고친 그래프)로 실행한다. */
+  sendGraph?: boolean;
   onClose: () => void;
   onStarted: (run: RunDetail) => void;
 }) {
@@ -60,7 +63,7 @@ export function RunStartDialog({
     setIssues([]);
     setBreach(null);
     try {
-      const run = await api.post<RunDetail>(`/api/flows/${encodeURIComponent(flowId)}/runs`, { inputs: values });
+      const run = await api.post<RunDetail>(`/api/flows/${encodeURIComponent(flowId)}/runs`, sendGraph ? { inputs: values, graph } : { inputs: values });
       onStarted(run);
     } catch (err) {
       if (err instanceof ApiError && err.code === "INVALID_RUN_INPUTS") setServerFields(err.fields);
