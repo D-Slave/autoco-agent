@@ -67,6 +67,9 @@ export function nameProblem(name: string): string | null {
   return null;
 }
 
+// 편집 캔버스 높이: 화면 높이에 맞춰 늘린다(위 메뉴·도구줄 몫을 빼고, 적어도 실행 상세 캔버스만큼). 팔레트·속성 칸도 같은 높이
+const EDITOR_CANVAS_HEIGHT = "max(32rem, calc(100vh - 13rem))";
+
 type Banner = { tone: "bad" | "warn" | "ok" | "info"; text: string } | null;
 
 /** 이슈 화면에서 연 편집: 고친 그래프는 이번 실행에만 쓰고 흐름 원본은 저장하지 않는다. */
@@ -502,6 +505,7 @@ function EditorBody({
           index={index}
           portTypes={portTypes}
           editable
+          height={EDITOR_CANVAS_HEIGHT}
           selectedNodeId={selected}
           onSelectNode={setSelected}
           selectedEdge={selectedEdge}
