@@ -457,7 +457,7 @@ textarea {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.6rem 0.75rem;
-  max-height: 40rem;
+  max-height: max(40rem, calc(100vh - 13rem));
   overflow: auto;
 }
 .palette h3 {
