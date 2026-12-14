@@ -109,6 +109,34 @@ def test_invalid_flow_and_inputs_are_rejected(api: TestClient) -> None:
     assert api.post("/api/flows/nope/runs", json={}).status_code == 404
 
 
+def test_run_with_an_edited_graph_leaves_the_flow_alone(api: TestClient) -> None:
+    flow_id = make_flow(api, chain("t.work"))
+    before = api.get(f"/api/flows/{flow_id}").json()
+    edited = chain("t.work", "t.work")
+    created = api.post(
+        f"/api/flows/{flow_id}/runs", json={"inputs": {"repo": "octo/hello", "issue": 3}, "graph": edited}
+    )
+    assert created.status_code == 201
+    run = created.json()
+    assert run["flowId"] == flow_id
+    assert [n["id"] for n in run["graph"]["nodes"]] == ["n0", "n1", "n2"]
+    assert len(run["steps"]) == 3
+    done = wait_status(api, run["id"], "SUCCEEDED")
+    assert [s["status"] for s in done["steps"]] == ["SUCCEEDED"] * 3
+
+    after = api.get(f"/api/flows/{flow_id}").json()
+    assert after["version"] == before["version"]
+    assert after["graph"] == before["graph"]
+
+    broken = chain("t.work", "t.work")
+    broken["edges"] = broken["edges"][:1]
+    response = api.post(
+        f"/api/flows/{flow_id}/runs", json={"inputs": {"repo": "a/b", "issue": 1}, "graph": broken}
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "FLOW_INVALID"
+
+
 def test_approve_reject_and_cancel_endpoints(api: TestClient) -> None:
     flow_id = make_flow(api, chain("t.human", "t.approved"))
     run = api.post(f"/api/flows/{flow_id}/runs", json={"inputs": {"repo": "a/b", "issue": 1}}).json()

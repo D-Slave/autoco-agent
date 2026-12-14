@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavailable } from "@/components/common";
 import { FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
+import { issueHref } from "@/components/RepoLayout";
 import { RunStartDialog } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
 import { SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
@@ -38,7 +39,7 @@ import { setLeaveGuard } from "@/lib/leaveGuard";
 import { RUNNER_STATE_TEXT, runnerState, runnerSummary } from "@/lib/runners";
 import { skillIdsFrom } from "@/lib/skills";
 import { defaultsOf, parseFormSchema, stringListFrom, validateValues, valuesFrom } from "@/lib/schema";
-import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, ToolInfo, Validation } from "@/lib/types";
+import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, RunDetail, ToolInfo, Validation } from "@/lib/types";
 
 const PERMISSION_TITLES: Record<string, string> = {
   READ_REPO: "레포 읽기",
@@ -53,6 +54,12 @@ export function exportHref(flowId: string): string {
   return `/api/flows/${encodeURIComponent(flowId)}/export`;
 }
 
+/** 새 흐름으로 저장할 때의 이름(100자 안). */
+export function copyName(name: string): string {
+  const suffix = " (이슈에서 고침)";
+  return [...name].slice(0, 100 - suffix.length).join("") + suffix;
+}
+
 export function nameProblem(name: string): string | null {
   const trimmed = name.trim();
   if (trimmed.length === 0) return "이름을 넣으세요";
@@ -61,6 +68,40 @@ export function nameProblem(name: string): string | null {
 }
 
 type Banner = { tone: "bad" | "warn" | "ok" | "info"; text: string } | null;
+
+/** 이슈 화면에서 연 편집: 고친 그래프는 이번 실행에만 쓰고 흐름 원본은 저장하지 않는다. */
+export interface IssueRunTarget {
+  repoId: string;
+  repo: string;
+  issue: number;
+}
+
+/** 이슈 화면의 흐름 실행: 고른 흐름을 캔버스로 열어 노드를 더하고 고친 뒤 이번 실행에만 반영해 실행한다. */
+export function IssueFlowEditor({ flowId, target }: { flowId: string; target: IssueRunTarget }) {
+  const api = useApi();
+  const nodeTypes = useNodeTypes();
+  const flow = useLoad<Flow>(`flow:${flowId}`, () => api.get<Flow>(`/api/flows/${encodeURIComponent(flowId)}`));
+  if (flow.error || nodeTypes.error) {
+    return (
+      <main>
+        <ErrorBox error={flow.error ?? nodeTypes.error} onRetry={flow.reload} />
+        <GuardedLink href={issueHref(target.repoId, target.issue)}>이슈로 돌아가기</GuardedLink>
+      </main>
+    );
+  }
+  if (!flow.data || !nodeTypes.data) return <p className="muted">불러오는 중…</p>;
+  return (
+    <EditorBody
+      key={flow.data.id}
+      initial={flow.data}
+      nodeTypes={nodeTypes.data.response.nodeTypes}
+      portTypes={nodeTypes.data.response.portTypes}
+      index={nodeTypes.data.index}
+      onReloaded={(f) => flow.setData(() => f)}
+      target={target}
+    />
+  );
+}
 
 export function FlowEditor({ flowId }: { flowId: string }) {
   const api = useApi();
@@ -95,12 +136,14 @@ function EditorBody({
   portTypes,
   index,
   onReloaded,
+  target = null,
 }: {
   initial: Flow;
   nodeTypes: NodeTypeSpec[];
   portTypes: PortTypeInfo[];
   index: NodeTypeIndex;
   onReloaded: (flow: Flow) => void;
+  target?: IssueRunTarget | null;
 }) {
   const api = useApi();
   const router = useRouter();
@@ -117,6 +160,8 @@ function EditorBody({
   const [saving, setSaving] = useState(false);
   const [showRun, setShowRun] = useState(false);
   const [fitKey, setFitKey] = useState(0);
+  const [copying, setCopying] = useState(false);
+  const [copied, setCopied] = useState<Flow | null>(null);
   const validateSeq = useRef(0);
 
   useLeaveGuard(dirty);
@@ -287,8 +332,61 @@ function EditorBody({
 
   const selectedNode = graph.nodes.find((n) => n.id === selected) ?? null;
 
+  // 이슈 화면 편집: 고친 그래프를 새 흐름으로 남긴다(원본은 그대로)
+  const saveAsNew = async () => {
+    setCopying(true);
+    setBanner(null);
+    try {
+      const created = await api.post<Flow>("/api/flows", { name: copyName(saved.name), graph });
+      setCopied(created);
+    } catch (err) {
+      setBanner({ tone: "bad", text: errorText(err) });
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const startRun = (run: RunDetail) => {
+    setDirty(false);
+    setLeaveGuard(null);
+    if (target) router.push(issueHref(target.repoId, target.issue, run.id));
+    else router.push(`/runs/detail/?id=${encodeURIComponent(run.id)}`);
+  };
+
+  const toolbar = target ? (
+    <div className="editor-toolbar" data-testid="issue-run-toolbar">
+      <GuardedLink href={issueHref(target.repoId, target.issue)} className="btn btn-small">
+        ← 이슈로
+      </GuardedLink>
+      <strong className="flow-name-text">{saved.name}</strong>
+      <span className="muted small">
+        {target.repo} #{target.issue}
+      </span>
+      {dirty && (
+        <span className="badge tone-warn" data-testid="run-copy-edited">
+          이번 실행용으로 고침
+        </span>
+      )}
+      <span className="spacer" />
+      <button type="button" className="btn" onClick={() => void saveAsNew()} disabled={copying || !dirty} title="고친 흐름을 새 흐름으로 저장합니다(원본은 그대로)">
+        {copying ? "저장하는 중…" : "새 흐름으로 저장"}
+      </button>
+      <button
+        type="button"
+        className="btn btn-primary"
+        data-testid="issue-run-start"
+        onClick={() => setShowRun(true)}
+        disabled={!validation.valid}
+        title={!validation.valid ? "검증 문제를 고치세요" : undefined}
+      >
+        실행
+      </button>
+    </div>
+  ) : null;
+
   return (
     <main className="editor">
+      {toolbar ?? (
       <div className="editor-toolbar">
         <GuardedLink href="/flows/" className="btn btn-small">
           ← 목록
@@ -351,7 +449,20 @@ function EditorBody({
           지우기
         </button>
       </div>
-      {saved.imported && (
+      )}
+      {target && (
+        <Notice tone="info">
+          노드를 더하고 고친 내용은 <strong>이번 실행에만</strong> 쓰고, 흐름 원본은 바뀌지 않습니다. 남기려면 <strong>새 흐름으로 저장</strong>하세요.
+        </Notice>
+      )}
+      {copied && (
+        <Notice tone="ok">
+          <span data-testid="run-copy-saved">
+            새 흐름 <GuardedLink href={`/flows/edit/?id=${encodeURIComponent(copied.id)}`}>{copied.name}</GuardedLink>으로 저장했습니다.
+          </span>
+        </Notice>
+      )}
+      {!target && saved.imported && (
         <Notice tone="warn">
           가져온 흐름입니다. 추가 지시·스킬은 모델 지시문이 되니 노드마다 읽어 보고 저장하세요. 저장하면 이 표시가 사라집니다.
         </Notice>
@@ -439,7 +550,7 @@ function EditorBody({
               되돌림(↺) 입력으로 이으면 되돌림 연결(점선)이 됩니다.
             </p>
           )}
-          <ValidationList validation={validation} onSelect={setSelected} />
+          <ValidationList validation={validation} onSelect={setSelected} runCopy={target !== null} />
         </aside>
       </div>
 
@@ -447,10 +558,12 @@ function EditorBody({
         <RunStartDialog
           flowId={saved.id}
           flowName={saved.name}
-          graph={saved.graph}
+          graph={target ? graph : saved.graph}
           index={index}
+          initialValues={target ? { repo: target.repo, issue: target.issue } : undefined}
+          sendGraph={target !== null}
           onClose={() => setShowRun(false)}
-          onStarted={(run) => router.push(`/runs/detail/?id=${encodeURIComponent(run.id)}`)}
+          onStarted={startRun}
         />
       )}
     </main>
@@ -694,12 +807,12 @@ function EdgeProperties({
   );
 }
 
-function ValidationList({ validation, onSelect }: { validation: Validation; onSelect: (nodeId: string) => void }) {
+function ValidationList({ validation, onSelect, runCopy }: { validation: Validation; onSelect: (nodeId: string) => void; runCopy: boolean }) {
   return (
     <section className="validation" data-testid="validation" data-valid={validation.valid ? "true" : "false"}>
       <h3>검증</h3>
       {validation.valid ? (
-        <p className="ok-text">문제 없음. 저장하면 실행할 수 있습니다.</p>
+        <p className="ok-text">{runCopy ? "문제 없음. 실행할 수 있습니다." : "문제 없음. 저장하면 실행할 수 있습니다."}</p>
       ) : (
         <ul className="issue-list">
           {validation.issues.map((issue, i) => (
