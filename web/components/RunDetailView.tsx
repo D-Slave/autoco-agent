@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ApprovalBox } from "@/components/ApprovalBox";
 import { useLimits } from "@/components/BudgetViews";
 import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
-import { FlowCanvas } from "@/components/FlowCanvas";
+import { CANVAS_HEIGHT, FlowCanvas } from "@/components/FlowCanvas";
 import { useRepos } from "@/components/RepoInput";
 import { issueHref } from "@/components/RepoLayout";
 import { CheckResults, OutputValue, type StepRef } from "@/components/RunValues";
@@ -84,8 +84,19 @@ export function issuePageOf(inputs: Record<string, unknown>, repos: Repo[]): { h
   return found ? { href: issueHref(found.id, issue), label: `${found.repo} #${issue}` } : null;
 }
 
-/** 실행 상세. `embedded`면 이슈 화면 안에 넣는 모양(제목이 한 단계 낮고 main이 아님). `onChange`는 실행·단계 상태가 바뀔 때. */
-export function RunDetailView({ runId, embedded = false, onChange }: { runId: string; embedded?: boolean; onChange?: () => void }) {
+/** 실행 상세. `embedded`면 이슈 화면 안에 넣는 모양(제목이 한 단계 낮고 main이 아님, 단계 표는 캔버스 아래, `actions`는 머리 줄 단추).
+ * `onChange`는 실행·단계 상태가 바뀔 때. */
+export function RunDetailView({
+  runId,
+  embedded = false,
+  onChange,
+  actions,
+}: {
+  runId: string;
+  embedded?: boolean;
+  onChange?: () => void;
+  actions?: ReactNode;
+}) {
   const api = useApi();
   const repos = useRepos(!embedded);
   const nodeTypes = useNodeTypes();
@@ -207,6 +218,7 @@ export function RunDetailView({ runId, embedded = false, onChange }: { runId: st
           )}
         </div>
         <div className="row">
+          {actions}
           <StatusBadge status={run.status} />
           <span className={`stream stream-${state.stream}`} data-testid="stream-status">
             {STREAM_LABELS[state.stream]}
@@ -231,7 +243,7 @@ export function RunDetailView({ runId, embedded = false, onChange }: { runId: st
             statusByNode={statusByNode}
             iterationByNode={iterationByNode}
             loops={run.loops}
-            height="24rem"
+            height={CANVAS_HEIGHT}
           />
         ) : (
           <ErrorBox error={nodeTypes.error} onRetry={nodeTypes.reload} />
@@ -245,6 +257,10 @@ export function RunDetailView({ runId, embedded = false, onChange }: { runId: st
               index={nodeTypes.data.index}
               portTypes={nodeTypes.data.response.portTypes}
             />
+          ) : embedded ? (
+            <p className="muted small" data-testid="run-side-hint">
+              캔버스에서 노드를 누르면 그 단계의 입력·결과·로그가 여기 보입니다. 단계 표는 캔버스 아래에 있습니다.
+            </p>
           ) : (
             <StepTable steps={run.steps} onSelect={setSelected} />
           )}
@@ -284,6 +300,7 @@ export function RunDetailView({ runId, embedded = false, onChange }: { runId: st
         );
       })}
 
+      {embedded && <StepTable steps={run.steps} onSelect={setSelected} below />}
       <dl className="kv small">
         {Object.entries(run.inputs).map(([key, value]) => (
           <div key={key}>
@@ -312,9 +329,9 @@ export function RunDetailView({ runId, embedded = false, onChange }: { runId: st
   );
 }
 
-function StepTable({ steps, onSelect }: { steps: Step[]; onSelect: (nodeId: string) => void }) {
+function StepTable({ steps, onSelect, below = false }: { steps: Step[]; onSelect: (nodeId: string) => void; below?: boolean }) {
   return (
-    <section>
+    <section className={below ? "step-table-below" : undefined} data-testid={below ? "step-table" : undefined}>
       <h3>단계</h3>
       <ul className="step-list">
         {steps.map((step) => (
@@ -323,6 +340,7 @@ function StepTable({ steps, onSelect }: { steps: Step[]; onSelect: (nodeId: stri
               {step.nodeId}
             </button>{" "}
             <StatusBadge status={step.status} />
+            {step.startedAt && <span className="muted small"> {formatDuration(step.startedAt, step.finishedAt)}</span>}
             {(step.iteration ?? 0) > 0 && <span className="iteration-tag">회차 {(step.iteration ?? 0) + 1}</span>}
             {step.skippedBranch && <span className="muted small"> 갈래가 아니라 건너뜀</span>}
             {step.nodeType === WAIT_CI && step.status === "RUNNING" && <span className="muted small"> CI 기다리는 중…</span>}

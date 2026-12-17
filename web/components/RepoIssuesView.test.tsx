@@ -115,9 +115,10 @@ describe("이슈 보드", () => {
     expect(calls.map((c) => c.url)).toContain(`/api/repos/${REPO_ID}/issues?state=closed`);
   });
 
-  it("이슈에서 흐름을 고르면 그 흐름을 이슈 화면의 캔버스(이번 실행용 편집)로 연다", async () => {
-    const { wrapper } = fakeApi({
+  it("이슈에서 흐름을 누르면 레포·이슈 번호를 채워 바로 실행하고 이슈 화면으로 간다", async () => {
+    const { wrapper, calls } = fakeApi({
       [`GET /api/repos/${REPO_ID}/issues`]: BOARD,
+      "GET /api/node-types": nodeTypes,
       "GET /api/flows": {
         flows: [
           { id: "flow-label", name: "라벨 흐름", version: 1, nodeCount: 1, valid: true, createdAt: null, updatedAt: null, trigger: "trigger.issue_label" },
@@ -125,6 +126,8 @@ describe("이슈 보드", () => {
           { id: "flow-1", name: "설계 흐름", version: 1, nodeCount: 1, valid: true, createdAt: null, updatedAt: null, trigger: "trigger.manual" },
         ],
       },
+      "GET /api/flows/flow-1": FLOW,
+      "POST /api/flows/flow-1/runs": { status: 201, body: { id: "new-run" } },
     });
     render(<RepoIssuesView repoId={REPO_ID} />, { wrapper });
     const table = await screen.findByTestId("issue-table");
@@ -133,8 +136,12 @@ describe("이슈 보드", () => {
     await waitFor(() => expect(pick.textContent).toContain("설계 흐름"));
     expect(pick.textContent).not.toContain("라벨 흐름");
     expect(pick.textContent).not.toContain("고칠 흐름");
+    // 고쳐서 실행: 이슈 화면에 그 흐름의 캔버스를 연다
+    expect(within(pick).getByTestId("flow-pick-edit").getAttribute("href")).toBe(`/repos/issue/?id=${REPO_ID}&n=5&edit=flow-1`);
+    await waitFor(() => expect((within(pick).getByText("설계 흐름").closest("button") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(pick).getByText("설계 흐름"));
-    expect(push).toHaveBeenCalledWith(`/repos/run/?id=${REPO_ID}&n=5&flow=flow-1`);
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/repos/issue/?id=${REPO_ID}&n=5&run=new-run`));
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ inputs: { repo: "D-Slave/dasibom", issue: 5 } });
   });
 
   it("실행 창은 이번 실행용으로 고친 그래프를 함께 보낸다(sendGraph)", async () => {

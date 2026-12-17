@@ -6,14 +6,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { ErrorBox, Notice, StatusBadge } from "@/components/common";
-import { issueHref, issueRunHref, rememberRepo } from "@/components/RepoLayout";
+import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
+import { issueEditHref, issueHref, rememberRepo } from "@/components/RepoLayout";
+import { useQuickRun } from "@/components/RunStartDialog";
 import { ExternalLink } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
 import { formatTime } from "@/lib/format";
 import { LABEL_TRIGGER } from "@/lib/graph";
 import { useInterval, useLoad } from "@/lib/hooks";
-import type { BoardIssue, FlowSummary, IssueBoard, IssueRun } from "@/lib/types";
+import type { BoardIssue, Flow, FlowSummary, IssueBoard, IssueRun, RunDetail } from "@/lib/types";
 
 export type Phase = "none" | "active" | "waiting" | "done" | "stopped";
 
@@ -265,6 +266,12 @@ export function RepoIssuesView({ repoId }: { repoId: string }) {
 }
 
 /** 이슈로 실행: 흐름을 고르면 그 흐름을 이슈 화면의 캔버스로 연다(노드를 더하고 고쳐 이번 실행에만 반영한 뒤 실행). */
+/** 사람이 바로 실행할 수 있는 흐름: 검증을 통과했고 라벨 트리거가 아닌 것. */
+export function runnableFlows(flows: FlowSummary[]): FlowSummary[] {
+  return flows.filter((f) => f.valid && f.trigger !== LABEL_TRIGGER);
+}
+
+/** 이슈 목록의 실행: 흐름을 누르면 레포·이슈 번호를 채워 바로 시작하고 이슈 화면에서 그 실행을 본다. "고쳐서 실행"은 이슈 화면에 캔버스를 연다. */
 export function IssueRunDialog({
   repoId,
   repo,
@@ -280,14 +287,22 @@ export function IssueRunDialog({
 }) {
   const api = useApi();
   const router = useRouter();
+  const nodeTypes = useNodeTypes();
   const flows = useLoad("flows", () => api.get<{ flows: FlowSummary[] }>("/api/flows"));
   const [busy, setBusy] = useState<string | null>(null);
-  const runnable = (flows.data?.flows ?? []).filter((f) => f.valid && f.trigger !== LABEL_TRIGGER);
+  const quick = useQuickRun((run: RunDetail) => router.push(issueHref(repoId, issue.number, run.id)));
+  const runnable = runnableFlows(flows.data?.flows ?? []);
   const ordered = [...runnable].sort((a, b) => Number(b.id === lastFlowId) - Number(a.id === lastFlowId));
 
-  const pick = (summary: FlowSummary) => {
+  const pick = async (summary: FlowSummary) => {
+    if (!nodeTypes.data) return;
     setBusy(summary.id);
-    router.push(issueRunHref(repoId, issue.number, summary.id));
+    try {
+      const flow = await api.get<Flow>(`/api/flows/${encodeURIComponent(summary.id)}`);
+      await quick.start({ flowId: flow.id, flowName: flow.name, graph: flow.graph, index: nodeTypes.data.index, initialValues: { repo, issue: issue.number } });
+    } finally {
+      setBusy(null);
+    }
   };
 
   return (
@@ -302,7 +317,7 @@ export function IssueRunDialog({
           if (e.key === "Escape") onClose();
         }}
       >
-        <h2 id="issue-run-title">흐름 고르기</h2>
+        <h2 id="issue-run-title">흐름 골라 실행</h2>
         <p className="muted">
           {repo} #{issue.number} <span className="issue-title">{issue.title}</span>
         </p>
@@ -312,14 +327,24 @@ export function IssueRunDialog({
             바로 실행할 수 있는 흐름이 없습니다(라벨 트리거 흐름은 라벨로 시작합니다). <Link href="/flows/">흐름</Link>에서 만드세요.
           </p>
         )}
+        {quick.view}
         <ul className="flow-pick" data-testid="flow-pick">
           {ordered.map((summary) => (
             <li key={summary.id}>
-              <button type="button" className="btn flow-pick-item" onClick={() => pick(summary)} disabled={busy !== null}>
+              <button
+                type="button"
+                className="btn flow-pick-item"
+                onClick={() => void pick(summary)}
+                disabled={busy !== null || !nodeTypes.data}
+                title={`${repo} #${issue.number}로 바로 실행합니다`}
+              >
                 <strong>{summary.name}</strong>
                 {summary.id === lastFlowId && <span className="muted small"> · 지난번에 쓴 흐름</span>}
-                {busy === summary.id && <span className="muted small"> 여는 중…</span>}
+                {busy === summary.id && <span className="muted small"> 시작하는 중…</span>}
               </button>
+              <Link href={issueEditHref(repoId, issue.number, summary.id)} className="small" data-testid="flow-pick-edit">
+                고쳐서 실행
+              </Link>
             </li>
           ))}
         </ul>

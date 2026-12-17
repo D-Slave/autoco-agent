@@ -1,5 +1,5 @@
 // 레포 작업 공간: 왼쪽 레포 목록(승인 대기·진행 중 수), 첫 화면이 마지막 레포로 가기, 이슈 상세(본문·흐름 실행·진행 단계 줄).
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IssueDetailView, stageLine } from "@/components/IssueDetailView";
 import { RepoHome, RepoLayout } from "@/components/RepoLayout";
@@ -25,6 +25,14 @@ vi.mock("next/link", () => ({
   ),
 }));
 
+// 편집 캔버스(React Flow)가 크기를 재는 데 쓴다: jsdom에는 없다
+class NoResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver ??= NoResizeObserver as unknown as typeof ResizeObserver;
+
 beforeEach(() => window.localStorage.clear());
 afterEach(() => {
   cleanup();
@@ -36,6 +44,16 @@ function repo(id: string, name: string, runs = { waiting: 0, active: 0 }): Repo 
 }
 
 const A = repo("a".repeat(32), "D-Slave/dasibom", { waiting: 1, active: 2 });
+
+const FLOW = {
+  id: "flow-1",
+  name: "설계 흐름",
+  version: 1,
+  graph: { nodes: [{ id: "trigger", type: "trigger.manual", typeVersion: 1, params: {}, position: { x: 0, y: 0 } }], edges: [] },
+  validation: { valid: true, issues: [] },
+  createdAt: null,
+  updatedAt: null,
+};
 const B = repo("b".repeat(32), "octo/hello");
 
 describe("왼쪽 레포 목록", () => {
@@ -92,22 +110,52 @@ describe("이슈 상세", () => {
     runs: [] as IssueRun[],
   };
 
-  it("실행이 없으면 본문을 펼쳐 보이고, 흐름 실행 창을 연다", async () => {
+  it("실행이 없으면 지난번 흐름(없으면 첫 흐름)을 편집 캔버스로 열고, 본문은 접어 둔다", async () => {
+    const { wrapper } = fakeApi({
+      [`GET /api/repos/${A.id}/issues/2`]: { repo: A, issue: ISSUE },
+      "GET /api/node-types": nodeTypes,
+      "GET /api/flows": {
+        flows: [
+          { id: "flow-label", name: "라벨 흐름", version: 1, nodeCount: 1, valid: true, createdAt: null, updatedAt: null, trigger: "trigger.issue_label" },
+          { id: "flow-1", name: "설계 흐름", version: 1, nodeCount: 1, valid: true, createdAt: null, updatedAt: null, trigger: "trigger.manual" },
+        ],
+      },
+      "GET /api/flows/flow-1": FLOW,
+    });
+    render(<IssueDetailView repoId={A.id} number={2} runId={null} />, { wrapper });
+    const detail = await screen.findByTestId("issue-detail");
+    expect(detail.textContent).toContain("SNS 공유 카드");
+    expect(screen.getByTestId("issue-body").hasAttribute("open")).toBe(false);
+    expect(screen.getByTestId("issue-body").querySelector("script")).toBeNull();
+    expect(screen.getByTestId("issue-body").textContent).toContain("<script>x</script> 카드 공유");
+    expect(window.localStorage.getItem("autoco.lastRepo")).toBe(A.id);
+    expect(await screen.findByTestId("issue-no-runs")).toBeTruthy();
+    const picker = (await screen.findByTestId("issue-run-flow")) as HTMLSelectElement;
+    expect(picker.value).toBe("flow-1");
+    expect([...picker.options].map((o) => o.value)).toEqual(["flow-1"]);
+    // 오른쪽 칸은 노드 추가 메뉴, 실행이 없으니 편집 닫기는 없다
+    const side = await screen.findByTestId("issue-side-panel");
+    expect(within(side).getByTestId("palette").textContent).toContain("노드 추가");
+    expect(screen.queryByTestId("issue-run-edit-close")).toBeNull();
+  });
+
+  it("바로 실행할 흐름이 없으면 흐름 화면으로 안내한다", async () => {
     const { wrapper } = fakeApi({
       [`GET /api/repos/${A.id}/issues/2`]: { repo: A, issue: ISSUE },
       "GET /api/node-types": nodeTypes,
       "GET /api/flows": { flows: [] },
     });
     render(<IssueDetailView repoId={A.id} number={2} runId={null} />, { wrapper });
-    const detail = await screen.findByTestId("issue-detail");
-    expect(detail.textContent).toContain("SNS 공유 카드");
-    expect(screen.getByTestId("issue-body").hasAttribute("open")).toBe(true);
-    expect(screen.getByTestId("issue-body").querySelector("script")).toBeNull();
-    expect(screen.getByTestId("issue-body").textContent).toContain("<script>x</script> 카드 공유");
-    expect(screen.getByTestId("issue-no-runs")).toBeTruthy();
-    expect(window.localStorage.getItem("autoco.lastRepo")).toBe(A.id);
-    fireEvent.click(screen.getByTestId("issue-run"));
-    expect(await screen.findByRole("dialog", { name: "흐름 고르기" })).toBeTruthy();
+    expect((await screen.findByTestId("issue-no-flows")).textContent).toContain("흐름");
+  });
+
+  it("이슈 화면에서는 왼쪽 레포 목록을 숨긴다", () => {
+    pathname = "/repos/issue/";
+    const { wrapper } = fakeApi({ "GET /api/repos": { repos: [A] }, "GET /api/setup": { items: [], done: true } });
+    render(<RepoLayout>본문</RepoLayout>, { wrapper });
+    expect(screen.queryByTestId("repo-side")).toBeNull();
+    expect(screen.getByText("본문")).toBeTruthy();
+    pathname = "/repos/detail/";
   });
 
   it("진행 단계 줄은 시작·실행기·스킬 노드를 빼고 노드 이름으로", () => {

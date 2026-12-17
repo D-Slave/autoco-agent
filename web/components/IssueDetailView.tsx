@@ -3,7 +3,8 @@
 // 이슈 상세(설계 `docs/specs/2026-12-14-repo-workspace.md`): 이슈 머리, [흐름 실행], 진행 단계 줄, 지금 보는 실행(캔버스·승인 상자),
 // 이 이슈의 실행 기록, 이슈 본문(접힘). 이슈 글은 신뢰하지 않는 글이라 글자로만 그린다.
 
-import { Fragment, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { checksHref, missingChecks } from "@/components/ChecksConfigDialog";
 import { ErrorBox, Notice, StatusBadge, useNodeTypes } from "@/components/common";
@@ -11,14 +12,14 @@ import { IssueFlowEditor } from "@/components/FlowEditor";
 import { Markdown } from "@/components/Markdown";
 import { NewDesignView } from "@/components/NewDesignView";
 import { issueDesignHref, issueHref, rememberRepo, repoHref } from "@/components/RepoLayout";
-import { IssueRunDialog, PhaseBadge, phaseOf } from "@/components/RepoIssuesView";
+import { PhaseBadge, phaseOf, runnableFlows } from "@/components/RepoIssuesView";
 import { RunDetailView } from "@/components/RunDetailView";
 import { ExternalLink } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
 import { formatTime, toneOf } from "@/lib/format";
 import { specOf, type NodeTypeIndex } from "@/lib/graph";
 import { useInterval, useLoad } from "@/lib/hooks";
-import type { IssueDetail, IssueRun } from "@/lib/types";
+import type { Graph, FlowSummary, IssueDetail, IssueRun, RunDetail } from "@/lib/types";
 
 const POLL_MS = 15_000;
 // 진행 단계 줄에서 빼는 노드(시작·실행기·스킬 고르기는 일의 단계가 아니다)
@@ -47,14 +48,36 @@ export function stageLine(run: IssueRun, index: NodeTypeIndex | undefined): { no
     }));
 }
 
-export function IssueDetailView({ repoId, number, runId }: { repoId: string; number: number; runId: string | null }) {
+export function IssueDetailView({
+  repoId,
+  number,
+  runId,
+  editFlowId = null,
+}: {
+  repoId: string;
+  number: number;
+  runId: string | null;
+  /** 처음부터 캔버스를 열어 둘 흐름(이슈 목록의 "고쳐서 실행") */
+  editFlowId?: string | null;
+}) {
   const api = useApi();
+  const router = useRouter();
   const nodeTypes = useNodeTypes();
-  const [running, setRunning] = useState(false);
   const detail = useLoad(`issue:${repoId}:${number}`, () =>
     api.get<IssueDetail>(`/api/repos/${encodeURIComponent(repoId)}/issues/${number}`),
   );
   useEffect(() => rememberRepo(repoId), [repoId]);
+  // 편집 상태: 고른 흐름(또는 지난 실행의 그래프)을 캔버스에서 고친다. null이면 실행 보기(실행이 없으면 편집)
+  const [edit, setEdit] = useState<EditSource | null>(editFlowId ? { flowId: editFlowId, key: 0 } : null);
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState<unknown>(null);
+  // 다른 실행을 고르면(실행 기록·시작) 실행 보기로
+  const lastRunId = useRef(runId);
+  useEffect(() => {
+    if (lastRunId.current === runId) return;
+    lastRunId.current = runId;
+    setEdit(null);
+  }, [runId]);
   const issue = detail.data?.issue;
   const runs = issue?.runs ?? [];
   const selected = runs.find((run) => run.id === runId) ?? runs[0] ?? null;
@@ -74,7 +97,23 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
   if (!detail.data || !issue) return <p className="muted">불러오는 중…</p>;
 
   const repo = detail.data.repo;
-  const stages = selected ? stageLine(selected, nodeTypes.data?.index) : [];
+  const editing = edit !== null || shownRunId === null;
+  const stages = selected && !editing ? stageLine(selected, nodeTypes.data?.index) : [];
+  const lastFlowId = runs[0]?.flowId ?? null;
+
+  // 지난 실행의 그래프(그 실행에 고친 것 포함)를 편집으로 연다
+  const reopen = async (id: string) => {
+    setReopening(true);
+    setReopenError(null);
+    try {
+      const run = await api.get<RunDetail>(`/api/runs/${encodeURIComponent(id)}`);
+      setEdit((current) => ({ flowId: run.flowId, flowName: run.flowName, graph: run.graph, key: (current?.key ?? 0) + 1 }));
+    } catch (err) {
+      setReopenError(err);
+    } finally {
+      setReopening(false);
+    }
+  };
   return (
     <main className="issue-detail" data-testid="issue-detail" data-issue={issue.number}>
       <p className="small breadcrumb">
@@ -107,9 +146,6 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
           <GuardedLink href={issueDesignHref(repoId, number)} className="btn" testId="issue-design">
             설계 시작
           </GuardedLink>
-          <button type="button" className="btn btn-primary" onClick={() => setRunning(true)} data-testid="issue-run">
-            흐름 실행
-          </button>
         </div>
       </div>
 
@@ -121,11 +157,6 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
           </span>
         </Notice>
       )}
-
-      <details className="issue-body" open={runs.length === 0} data-testid="issue-body">
-        <summary>이슈 내용</summary>
-        {issue.body.trim() ? <Markdown text={issue.body} /> : <p className="muted small">본문이 없습니다.</p>}
-      </details>
 
       {stages.length > 0 && (
         <ol className="stage-line" aria-label="진행 단계" data-testid="stage-line">
@@ -144,12 +175,38 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
         </ol>
       )}
 
-      {shownRunId ? (
-        <RunDetailView key={shownRunId} runId={shownRunId} embedded onChange={detail.reload} />
+      {editing ? (
+        <IssueEditWorkspace
+          repo={repo.repo}
+          issue={issue.number}
+          lastFlowId={lastFlowId}
+          source={edit}
+          firstRun={runs.length === 0}
+          onPick={(flowId) => setEdit((current) => ({ flowId, key: (current?.key ?? 0) + 1 }))}
+          onStarted={(run) => {
+            setEdit(null);
+            detail.reload();
+            router.push(issueHref(repoId, number, run.id));
+          }}
+          onClose={shownRunId ? () => setEdit(null) : undefined}
+        />
       ) : (
-        <p className="muted" data-testid="issue-no-runs">
-          아직 이 이슈로 돌린 실행이 없습니다. <strong>설계 시작</strong>이나 <strong>흐름 실행</strong>으로 시작하세요.
-        </p>
+        shownRunId && (
+          <>
+            <ErrorBox error={reopenError} />
+            <RunDetailView
+              key={shownRunId}
+              runId={shownRunId}
+              embedded
+              onChange={detail.reload}
+              actions={
+                <button type="button" className="btn" data-testid="issue-reedit" onClick={() => void reopen(shownRunId)} disabled={reopening}>
+                  {reopening ? "여는 중…" : "다시 고쳐 실행"}
+                </button>
+              }
+            />
+          </>
+        )
       )}
 
       {runs.length > 0 && (
@@ -179,9 +236,10 @@ export function IssueDetailView({ repoId, number, runId }: { repoId: string; num
         </section>
       )}
 
-      {running && (
-        <IssueRunDialog repoId={repoId} repo={repo.repo} issue={issue} lastFlowId={runs[0]?.flowId ?? null} onClose={() => setRunning(false)} />
-      )}
+      <details className="issue-body" data-testid="issue-body">
+        <summary>이슈 내용</summary>
+        {issue.body.trim() ? <Markdown text={issue.body} /> : <p className="muted small">본문이 없습니다.</p>}
+      </details>
     </main>
   );
 }
@@ -219,31 +277,80 @@ export function IssueDesignView({ repoId, number }: { repoId: string; number: nu
   );
 }
 
-/** 이슈 화면의 흐름 실행: 고른 흐름을 캔버스로 열어, 노드를 더하고 고친 그래프로 이번 실행만 시작한다. */
-export function IssueFlowRunView({ repoId, number, flowId }: { repoId: string; number: number; flowId: string }) {
+/** 편집으로 열 흐름. `graph`가 있으면 흐름 대신 그 그래프(지난 실행을 다시 고쳐 실행). `key`가 바뀌면 캔버스를 새로 연다. */
+interface EditSource {
+  flowId: string;
+  flowName?: string;
+  graph?: Graph;
+  key: number;
+}
+
+/** 이슈 화면의 편집 캔버스: 흐름을 골라(처음은 지난번에 쓴 흐름) 바로 고치고, [실행]하면 레포·이슈 번호를 채워 시작한다.
+ * 오른쪽 칸은 노드 추가 메뉴(노드를 누르면 속성). 고친 것은 이번 실행에만 쓴다. */
+function IssueEditWorkspace({
+  repo,
+  issue,
+  lastFlowId,
+  source,
+  firstRun,
+  onPick,
+  onStarted,
+  onClose,
+}: {
+  repo: string;
+  issue: number;
+  lastFlowId: string | null;
+  source: EditSource | null;
+  firstRun: boolean;
+  onPick: (flowId: string) => void;
+  onStarted: (run: RunDetail) => void;
+  onClose?: () => void;
+}) {
   const api = useApi();
-  const detail = useLoad(`issue:${repoId}:${number}`, () =>
-    api.get<IssueDetail>(`/api/repos/${encodeURIComponent(repoId)}/issues/${number}`),
-  );
-  useEffect(() => rememberRepo(repoId), [repoId]);
-  if (detail.error && !detail.data) {
+  const flows = useLoad("flows", () => api.get<{ flows: FlowSummary[] }>("/api/flows"));
+  const runnable = runnableFlows(flows.data?.flows ?? []);
+  const fallback = runnable.find((f) => f.id === lastFlowId) ?? runnable[0];
+  const flowId = source?.flowId ?? fallback?.id ?? null;
+  // 지난 실행의 흐름이 지금 바로 실행할 수 없는 흐름이어도(라벨 트리거 등) 고르기에 보인다
+  const options =
+    flowId && !runnable.some((f) => f.id === flowId) ? [{ id: flowId, name: source?.flowName ?? flowId }, ...runnable] : runnable;
+
+  if (flows.error) return <ErrorBox error={flows.error} onRetry={flows.reload} />;
+  if (!flows.data) return <p className="muted">불러오는 중…</p>;
+  if (!flowId) {
     return (
-      <main>
-        <ErrorBox error={detail.error} onRetry={detail.reload} />
-        <GuardedLink href={issueHref(repoId, number)}>이슈로 돌아가기</GuardedLink>
-      </main>
+      <p className="muted" data-testid="issue-no-flows">
+        바로 실행할 수 있는 흐름이 없습니다(라벨 트리거 흐름은 라벨로 시작합니다). <GuardedLink href="/flows/">흐름</GuardedLink>에서 만드세요.
+      </p>
     );
   }
-  if (!detail.data) return <p className="muted">불러오는 중…</p>;
-  const { repo, issue } = detail.data;
+  const picker = (
+    <span className="row issue-flow-picker">
+      <label htmlFor="issue-run-flow" className="small">
+        흐름
+      </label>
+      <select id="issue-run-flow" data-testid="issue-run-flow" value={flowId} onChange={(e) => onPick(e.target.value)}>
+        {options.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.name}
+            {f.id === lastFlowId ? " (지난번에 쓴 흐름)" : ""}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
   return (
-    <div data-testid="issue-flow-run">
-      <p className="small breadcrumb">
-        <GuardedLink href={repoHref(repoId)}>{repo.repo}</GuardedLink> <span className="muted">›</span>{" "}
-        <GuardedLink href={issueHref(repoId, number)}>#{issue.number}</GuardedLink> <span className="muted">›</span> 흐름 실행{" "}
-        <span className="issue-title muted">{issue.title}</span>
-      </p>
-      <IssueFlowEditor flowId={flowId} target={{ repoId, repo: repo.repo, issue: issue.number }} />
+    <div data-testid="issue-workspace">
+      {firstRun && (
+        <p className="muted small" data-testid="issue-no-runs">
+          아직 이 이슈로 돌린 실행이 없습니다. 흐름을 고르고 필요하면 캔버스에서 고친 뒤 <strong>실행</strong>하세요.
+        </p>
+      )}
+      <IssueFlowEditor
+        key={`${flowId}:${source?.key ?? 0}`}
+        flowId={flowId}
+        target={{ repo, issue, picker, initialGraph: source?.graph, onStarted, onClose }}
+      />
     </div>
   );
 }

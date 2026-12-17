@@ -1,12 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavailable } from "@/components/common";
-import { FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
-import { issueHref } from "@/components/RepoLayout";
-import { RunStartDialog } from "@/components/RunStartDialog";
+import { CANVAS_HEIGHT, FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
+import { RunStartDialog, useQuickRun } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
 import { SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
 import { StringListField } from "@/components/StringListField";
@@ -67,29 +66,31 @@ export function nameProblem(name: string): string | null {
   return null;
 }
 
-// 편집 캔버스 높이: 화면 높이에 맞춰 늘린다(위 메뉴·도구줄 몫을 빼고, 적어도 실행 상세 캔버스만큼). 팔레트·속성 칸도 같은 높이
-const EDITOR_CANVAS_HEIGHT = "max(32rem, calc(100vh - 13rem))";
 
 type Banner = { tone: "bad" | "warn" | "ok" | "info"; text: string } | null;
 
-/** 이슈 화면에서 연 편집: 고친 그래프는 이번 실행에만 쓰고 흐름 원본은 저장하지 않는다. */
+/** 이슈 화면 안에 연 편집: 고친 그래프는 이번 실행에만 쓰고 흐름 원본은 저장하지 않는다. */
 export interface IssueRunTarget {
-  repoId: string;
   repo: string;
   issue: number;
+  /** 흐름 고르기(도구줄 맨 앞) */
+  picker?: ReactNode;
+  /** 흐름 대신 이 그래프로 시작한다(지난 실행을 다시 고쳐 실행). 처음부터 "이번 실행용으로 고침" */
+  initialGraph?: Graph;
+  /** 실행을 시작했다(이슈 화면이 그 실행을 보인다) */
+  onStarted: (run: RunDetail) => void;
+  /** 편집을 닫고 실행 보기로(없으면 닫기 단추 없음). 고친 것은 버린다 */
+  onClose?: () => void;
 }
 
-/** 이슈 화면의 흐름 실행: 고른 흐름을 캔버스로 열어 노드를 더하고 고친 뒤 이번 실행에만 반영해 실행한다. */
+/** 이슈 화면의 흐름 실행 편집: 고른 흐름을 그 화면 안의 캔버스로 열어 노드를 더하고 고친 뒤 이번 실행에만 반영해 실행한다. */
 export function IssueFlowEditor({ flowId, target }: { flowId: string; target: IssueRunTarget }) {
   const api = useApi();
   const nodeTypes = useNodeTypes();
   const flow = useLoad<Flow>(`flow:${flowId}`, () => api.get<Flow>(`/api/flows/${encodeURIComponent(flowId)}`));
   if (flow.error || nodeTypes.error) {
     return (
-      <main>
-        <ErrorBox error={flow.error ?? nodeTypes.error} onRetry={flow.reload} />
-        <GuardedLink href={issueHref(target.repoId, target.issue)}>이슈로 돌아가기</GuardedLink>
-      </main>
+      <ErrorBox error={flow.error ?? nodeTypes.error} onRetry={flow.reload} />
     );
   }
   if (!flow.data || !nodeTypes.data) return <p className="muted">불러오는 중…</p>;
@@ -152,8 +153,8 @@ function EditorBody({
   const router = useRouter();
   const [saved, setSaved] = useState<Flow>(initial);
   const [name, setName] = useState(initial.name);
-  const [graph, setGraph] = useState<Graph>(initial.graph);
-  const [dirty, setDirty] = useState(false);
+  const [graph, setGraph] = useState<Graph>(target?.initialGraph ?? initial.graph);
+  const [dirty, setDirty] = useState(target?.initialGraph !== undefined);
   const [validation, setValidation] = useState<Validation>(initial.validation);
   const [selected, setSelectedNode] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdgeKey] = useState<string | null>(null);
@@ -352,43 +353,66 @@ function EditorBody({
   const startRun = (run: RunDetail) => {
     setDirty(false);
     setLeaveGuard(null);
-    if (target) router.push(issueHref(target.repoId, target.issue, run.id));
+    if (target) target.onStarted(run);
     else router.push(`/runs/detail/?id=${encodeURIComponent(run.id)}`);
+  };
+  const quick = useQuickRun(startRun);
+
+  // 고친 것을 버리고 흐름 원본으로 돌린다
+  const resetCopy = () => {
+    setGraph(saved.graph);
+    setValidation(saved.validation);
+    setDirty(false);
+    setSelected(null);
+    setSelectedEdge(null);
+    setFitKey((k) => k + 1);
   };
 
   const toolbar = target ? (
     <div className="editor-toolbar" data-testid="issue-run-toolbar">
-      <GuardedLink href={issueHref(target.repoId, target.issue)} className="btn btn-small">
-        ← 이슈로
-      </GuardedLink>
-      <strong className="flow-name-text">{saved.name}</strong>
-      <span className="muted small">
-        {target.repo} #{target.issue}
-      </span>
+      {target.picker ?? <strong className="flow-name-text">{saved.name}</strong>}
       {dirty && (
         <span className="badge tone-warn" data-testid="run-copy-edited">
           이번 실행용으로 고침
         </span>
       )}
       <span className="spacer" />
+      <button type="button" className="btn" onClick={resetCopy} disabled={!dirty} title="고친 것을 버리고 흐름 원본으로 돌립니다">
+        원래대로
+      </button>
       <button type="button" className="btn" onClick={() => void saveAsNew()} disabled={copying || !dirty} title="고친 흐름을 새 흐름으로 저장합니다(원본은 그대로)">
         {copying ? "저장하는 중…" : "새 흐름으로 저장"}
       </button>
+      {target.onClose && (
+        <button type="button" className="btn" onClick={target.onClose} data-testid="issue-run-edit-close" title="편집을 닫고 실행을 봅니다(고친 것은 버립니다)">
+          편집 닫기
+        </button>
+      )}
       <button
         type="button"
         className="btn btn-primary"
         data-testid="issue-run-start"
-        onClick={() => setShowRun(true)}
-        disabled={!validation.valid}
-        title={!validation.valid ? "검증 문제를 고치세요" : undefined}
+        onClick={() =>
+          void quick.start({
+            flowId: saved.id,
+            flowName: saved.name,
+            graph,
+            index,
+            initialValues: { repo: target.repo, issue: target.issue },
+            sendGraph: dirty,
+          })
+        }
+        disabled={!validation.valid || quick.busy}
+        title={!validation.valid ? "검증 문제를 고치세요" : `${target.repo} #${target.issue}로 바로 실행합니다`}
       >
-        실행
+        {quick.busy ? "시작하는 중…" : dirty ? "고친 흐름으로 실행" : "실행"}
       </button>
     </div>
   ) : null;
 
+  const Wrapper = target ? "section" : "main";
   return (
-    <main className="editor">
+    <Wrapper className={target ? "editor issue-run-editor" : "editor"} data-testid={target ? "issue-run-editor" : undefined}>
       {toolbar ?? (
       <div className="editor-toolbar">
         <GuardedLink href="/flows/" className="btn btn-small">
@@ -454,10 +478,11 @@ function EditorBody({
       </div>
       )}
       {target && (
-        <Notice tone="info">
+        <p className="muted small">
           노드를 더하고 고친 내용은 <strong>이번 실행에만</strong> 쓰고, 흐름 원본은 바뀌지 않습니다. 남기려면 <strong>새 흐름으로 저장</strong>하세요.
-        </Notice>
+        </p>
       )}
+      {target && quick.view}
       {copied && (
         <Notice tone="ok">
           <span data-testid="run-copy-saved">
@@ -498,14 +523,14 @@ function EditorBody({
       )}
       {banner && <Notice tone={banner.tone}>{banner.text}</Notice>}
 
-      <div className="editor-grid">
-        <Palette nodeTypes={nodeTypes} onAdd={addByClick} />
+      <div className={target ? "editor-grid issue-editor-grid" : "editor-grid"}>
+        {!target && <Palette nodeTypes={nodeTypes} onAdd={addByClick} />}
         <FlowCanvas
           graph={graph}
           index={index}
           portTypes={portTypes}
           editable
-          height={EDITOR_CANVAS_HEIGHT}
+          height={CANVAS_HEIGHT}
           selectedNodeId={selected}
           onSelectNode={setSelected}
           selectedEdge={selectedEdge}
@@ -519,7 +544,20 @@ function EditorBody({
           onReject={(reason) => setBanner({ tone: "warn", text: reason })}
           onDropType={dropType}
         />
-        <aside className="side-panel">
+        <aside className="side-panel" data-testid={target ? "issue-side-panel" : undefined}>
+          {target && (selectedNode || selectedEdge) && (
+            <button
+              type="button"
+              className="link-button small"
+              data-testid="back-to-palette"
+              onClick={() => {
+                setSelected(null);
+                setSelectedEdge(null);
+              }}
+            >
+              ← 노드 추가 메뉴
+            </button>
+          )}
           {selectedNode ? (
             <NodeProperties
               key={selectedNode.id}
@@ -548,6 +586,8 @@ function EditorBody({
                 setSelectedEdge(null);
               }}
             />
+          ) : target ? (
+            <Palette nodeTypes={nodeTypes} onAdd={addByClick} menu />
           ) : (
             <p className="muted">
               노드를 누르면 속성이 보입니다. 왼쪽에서 노드를 끌어 놓고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 이으세요. 리뷰·검사의 지적을 앞 노드의
@@ -559,29 +599,24 @@ function EditorBody({
       </div>
 
       {showRun && (
-        <RunStartDialog
-          flowId={saved.id}
-          flowName={saved.name}
-          graph={target ? graph : saved.graph}
-          index={index}
-          initialValues={target ? { repo: target.repo, issue: target.issue } : undefined}
-          sendGraph={target !== null}
-          onClose={() => setShowRun(false)}
-          onStarted={startRun}
-        />
+        <RunStartDialog flowId={saved.id} flowName={saved.name} graph={saved.graph} index={index} onClose={() => setShowRun(false)} onStarted={startRun} />
       )}
-    </main>
+    </Wrapper>
   );
 }
 
-function Palette({ nodeTypes, onAdd }: { nodeTypes: NodeTypeSpec[]; onAdd: (spec: NodeTypeSpec) => void }) {
+/** 노드 팔레트. `menu`면 이슈 화면 캔버스 오른쪽 칸의 노드 추가 메뉴(분류마다 접는다). */
+function Palette({ nodeTypes, onAdd, menu = false }: { nodeTypes: NodeTypeSpec[]; onAdd: (spec: NodeTypeSpec) => void; menu?: boolean }) {
   // 옛 버전 노드는 지난 흐름·실행을 그리려고 남긴 것: 새로 더하지 않게 팔레트에서 뺀다
   const groups = groupByCategory(nodeTypes.filter((spec) => spec.deprecated !== true));
+  const Wrapper = menu ? "div" : "aside";
+  const Group = menu ? "details" : "section";
   return (
-    <aside className="palette" aria-label="노드 팔레트" data-testid="palette">
+    <Wrapper className={menu ? "palette palette-menu" : "palette"} aria-label={menu ? "노드 추가" : "노드 팔레트"} data-testid="palette">
+      {menu && <h3>노드 추가</h3>}
       {groups.map((group) => (
-        <section key={group.category}>
-          <h3>{group.title}</h3>
+        <Group key={group.category} {...(menu ? { open: true } : {})}>
+          {menu ? <summary>{group.title}</summary> : <h3>{group.title}</h3>}
           {group.types.map((spec) => (
             <button
               key={typeKey(spec.type, spec.typeVersion)}
@@ -600,10 +635,12 @@ function Palette({ nodeTypes, onAdd }: { nodeTypes: NodeTypeSpec[]; onAdd: (spec
               <span className="palette-desc">{spec.description}</span>
             </button>
           ))}
-        </section>
+        </Group>
       ))}
-      <p className="muted small">끌어 놓거나 눌러서 더합니다.</p>
-    </aside>
+      <p className="muted small">
+        {menu ? "캔버스로 끌어 놓거나 눌러서 더합니다. 노드를 누르면 속성이 보입니다." : "끌어 놓거나 눌러서 더합니다."}
+      </p>
+    </Wrapper>
   );
 }
 

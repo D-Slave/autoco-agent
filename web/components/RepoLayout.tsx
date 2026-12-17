@@ -46,9 +46,9 @@ export function issueHref(repoId: string, number: number, runId?: string): strin
   return `/repos/issue/?id=${encodeURIComponent(repoId)}&n=${number}${run}`;
 }
 
-/** 이슈 화면의 흐름 실행: 고른 흐름을 캔버스로 열어 이번 실행에만 고쳐 실행한다. */
-export function issueRunHref(repoId: string, number: number, flowId: string): string {
-  return `/repos/run/?id=${encodeURIComponent(repoId)}&n=${number}&flow=${encodeURIComponent(flowId)}`;
+/** 이슈 화면에 그 흐름의 캔버스를 열어 둔 채로(이번 실행에만 고쳐 실행한다). */
+export function issueEditHref(repoId: string, number: number, flowId: string): string {
+  return `${issueHref(repoId, number)}&edit=${encodeURIComponent(flowId)}`;
 }
 
 /** 이슈 화면에서 여는 설계 시작(레포·이슈 고정). */
@@ -128,8 +128,15 @@ function ActiveSidebar() {
 
 /** 왼쪽 레포 목록 + 본문. */
 export function RepoLayout({ children }: { children: ReactNode }) {
-  // 이슈의 흐름 실행(캔버스 편집)은 넓게: 왼쪽 레포 목록 없이(빵부스러기로 돌아간다)
-  if ((usePathname() ?? "").startsWith("/repos/run")) return <div className="repo-main">{children}</div>;
+  // 이슈 화면은 캔버스가 중심: 왼쪽 레포 목록 없이 넓게(빵부스러기로 레포에 돌아간다)
+  if ((usePathname() ?? "").startsWith("/repos/issue")) {
+    return (
+      <div className="repo-main">
+        <SetupBanner />
+        {children}
+      </div>
+    );
+  }
   return (
     <div className="repo-layout">
       <aside className="repo-side-wrap">
