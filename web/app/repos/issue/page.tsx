@@ -10,7 +10,7 @@ function Detail() {
   const id = params.get("id");
   const number = Number(params.get("n"));
   if (!id || !Number.isInteger(number) || number <= 0) return <Notice tone="warn">레포 id나 이슈 번호가 없습니다.</Notice>;
-  return <IssueDetailView key={`${id}:${number}`} repoId={id} number={number} runId={params.get("run")} />;
+  return <IssueDetailView key={`${id}:${number}`} repoId={id} number={number} runId={params.get("run")} editFlowId={params.get("edit")} />;
 }
 
 export default function IssuePage() {

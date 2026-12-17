@@ -40,6 +40,9 @@ import { RUNNER_STATE_TEXT, runnerState, runnerSummary } from "@/lib/runners";
 import { skillIdsFrom, sourceText } from "@/lib/skills";
 import type { Graph, GraphEdge, GraphNode, LoopUse, NodeTypeSpec, PortSpec, PortTypeInfo, Skill, StepStatus, ToolInfo } from "@/lib/types";
 
+/** 큰 캔버스 높이(흐름 편집·실행·이슈 화면): 화면 높이에 맞춰 늘리되 적어도 48rem. 옆 칸도 같은 높이까지(globals.css). */
+export const CANVAS_HEIGHT = "max(48rem, calc(100vh - 13rem))";
+
 /** 팔레트에서 끌어 오는 항목의 dataTransfer 종류(값은 노드 종류 키 `type@version`). */
 export const PALETTE_MIME = "application/x-autoco-agent-node";
 
