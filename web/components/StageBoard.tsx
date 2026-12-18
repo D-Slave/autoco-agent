@@ -5,8 +5,11 @@
  * 그래프는 서버가 단계 설정으로 만든다. 여기서는 단계 설정만 고친다.
  */
 
+import { useEffect, useState } from "react";
 import { SchemaForm } from "@/components/SchemaForm";
+import { useApi } from "@/components/SessionProvider";
 import { SkillPickerField } from "@/components/SkillPicker";
+import { statusLabel, toneOf } from "@/lib/format";
 import { issueText, typeKey, type NodeTypeIndex } from "@/lib/graph";
 import { runnerSummary } from "@/lib/runners";
 import { defaultsOf, parseFormSchema, pickFields, valuesFrom } from "@/lib/schema";
@@ -21,10 +24,42 @@ import {
   setBlock,
   taskBlocker,
   type BlockId,
+  type BlockRunState,
   type Runner,
   type Stages,
 } from "@/lib/stages";
-import type { FormValues, Issue } from "@/lib/types";
+import type { FormValues, Graph, Issue } from "@/lib/types";
+
+export interface InferredStages {
+  stages: Stages | null;
+  /** 그래프의 노드 id → 단계 설정의 노드 id */
+  roles: Record<string, string>;
+}
+
+/** 그래프(실행 그래프 등)를 단계 블록으로 나타낼 수 있는지 서버에 묻는다(POST /api/flows/infer). 묻는 중이면 undefined. */
+export function useInferredStages(graph: Graph | null): InferredStages | null | undefined {
+  const api = useApi();
+  // 같은 그래프를 다른 객체로 받아도 다시 묻지 않게 글로 비교한다
+  const key = graph ? JSON.stringify(graph) : null;
+  const [result, setResult] = useState<{ key: string; value: InferredStages | null } | null>(null);
+  useEffect(() => {
+    if (key === null) return;
+    let alive = true;
+    api.post<InferredStages>("/api/flows/infer", { graph: JSON.parse(key) as Graph }).then(
+      (value) => {
+        if (alive) setResult({ key, value: value.stages ? value : null });
+      },
+      () => {
+        if (alive) setResult({ key, value: null });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, key]);
+  if (key === null) return null;
+  return result && result.key === key ? result.value : undefined;
+}
 
 export function runnerTitleOf(index: NodeTypeIndex): (runner: Runner, model: string) => string {
   const spec = index.get(typeKey("runner.select", 1));
@@ -42,12 +77,15 @@ export function StageBoard({
   selected,
   onSelect,
   issues,
+  runState,
 }: {
   stages: Stages;
   index: NodeTypeIndex;
   selected: BlockId | null;
   onSelect: (block: BlockId | null) => void;
   issues: Map<BlockId | null, Issue[]>;
+  /** 실행 상태(이슈 화면·실행 상세). 있으면 블록 색과 상태 표시 */
+  runState?: Map<BlockId, BlockRunState>;
 }) {
   const runnerTitle = runnerTitleOf(index);
   const loops = loopSummary(stages);
@@ -58,6 +96,7 @@ export function StageBoard({
         {BLOCKS.map((block, i) => {
           const on = isEnabled(stages, block.id);
           const count = issues.get(block.id)?.length ?? 0;
+          const run = runState?.get(block.id);
           return (
             <li key={block.id} className="stage-item">
               {i > 0 && (
@@ -67,9 +106,10 @@ export function StageBoard({
               )}
               <button
                 type="button"
-                className={`stage-card${on ? "" : " stage-off"}${selected === block.id ? " selected" : ""}${count > 0 ? " stage-bad" : ""}`}
+                className={`stage-card${on ? "" : " stage-off"}${selected === block.id ? " selected" : ""}${count > 0 ? " stage-bad" : ""}${run ? ` tone-${toneOf(run.status)}` : ""}`}
                 data-testid={`stage-${block.id}`}
                 data-enabled={on ? "true" : "false"}
+                data-status={run?.status}
                 aria-pressed={selected === block.id}
                 onClick={() => onSelect(selected === block.id ? null : block.id)}
               >
@@ -77,6 +117,13 @@ export function StageBoard({
                   <span aria-hidden="true">{block.icon}</span> {block.title}
                   {count > 0 && <span className="badge tone-bad">문제 {count}</span>}
                 </span>
+                {run && (
+                  <span className="stage-run small">
+                    <span className={`badge tone-${toneOf(run.status)}`}>{statusLabel(run.status)}</span>
+                    {run.iteration > 0 && <span className="badge tone-neutral">회차 {run.iteration + 1}</span>}
+                    {run.status === "WAITING_HUMAN" && <strong> ◆ 승인 기다림</strong>}
+                  </span>
+                )}
                 {blockSummary(stages, block.id, runnerTitle).map((line) => (
                   <span key={line} className="stage-line small">
                     {line}

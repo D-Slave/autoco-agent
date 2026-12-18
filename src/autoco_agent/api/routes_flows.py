@@ -15,7 +15,7 @@ from autoco_agent.api.errors import ApiError
 from autoco_agent.api.serialize import iso, validation_json
 from autoco_agent.core.graph import Graph
 from autoco_agent.core.registry import NodeRegistry
-from autoco_agent.core.stages import Stages, compile_stages, infer_stages
+from autoco_agent.core.stages import Stages, compile_stages, infer_stages, infer_stages_with_roles
 from autoco_agent.core.validation import ValidationIssue, validate_graph
 from autoco_agent.db import flows as repo
 from autoco_agent.db import triggers as triggers_repo
@@ -148,6 +148,17 @@ async def compile_flow(body: CompileRequest, request: Request) -> dict[str, Any]
     """단계 설정으로 만든 그래프와 그 검증(저장하지 않는다). 블록 화면이 설정을 바꿀 때마다 부른다."""
     graph = compile_stages(body.stages)
     return {"graph": graph.to_json(), "validation": validation_json(check_graph(graph, services_of(request)))}
+
+
+@router.post("/api/flows/infer")
+async def infer_flow(body: ValidateRequest, request: Request) -> dict[str, Any]:
+    """그래프(실행 그래프 등)를 단계 블록으로 나타낼 수 있으면 단계 설정과 노드 역할(원래 id → 단계 설정의 노드 id).
+    없으면 `stages`가 null. 이슈 화면·실행 상세가 단계 상태를 블록에 모을 때 쓴다."""
+    found = infer_stages_with_roles(body.graph, services_of(request).registry)
+    if found is None:
+        return {"stages": None, "roles": {}}
+    stages, roles = found
+    return {"stages": stages.to_json(), "roles": roles}
 
 
 @router.get("/api/flows/{flow_id}")

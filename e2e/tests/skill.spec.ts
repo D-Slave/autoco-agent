@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { EXAMPLE_FLOW_NAME, canvasNode, connect, fakeClaudeCalls, handle, openWithKey, runStatus, setClaudeScenario, state } from "./helpers";
+import { canvasNode, connect, EXAMPLE_FLOW_NAME, fakeClaudeCalls, handle, openWithKey, runStatus, setClaudeScenario, showNodes, state } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -100,6 +100,7 @@ test("팔레트의 스킬 노드를 실행기와 AI 설계 사이에 끼우면 �
   await dialog.locator("#run-input-issue").fill("1");
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
+  await showNodes(page);
   await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "WAITING_HUMAN", { timeout: 30_000 });
   await expect(canvasNode(page, "skill")).toHaveAttribute("data-status", "SUCCEEDED");
   expect(lastSystemPrompt()).toContain(`## 추가 지침: ${DESIGN_SKILL}`);
@@ -157,6 +158,7 @@ test("P4 전 흐름(속성에 스킬)을 새 노드 모양으로 바꾸면 스�
   await dialog.locator("#run-input-issue").fill("1");
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
+  await showNodes(page);
   await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "WAITING_HUMAN", { timeout: 30_000 });
   await expect(canvasNode(page, "skill")).toHaveAttribute("data-status", "SUCCEEDED");
   expect(lastSystemPrompt()).toContain(`## 추가 지침: ${DESIGN_SKILL}`);

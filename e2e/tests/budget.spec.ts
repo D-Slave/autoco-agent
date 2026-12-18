@@ -1,7 +1,7 @@
 // P5 비용 한도(설계 8장 E2E): 한도 창에서 실행 토큰 한도를 작게 정하고 실행하면 설계 단계가
 // BUDGET_EXCEEDED로 멈추고 한도 알림이 남는다. 하루 한도에 닿아 있으면 실행 창이 막고 실행을 만들지 않는다.
 import { expect, test, type Page } from "@playwright/test";
-import { EXAMPLE_FLOW_NAME, canvasNode, fakeNotifications, openWithKey, runStatus, setClaudeScenario, state } from "./helpers";
+import { canvasNode, EXAMPLE_FLOW_NAME, fakeNotifications, openWithKey, runStatus, setClaudeScenario, showNodes, state } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -42,6 +42,7 @@ test("실행 한 번 토큰 한도에 닿으면 도는 설계 단계를 멈추�
   await dialog.locator("#run-input-issue").fill("3");
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
+  await showNodes(page);
   const runId = new URL(page.url()).searchParams.get("id") ?? "";
 
   await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "FAILED", { timeout: 40_000 });

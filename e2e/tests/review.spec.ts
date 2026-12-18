@@ -2,7 +2,7 @@
 // 코드 PR이 열리면 리뷰 반영 단계가 "PR 리뷰를 기다리는 중(마지막 확인 …, 읽은 리뷰 n개)"을 보이고,
 // 봇의 변경 요청은 세지 않고 쓰기 권한자의 승인을 받으면 실행이 끝난다. 확인 주기는 시험 전용 환경변수로 3초.
 import { expect, test, type Page } from "@playwright/test";
-import { canvasNode, forgetFakeOpenPr, openWithKey, putFakeApi, removeFakeApi, runStatus, setClaudeScenario, state } from "./helpers";
+import { canvasNode, forgetFakeOpenPr, openWithKey, putFakeApi, removeFakeApi, runStatus, setClaudeScenario, showNodes, state } from "./helpers";
 
 const EXAMPLE_V2_NAME = "이슈 → 설계 → 승인 → 구현 → 리뷰 → 검사 → PR";
 const FLOW_NAME = "리뷰 반영 E2E";
@@ -57,6 +57,7 @@ test("PR 리뷰 반영: 기다리는 중을 보이고, 봇은 무시하고 쓰�
   await dialog.locator("#run-input-issue").fill("3");
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
+  await showNodes(page);
   const runId = new URL(page.url()).searchParams.get("id") ?? "";
 
   const approval = page.getByTestId("approval-box");

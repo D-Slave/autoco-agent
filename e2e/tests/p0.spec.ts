@@ -3,21 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import {
-  EXAMPLE_FLOW_NAME,
-  canvasNode,
-  connect,
-  fakeClaudeCalls,
-  fakeGhCalls,
-  fakeNotifications,
-  handle,
-  openWithKey,
-  rawRequest,
-  remoteBranches,
-  runStatus,
-  setClaudeScenario,
-  state,
-} from "./helpers";
+import { canvasNode, connect, EXAMPLE_FLOW_NAME, fakeClaudeCalls, fakeGhCalls, fakeNotifications, handle, openWithKey, rawRequest, remoteBranches, runStatus, setClaudeScenario, showNodes, state } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -35,6 +21,7 @@ async function startExampleRun(page: Page, issue: number): Promise<string> {
   await dialog.locator("#run-input-issue").fill(String(issue));
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
+  await showNodes(page);
   return new URL(page.url()).searchParams.get("id") ?? "";
 }
 

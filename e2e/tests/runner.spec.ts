@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { EXAMPLE_FLOW_NAME, canvasNode, connect, fakeClaudeCalls, handle, openWithKey, runStatus, setClaudeScenario, state } from "./helpers";
+import { canvasNode, connect, EXAMPLE_FLOW_NAME, fakeClaudeCalls, handle, openWithKey, runStatus, setClaudeScenario, showNodes, state } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -98,6 +98,7 @@ test("옛 흐름을 실행기 노드로 바꾸고, 팔레트의 실행기 노드
   await dialog.locator("#run-input-issue").fill("1");
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
+  await showNodes(page);
   await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "WAITING_HUMAN", { timeout: 30_000 });
   await expect(canvasNode(page, "runner-2")).toHaveAttribute("data-status", "SUCCEEDED");
   await expect(canvasNode(page, "design")).toHaveAttribute("data-status", "SUCCEEDED");

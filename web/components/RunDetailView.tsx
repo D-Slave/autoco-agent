@@ -10,12 +10,14 @@ import { useRepos } from "@/components/RepoInput";
 import { issueHref } from "@/components/RepoLayout";
 import { CheckResults, OutputValue, type StepRef } from "@/components/RunValues";
 import { useApi } from "@/components/SessionProvider";
+import { StageBoard, useInferredStages } from "@/components/StageBoard";
 import { useRunStream } from "@/components/useRunStream";
 import { ApiError, errorText } from "@/lib/api";
 import { formatAmount, limitTokens } from "@/lib/budget";
 import { COST_NOTE, formatCost, formatDuration, formatMs, formatTime, formatTokens, stepErrorHint, stepErrorTitle, sumUsage, totalTokens } from "@/lib/format";
 import { portTypeTitle, specOf, type NodeTypeIndex } from "@/lib/graph";
 import { maxIteration, type RunViewAction, type StreamStatus } from "@/lib/runEvents";
+import { BLOCKS, blockRunStates, nodesOfBlock, type BlockId } from "@/lib/stages";
 import {
   isTerminalRun,
   type Graph,
@@ -96,6 +98,10 @@ export function RunDetailView({ runId }: { runId: string }) {
   const statusByNode = useStatusByNode(run);
   const iterationByNode = useIterationByNode(run);
   useIterationRefresh(run, refresh);
+  // 실행 그래프가 단계 블록으로 읽히면 블록으로(설계 5장), 아니면 노드 그래프로
+  const inferred = useInferredStages(run?.graph ?? null);
+  const [view, setView] = useState<"simple" | "detail">("simple");
+  const [selectedBlock, setSelectedBlock] = useState<BlockId | null>(null);
 
   if (error && !run) {
     const notFound = error instanceof ApiError && error.code === "RUN_NOT_FOUND";
@@ -109,6 +115,9 @@ export function RunDetailView({ runId }: { runId: string }) {
   if (!run) return <p className="muted">불러오는 중…</p>;
 
   const selectedStep = run.steps.find((s) => s.nodeId === selected) ?? null;
+  const simple = view === "simple" && Boolean(inferred);
+  const roles = inferred?.roles ?? {};
+  const blockNodes = selectedBlock ? nodesOfBlock(run.graph.nodes.map((n) => n.id), roles, selectedBlock).filter((id) => statusByNode[id] !== undefined) : [];
   const issuePage = issuePageOf(run.inputs, repos.data?.repos ?? []);
   return (
     <main className="run-detail" data-testid="run-detail" data-run={run.id}>
@@ -125,12 +134,45 @@ export function RunDetailView({ runId }: { runId: string }) {
           <RunFacts run={run} />
         </div>
         <div className="row">
+          {inferred && (
+            <div className="segmented" role="group" aria-label="보기">
+              <button type="button" className={`btn btn-small${simple ? " active" : ""}`} aria-pressed={simple} data-testid="view-simple" onClick={() => setView("simple")}>
+                간단히
+              </button>
+              <button
+                type="button"
+                className={`btn btn-small${simple ? "" : " active"}`}
+                aria-pressed={!simple}
+                data-testid="view-detail"
+                onClick={() => {
+                  setView("detail");
+                  setSelectedBlock(null);
+                }}
+              >
+                자세히
+              </button>
+            </div>
+          )}
           <RunStatusControls run={run} stream={state.stream} dispatch={dispatch} refresh={refresh} onError={setActionError} />
         </div>
       </div>
 
       <div className="run-grid">
-        {nodeTypes.data ? (
+        {inferred === undefined ? (
+          <p className="muted">불러오는 중…</p>
+        ) : simple && inferred?.stages && nodeTypes.data ? (
+          <StageBoard
+            stages={inferred.stages}
+            index={nodeTypes.data.index}
+            selected={selectedBlock}
+            onSelect={(block) => {
+              setSelectedBlock(block);
+              setSelected(null);
+            }}
+            issues={new Map()}
+            runState={blockRunStates(statusByNode, iterationByNode, roles)}
+          />
+        ) : nodeTypes.data ? (
           <FlowCanvas
             graph={run.graph}
             index={nodeTypes.data.index}
@@ -147,7 +189,20 @@ export function RunDetailView({ runId }: { runId: string }) {
           <ErrorBox error={nodeTypes.error} onRetry={nodeTypes.reload} />
         )}
         <aside className="side-panel">
-          {selectedStep && nodeTypes.data ? (
+          {simple && selectedBlock ? (
+            <section data-testid="run-block-result">
+              <h2>{BLOCKS.find((b) => b.id === selectedBlock)?.title}</h2>
+              {blockNodes.length === 0 && <p className="muted small">이 블록은 아직 돌지 않았습니다.</p>}
+              {blockNodes.map((id) => (
+                <details key={id} className="block-step" open={blockNodes.length === 1 || statusByNode[id] === "FAILED" || statusByNode[id] === "WAITING_HUMAN"}>
+                  <summary>
+                    {nodeTitle(run.graph, nodeTypes.data?.index, id)} <StatusBadge status={statusByNode[id]} />
+                  </summary>
+                  <NodeRunResult run={run} nodeId={id} />
+                </details>
+              ))}
+            </section>
+          ) : selectedStep && nodeTypes.data ? (
             <NodeRunResult run={run} nodeId={selectedStep.nodeId} />
           ) : (
             <StepTable steps={run.steps} onSelect={setSelected} />
@@ -163,6 +218,11 @@ export function RunDetailView({ runId }: { runId: string }) {
       <LogPanel logs={state.logs} dropped={state.droppedLogs} selectedNode={selected} onClearFilter={() => setSelected(null)} />
     </main>
   );
+}
+
+function nodeTitle(graph: Graph, index: NodeTypeIndex | undefined, nodeId: string): string {
+  const node = graph.nodes.find((n) => n.id === nodeId);
+  return (node && index && specOf(index, node)?.title) || nodeId;
 }
 
 /** 노드별 단계 상태(캔버스 색). */
