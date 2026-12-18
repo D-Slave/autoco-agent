@@ -3,7 +3,7 @@
  * 그래프는 서버가 만든다(POST /api/flows/compile). 여기서는 화면에 보일 것만 정한다.
  */
 
-import type { Issue } from "@/lib/types";
+import type { Issue, StepStatus } from "@/lib/types";
 
 export type Runner = "claude" | "codex";
 
@@ -197,4 +197,49 @@ export function issuesByBlock(issues: Issue[]): Map<BlockId | null, Issue[]> {
     map.set(block, [...(map.get(block) ?? []), issue]);
   }
   return map;
+}
+
+// 실행 상태(이슈 화면·실행 상세): 블록 색은 그 블록에 든 단계들의 상태를 합친 것(설계 5장)
+const STATUS_ORDER: readonly StepStatus[] = ["FAILED", "REJECTED", "CANCELLED", "WAITING_HUMAN", "RUNNING", "PENDING", "SUCCEEDED", "SKIPPED"];
+
+/** 여러 단계 상태 중 앞선 것: 실패 > 승인 대기 > 진행 중 > 대기 > 성공 > 건너뜀. 없으면 null. */
+export function mergeStatus(statuses: readonly StepStatus[]): StepStatus | null {
+  for (const status of STATUS_ORDER) if (statuses.includes(status)) return status;
+  return null;
+}
+
+export interface BlockRunState {
+  status: StepStatus;
+  /** 그 블록 단계들의 가장 큰 회차(0부터, 되돌림이 일어나면 1 이상) */
+  iteration: number;
+}
+
+/**
+ * 노드별 상태·회차 → 블록별. `roles`는 실행 그래프의 노드 id → 단계 설정의 노드 id(POST /api/flows/infer).
+ * 역할이 없는 노드는 그 id 그대로 블록을 가린다.
+ */
+export function blockRunStates(
+  statusByNode: Record<string, StepStatus>,
+  iterationByNode: Record<string, number>,
+  roles: Record<string, string>,
+): Map<BlockId, BlockRunState> {
+  const statuses = new Map<BlockId, StepStatus[]>();
+  const iterations = new Map<BlockId, number>();
+  for (const [nodeId, status] of Object.entries(statusByNode)) {
+    const block = blockOfNode(roles[nodeId] ?? nodeId);
+    if (!block) continue;
+    statuses.set(block, [...(statuses.get(block) ?? []), status]);
+    iterations.set(block, Math.max(iterations.get(block) ?? 0, iterationByNode[nodeId] ?? 0));
+  }
+  const out = new Map<BlockId, BlockRunState>();
+  for (const [block, list] of statuses) {
+    const status = mergeStatus(list);
+    if (status) out.set(block, { status, iteration: iterations.get(block) ?? 0 });
+  }
+  return out;
+}
+
+/** 그 블록에 든 노드 id(실행 그래프의 id, 그래프 순서). */
+export function nodesOfBlock(nodeIds: readonly string[], roles: Record<string, string>, block: BlockId): string[] {
+  return nodeIds.filter((id) => blockOfNode(roles[id] ?? id) === block);
 }

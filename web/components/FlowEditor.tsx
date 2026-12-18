@@ -7,7 +7,7 @@ import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavaila
 import { CANVAS_HEIGHT, FlowCanvas, PALETTE_MIME, type FlowCanvasProps } from "@/components/FlowCanvas";
 import { RunStartDialog, useQuickRun } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
-import { OffBlocks, StageBoard, StageSettings } from "@/components/StageBoard";
+import { OffBlocks, StageBoard, StageSettings, useInferredStages } from "@/components/StageBoard";
 import { ChainSkillsField, SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
 import { StringListField } from "@/components/StringListField";
 import { useApi } from "@/components/SessionProvider";
@@ -38,12 +38,13 @@ import {
   type ChainEditResult,
   type NodeTypeIndex,
 } from "@/lib/graph";
+import { statusLabel, toneOf } from "@/lib/format";
 import { useLeaveGuard, useLoad } from "@/lib/hooks";
 import { setLeaveGuard } from "@/lib/leaveGuard";
 import { RUNNER_STATE_TEXT, runnerState, runnerSummary } from "@/lib/runners";
 import { skillIdsFrom } from "@/lib/skills";
 import { defaultsOf, parseFormSchema, stringListFrom, validateValues, valuesFrom } from "@/lib/schema";
-import { issuesByBlock, type BlockId, type Stages } from "@/lib/stages";
+import { blockRunStates, issuesByBlock, nodesOfBlock, type BlockId, type Stages } from "@/lib/stages";
 import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, RunDetail, ToolInfo, Validation } from "@/lib/types";
 
 const PERMISSION_TITLES: Record<string, string> = {
@@ -192,10 +193,22 @@ function EditorBody({
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState<Flow | null>(null);
   const validateSeq = useRef(0);
-  // 단계 블록(흐름 편집 화면만): 단계 설정이 있으면 간단히 보기로 연다. 자세히 보기에서 그래프를 고치면 단계 설정을 버린다
-  const [stages, setStages] = useState<Stages | null>(target ? null : (initial.stages ?? null));
-  const [view, setView] = useState<"simple" | "detail">(!target && initial.stages ? "simple" : "detail");
+  // 단계 블록: 단계 설정이 있으면 간단히 보기로 연다. 자세히 보기에서 그래프를 고치면 단계 설정을 버린다
+  // 이슈 화면에서 실행 그래프로 열었으면 서버에 그 그래프를 블록으로 나타낼 수 있는지 묻는다(노드 역할로 상태를 블록에 모은다)
+  const fromRunGraph = target?.initialGraph ?? null;
+  const inferred = useInferredStages(fromRunGraph);
+  const [stages, setStages] = useState<Stages | null>(fromRunGraph ? null : (initial.stages ?? null));
+  const [view, setView] = useState<"simple" | "detail">(initial.stages || fromRunGraph ? "simple" : "detail");
   const [selectedBlock, setSelectedBlock] = useState<BlockId | null>(null);
+  // 서버 답이 오면 한 번만 단계 설정을 채운다(렌더 중 상태 맞추기)
+  const [appliedInfer, setAppliedInfer] = useState(false);
+  if (fromRunGraph && inferred !== undefined && !appliedInfer) {
+    setAppliedInfer(true);
+    if (inferred) setStages(inferred.stages);
+  }
+  const roles = inferred?.roles ?? {};
+  // 실행 그래프를 아직 묻는 중이면 블록을 그리지 않는다(잠깐 노드 그래프가 보이지 않게)
+  const inferring = fromRunGraph !== null && inferred === undefined;
   const simple = view === "simple" && stages !== null;
 
   useLeaveGuard(dirty);
@@ -218,7 +231,7 @@ function EditorBody({
   const changeGraph = (update: (g: Graph) => Graph) => {
     setGraph((g) => update(g));
     setDirty(true);
-    if (stages !== null && !target) {
+    if (stages !== null) {
       setStages(null);
       setBanner({
         tone: "info",
@@ -401,7 +414,7 @@ function EditorBody({
     setCopying(true);
     setBanner(null);
     try {
-      const created = await api.post<Flow>("/api/flows", { name: copyName(saved.name), graph });
+      const created = await api.post<Flow>("/api/flows", stages !== null ? { name: copyName(saved.name), stages } : { name: copyName(saved.name), graph });
       setCopied(created);
     } catch (err) {
       setBanner({ tone: "bad", text: errorText(err) });
@@ -422,6 +435,8 @@ function EditorBody({
   const resetCopy = () => {
     setGraph(target?.initialGraph ?? saved.graph);
     if (!target?.initialGraph) setValidation(saved.validation);
+    compileSeq.current += 1;
+    setStages(fromRunGraph ? (inferred?.stages ?? null) : (saved.stages ?? null));
     setDirty(false);
     setSelected(null);
     setSelectedEdge(null);
@@ -483,6 +498,40 @@ function EditorBody({
               }}
             />) : null;
 
+  const viewSwitch = (
+  <div className="segmented" role="group" aria-label="보기">
+    <button
+      type="button"
+      className={`btn btn-small${simple ? " active" : ""}`}
+      aria-pressed={simple}
+      data-testid="view-simple"
+      disabled={stages === null || inferring}
+      title={stages === null ? "이 흐름은 단계 블록으로 나타낼 수 없습니다(노드 그래프를 직접 고친 흐름)" : "설계·구현·테스트·PR·병합 블록으로 봅니다"}
+      onClick={() => {
+        setView("simple");
+        setSelected(null);
+        setSelectedEdge(null);
+      }}
+    >
+      간단히
+    </button>
+    <button
+      type="button"
+      className={`btn btn-small${simple ? "" : " active"}`}
+      aria-pressed={!simple}
+      data-testid="view-detail"
+      title="노드 그래프로 봅니다"
+      onClick={() => {
+        setView("detail");
+        setSelectedBlock(null);
+        setFitKey((k) => k + 1);
+      }}
+    >
+      자세히
+    </button>
+  </div>
+  );
+
   const toolbar = target ? (
     <div className="editor-toolbar" data-testid="issue-run-toolbar">
       {target.picker ?? <strong className="flow-name-text">{saved.name}</strong>}
@@ -492,6 +541,7 @@ function EditorBody({
         </span>
       )}
       <span className="spacer" />
+      {viewSwitch}
       <button type="button" className="btn" onClick={resetCopy} disabled={!dirty} title="고친 것을 버리고 흐름 원본으로 돌립니다">
         원래대로
       </button>
@@ -523,7 +573,23 @@ function EditorBody({
   const Wrapper = target ? "section" : "main";
   return (
     <Wrapper className={target ? "editor issue-run-editor" : "editor"} data-testid={target ? "issue-run-editor" : undefined}>
-      {target && (
+      {target && simple && stages && (
+        <div className="editor-grid issue-editor-grid">
+          <StageBoard
+            stages={stages}
+            index={index}
+            selected={selectedBlock}
+            onSelect={setSelectedBlock}
+            issues={issuesByBlock(validation.issues)}
+            runState={overlay ? blockRunStates(overlay.statusByNode ?? {}, overlay.iterationByNode ?? {}, roles) : undefined}
+          />
+          <aside className="side-panel" data-testid="issue-side-panel">
+            <OffBlocks stages={stages} onChange={changeStages} onSelect={setSelectedBlock} />
+          </aside>
+        </div>
+      )}
+      {target && !simple && inferring && <p className="muted">불러오는 중…</p>}
+      {target && !simple && !inferring && (
         <div className="editor-grid issue-editor-grid">
           {canvas}
           <aside className="side-panel" data-testid="issue-side-panel">
@@ -553,37 +619,7 @@ function EditorBody({
         <span className="muted small">버전 {saved.version}</span>
         {dirty && <span className="badge tone-warn">저장 안 됨</span>}
         <span className="spacer" />
-        <div className="segmented" role="group" aria-label="보기">
-          <button
-            type="button"
-            className={`btn btn-small${simple ? " active" : ""}`}
-            aria-pressed={simple}
-            data-testid="view-simple"
-            disabled={stages === null}
-            title={stages === null ? "이 흐름은 단계 블록으로 나타낼 수 없습니다(노드 그래프를 직접 고친 흐름)" : "설계·구현·테스트·PR·병합 블록으로 봅니다"}
-            onClick={() => {
-              setView("simple");
-              setSelected(null);
-              setSelectedEdge(null);
-            }}
-          >
-            간단히
-          </button>
-          <button
-            type="button"
-            className={`btn btn-small${simple ? "" : " active"}`}
-            aria-pressed={!simple}
-            data-testid="view-detail"
-            title="노드 그래프로 봅니다"
-            onClick={() => {
-              setView("detail");
-              setSelectedBlock(null);
-              setFitKey((k) => k + 1);
-            }}
-          >
-            자세히
-          </button>
-        </div>
+        {viewSwitch}
         <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !dirty}>
           {saving ? "저장하는 중…" : "저장"}
         </button>
@@ -719,7 +755,49 @@ function EditorBody({
         <>
           {!validation.valid && <ValidationList validation={validation} onSelect={setSelected} runCopy />}
           {target.afterToolbar}
-          {propsView && (
+          {simple && stages && selectedBlock && (
+            <section className="issue-node-panel" data-testid="issue-block-panel">
+              <div className="issue-node-props">
+                <StageSettings
+                  key={selectedBlock}
+                  block={selectedBlock}
+                  stages={stages}
+                  index={index}
+                  issues={issuesByBlock(validation.issues).get(selectedBlock) ?? []}
+                  onChange={changeStages}
+                  onClose={() => setSelectedBlock(null)}
+                />
+              </div>
+              {target.nodeResult && overlay?.statusByNode && (
+                <div className="issue-node-result" data-testid="issue-block-result">
+                  <h3>이번 실행 결과</h3>
+                  {nodesOfBlock(
+                    graph.nodes.map((n) => n.id),
+                    roles,
+                    selectedBlock,
+                  )
+                    .filter((id) => overlay.statusByNode?.[id] !== undefined)
+                    .map((id) => {
+                      const node = graph.nodes.find((n) => n.id === id);
+                      const status = overlay.statusByNode?.[id];
+                      return (
+                        <details key={id} className="block-step" open={status === "FAILED" || status === "WAITING_HUMAN"}>
+                          <summary>
+                            {(node && specOf(index, node)?.title) ?? id}{" "}
+                            {status && <span className={`badge tone-${toneOf(status)}`}>{statusLabel(status)}</span>}
+                          </summary>
+                          {target.nodeResult?.(id)}
+                        </details>
+                      );
+                    })}
+                  {nodesOfBlock(graph.nodes.map((n) => n.id), roles, selectedBlock).every((id) => overlay.statusByNode?.[id] === undefined) && (
+                    <p className="muted small">이 블록은 아직 돌지 않았습니다.</p>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+          {!simple && propsView && (
             <section className="issue-node-panel" data-testid="issue-node-panel">
               <div className="issue-node-props">
                 {propsView}

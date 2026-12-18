@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   blockOfNode,
+  blockRunStates,
   blockSummary,
   defaultStages,
   disableBlocker,
   enableBlocker,
   issuesByBlock,
   loopSummary,
+  mergeStatus,
+  nodesOfBlock,
   setBlock,
   taskBlocker,
 } from "@/lib/stages";
@@ -60,5 +63,29 @@ describe("단계 블록", () => {
     expect(map.get(null)?.length).toBe(1);
     expect(blockOfNode("merge-approve")).toBe("merge");
     expect(blockOfNode("something")).toBeNull();
+  });
+});
+
+describe("블록 실행 상태", () => {
+  it("실패 > 승인 대기 > 진행 중 > 대기 > 성공 > 건너뜀", () => {
+    expect(mergeStatus(["SUCCEEDED", "FAILED", "RUNNING"])).toBe("FAILED");
+    expect(mergeStatus(["SUCCEEDED", "WAITING_HUMAN", "RUNNING"])).toBe("WAITING_HUMAN");
+    expect(mergeStatus(["SUCCEEDED", "PENDING"])).toBe("PENDING");
+    expect(mergeStatus(["SKIPPED", "SUCCEEDED"])).toBe("SUCCEEDED");
+    expect(mergeStatus([])).toBeNull();
+  });
+
+  it("실행 그래프의 노드 id를 역할로 블록에 모으고 가장 큰 회차를 쓴다", () => {
+    const roles = { approve: "design-approve", runner: "runner" };
+    const states = blockRunStates(
+      { trigger: "SUCCEEDED", design: "SUCCEEDED", approve: "WAITING_HUMAN", implement: "PENDING", check: "PENDING" },
+      { design: 1, approve: 1 },
+      roles,
+    );
+    expect(states.get("design")).toEqual({ status: "WAITING_HUMAN", iteration: 1 });
+    expect(states.get("implement")).toEqual({ status: "PENDING", iteration: 0 });
+    expect(states.get("test")?.status).toBe("PENDING");
+    expect(states.has("pr")).toBe(false);
+    expect(nodesOfBlock(["trigger", "approve", "implement"], roles, "design")).toEqual(["trigger", "approve"]);
   });
 });

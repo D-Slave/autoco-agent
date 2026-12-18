@@ -547,11 +547,20 @@ def _shape(
 
 def infer_stages(graph: Graph, registry: NodeRegistry) -> Stages | None:
     """그래프를 단계 블록으로 나타낼 수 있으면 그 단계 설정, 아니면 None."""
+    found = infer_stages_with_roles(graph, registry)
+    return found[0] if found is not None else None
+
+
+def infer_stages_with_roles(graph: Graph, registry: NodeRegistry) -> tuple[Stages, dict[str, str]] | None:
+    """`infer_stages`와 같고, 원래 노드 id → 단계 설정이 만드는 노드 id(블록을 가리는 데 쓴다)도 돌려준다.
+    실행 그래프(예제를 저장하기 전에 만든 실행 등)의 단계 상태를 블록에 모을 때 쓴다."""
     try:
         stages, roles = _read(graph)
         compiled = compile_stages(stages)
         if len(compiled.nodes) != len(graph.nodes) or len(compiled.edges) != len(graph.edges):
             return None
-        return stages if _shape(compiled, registry, None) == _shape(graph, registry, roles) else None
+        if _shape(compiled, registry, None) != _shape(graph, registry, roles):
+            return None
+        return stages, roles
     except (_NotStages, ValidationError, KeyError, TypeError, ValueError):
         return None

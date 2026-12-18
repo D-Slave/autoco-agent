@@ -36,6 +36,15 @@ export async function openWithKey(page: Page): Promise<void> {
   await expect(page.getByTestId("flow-table")).toBeVisible();
 }
 
+/** 실행 상세·흐름 편집이 단계 블록(간단히)으로 열렸으면 자세히(노드 그래프)로 바꾼다. 블록으로 못 나타내는 그래프면 그대로. */
+export async function showNodes(page: Page): Promise<void> {
+  const toDetail = page.getByTestId("view-detail");
+  const canvas = page.getByTestId("flow-canvas");
+  await expect(toDetail.or(canvas).first()).toBeVisible();
+  if (await toDetail.isVisible()) await toDetail.click();
+  await expect(canvas).toBeVisible();
+}
+
 export function canvasNode(page: Page, nodeId: string): Locator {
   return page.locator(`[data-testid="canvas-node"][data-node="${nodeId}"]`);
 }

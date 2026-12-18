@@ -4,7 +4,7 @@
 // 노드 색, 도구줄 아래 승인 상자, 이번 실행(단계 줄·단계 표)이 같은 화면에 보이고 그 자리에서 승인한다. 왼쪽 목록에는 승인 대기 수.
 // 이슈 화면의 설계 시작은 레포·이슈가 고정된 설계 양식을 열고, 시작하면 같은 이슈 화면으로 돌아온다.
 import { expect, test } from "@playwright/test";
-import { canvasNode, EXAMPLE_FLOW_NAME, openWithKey, putFakeApi, removeFakeApi, setClaudeScenario, state } from "./helpers";
+import { canvasNode, EXAMPLE_FLOW_NAME, openWithKey, putFakeApi, removeFakeApi, setClaudeScenario, showNodes, state } from "./helpers";
 
 const ISSUES = "repos/octo/hello/issues";
 
@@ -71,6 +71,9 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     await flowSelect.selectOption(exampleId);
     const toolbar = page.getByTestId("issue-run-toolbar");
     const sidePanel = page.getByTestId("issue-side-panel");
+    // 예제는 단계 블록으로 열린다. 노드를 고치려면 자세히
+    await expect(page.getByTestId("stage-board")).toBeVisible();
+    await showNodes(page);
     await expect(sidePanel.getByTestId("palette")).toContainText("노드 추가");
 
     // 노드를 누르면 캔버스 아래 칸에 속성(오른쪽은 늘 노드 추가 메뉴): 고친 것은 이번 실행에만 쓰고 원본은 그대로
@@ -103,6 +106,13 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     await expect(run.getByTestId("step-table")).toContainText("design");
     const approval = page.getByTestId("approval-box");
     await expect(approval).toBeVisible({ timeout: 30_000 });
+    // 실행 그래프도 블록으로 열리고, 블록 색은 그 블록 단계들의 상태(설계 블록: 승인 기다림)
+    await expect(page.getByTestId("stage-design")).toHaveAttribute("data-status", "WAITING_HUMAN");
+    await expect(page.getByTestId("stage-design")).toContainText("승인 기다림");
+    await page.getByTestId("stage-design").click();
+    await expect(page.getByTestId("issue-block-result")).toContainText("사람 승인");
+    await page.getByTestId("stage-settings-close").click();
+    await showNodes(page);
     await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "WAITING_HUMAN");
     await expect(page.getByTestId("stage-line").locator('[data-node="approve"]')).toHaveAttribute("data-status", "WAITING_HUMAN");
     await expect(approval.getByTestId("spec-report")).toBeVisible();
@@ -122,7 +132,8 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     // 승인 → 설계 PR까지 끝나면 이슈는 끝남, 실행 기록에 PR, 다시 실행할 수 있다
     await approval.getByRole("button", { name: "승인" }).click();
     await expect(page.getByTestId("stage-line").locator('[data-node="pr"]')).toHaveAttribute("data-status", "SUCCEEDED", { timeout: 40_000 });
-    await expect(canvasNode(page, "pr")).toHaveAttribute("data-status", "SUCCEEDED");
+    // 다시 열린 화면은 블록: PR 블록이 성공
+    await expect(page.getByTestId("stage-pr")).toHaveAttribute("data-status", "SUCCEEDED");
     await expect(page.getByTestId("issue-runs")).toContainText("PR #7");
     await expect(start).toBeEnabled();
 

@@ -524,6 +524,28 @@ textarea {
 .stage-card.stage-bad {
   border-color: var(--bad);
 }
+.stage-run {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.stage-card.tone-ok {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+}
+.stage-card.tone-bad {
+  border-color: var(--bad);
+  background: var(--bad-bg);
+}
+.stage-card.tone-warn {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+.stage-card.tone-info {
+  border-color: var(--info);
+  background: var(--info-bg);
+}
 .stage-title {
   font-weight: 600;
   display: flex;

@@ -96,3 +96,14 @@ def test_examples_open_as_stages(seeded: TestClient) -> None:
         json={"name": second["name"], "version": second["version"], "stages": second["stages"]},
     ).json()
     assert "design-approve" in node_ids(saved) and saved["validation"]["valid"] is True
+
+
+def test_infer_returns_stages_and_node_roles(seeded: TestClient) -> None:
+    flows = {f["name"]: f["id"] for f in seeded.get("/api/flows").json()["flows"]}
+    graph = seeded.get(f"/api/flows/{flows[EXAMPLE_NAME]}").json()["graph"]
+    body = seeded.post("/api/flows/infer", json={"graph": graph}).json()
+    assert body["stages"]["implement"]["enabled"] is False
+    # 예제의 승인 노드 id(approve) → 단계 설정의 id(design-approve)
+    assert body["roles"]["approve"] == "design-approve"
+    graph["nodes"].append({**graph["nodes"][1], "id": "clone-2"})
+    assert seeded.post("/api/flows/infer", json={"graph": graph}).json() == {"stages": None, "roles": {}}

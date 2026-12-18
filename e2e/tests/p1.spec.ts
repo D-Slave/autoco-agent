@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { canvasNode, fakeGhCalls, forgetFakeOpenPr, openWithKey, remoteBranches, runStatus, setClaudeScenario, state } from "./helpers";
+import { canvasNode, fakeGhCalls, forgetFakeOpenPr, openWithKey, remoteBranches, runStatus, setClaudeScenario, showNodes, state } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -43,6 +43,12 @@ test("예제 흐름 v2: 리뷰 지적으로 한 번 되돌아가 고친 뒤 검�
   await dialog.locator("#run-input-issue").fill("2");
   await dialog.getByRole("button", { name: "실행" }).click();
   await page.waitForURL(/\/runs\/detail\/\?id=[0-9a-f]{32}$/);
+  // 실행 상세도 단계 블록으로 열린다(설계 → 구현 → 테스트 → PR). 블록을 누르면 그 블록 단계들의 결과
+  await expect(page.getByTestId("stage-board")).toBeVisible();
+  await expect(page.getByTestId("stage-implement")).toHaveAttribute("data-enabled", "true");
+  await page.getByTestId("stage-design").click();
+  await expect(page.getByTestId("run-block-result")).toContainText("설계");
+  await showNodes(page);
   const runId = new URL(page.url()).searchParams.get("id") ?? "";
 
   // 설계 승인: 무엇을 승인하는지(설계 글) 보이고, 승인 전에는 구현이 시작하지 않는다
