@@ -177,6 +177,7 @@ test("AI 설계 노드 속성에서 스킬을 붙이면 실행기와 설계 사�
     .getByRole("link", { name: EXAMPLE_FLOW_NAME })
     .click();
   await page.waitForURL(/\/flows\/edit\/\?id=/);
+  await page.getByTestId("view-detail").click();
   await expect(canvasNode(page, "design")).toBeVisible();
   const edges = page.locator(".react-flow__edge");
   await expect(edges).not.toHaveCount(0);

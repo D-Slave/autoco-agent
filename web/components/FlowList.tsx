@@ -49,7 +49,8 @@ export function FlowList() {
     setBusy(true);
     setError(null);
     try {
-      const flow = await api.post<Flow>("/api/flows", graph ? { name, graph } : { name });
+      // 새 흐름은 단계 블록 흐름으로 시작한다(기본 단계 설정, 자세히 보기로 바꿀 수 있다)
+      const flow = await api.post<Flow>("/api/flows", graph ? { name, graph } : { name, stages: {} });
       router.push(editHref(flow.id));
     } catch (err) {
       setError(errorText(err));
@@ -155,7 +156,7 @@ export function FlowList() {
               예제 흐름 만들기
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => void create("새 흐름")}>
-              빈 흐름 만들기
+              새 흐름 만들기
             </button>
           </div>
         </div>
