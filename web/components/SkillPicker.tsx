@@ -303,3 +303,124 @@ export function SkillPickerField({
     </fieldset>
   );
 }
+
+/**
+ * AI 작업 노드 속성의 "이 노드에 붙은 스킬"(실행기 줄의 스킬 노드를 모아 보인다).
+ * 붙이기는 이 노드의 실행기 입력 앞에 스킬 노드를 끼우고, 빼기는 그 스킬 노드를 지우고 앞뒤를 다시 잇는다.
+ * 그래프를 바꾸는 일은 부모가 `onAttach`·`onDetach`로 하고, 못 하면 이유 글을 돌려준다.
+ */
+export function ChainSkillsField({
+  stage,
+  attached,
+  hasRunner,
+  idPrefix,
+  onAttach,
+  onDetach,
+}: {
+  stage: SkillStage;
+  /** 줄의 스킬(실행기 쪽부터, 같은 스킬은 처음 것만) */
+  attached: { skillId: string; nodeId: string }[];
+  /** 실행기 입력이 이어져 있는지 */
+  hasRunner: boolean;
+  idPrefix: string;
+  onAttach: (skillId: string) => string | null;
+  onDetach: (skillNodeId: string) => string | null;
+}) {
+  const skills = useSkills(null);
+  const [choice, setChoice] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const list = skills.data?.skills ?? [];
+  const byId = new Map(list.map((s) => [s.id, s]));
+  const attachedIds = new Set(attached.map((a) => a.skillId));
+  const available = list.filter((s) => usable(s, stage) && !attachedIds.has(s.id));
+  const attach = (skillId: string) => {
+    const reason = onAttach(skillId);
+    setProblem(reason);
+    if (reason === null) setChoice("");
+  };
+  const id = `${idPrefix}-select`;
+  return (
+    <fieldset className="field skill-field" data-testid="chain-skills">
+      <legend>이 노드에 붙은 스킬</legend>
+      <ErrorBox error={skills.error} onRetry={skills.reload} />
+      {attached.length > 0 ? (
+        <ol className="skill-chosen">
+          {attached.map(({ skillId, nodeId }) => {
+            const skill = byId.get(skillId);
+            const reason = skills.data ? stageProblem(skill, stage) : null;
+            return (
+              <li key={`${nodeId}:${skillId}`} className={reason ? "skill-row skill-missing" : "skill-row"} data-skill={skillId}>
+                <span className="skill-name">{skill ? skill.name : `스킬(${skillId.slice(0, 8)})`}</span>
+                {reason && <span className="badge tone-warn">{SKILL_REASON_TEXT[reason]}</span>}
+                <span className="spacer" />
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  aria-label={`${skill?.name ?? skillId} 빼기`}
+                  data-testid="chain-skill-detach"
+                  onClick={() => setProblem(onDetach(nodeId))}
+                >
+                  빼기
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className="muted small">붙은 스킬이 없습니다. 내장 스킬만 붙습니다.</p>
+      )}
+      {!hasRunner ? (
+        <p className="muted small">실행기 입력을 먼저 이으면 여기서 스킬을 붙일 수 있습니다.</p>
+      ) : skills.data ? (
+        <>
+          {available.length > 0 ? (
+            <div className="row">
+              <label htmlFor={id} className="sr-only">
+                붙일 스킬
+              </label>
+              <select id={id} className="grow" value={choice} onChange={(e) => setChoice(e.target.value)}>
+                <option value="">스킬 고르기</option>
+                {available.map((skill) => (
+                  <option key={skill.id} value={skill.id}>
+                    {skill.name}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn btn-small" disabled={!choice} data-testid="chain-skill-attach" onClick={() => attach(choice)}>
+                + 붙이기
+              </button>
+            </div>
+          ) : (
+            <p className="muted small" data-testid="chain-skills-empty">
+              {STAGE_LABELS[stage]} 단계에 쓸 수 있는 스킬이 {attached.length > 0 ? "더 " : ""}없습니다.{" "}
+              <GuardedLink href="/design/skills/">스킬 화면</GuardedLink>에서 켜거나 신뢰를 확인하세요.
+            </p>
+          )}
+          <button type="button" className="link-button small" onClick={() => setAdding(true)} data-testid="chain-skill-add">
+            새 스킬 들여오기
+          </button>
+          {adding && (
+            <SkillAddDialog
+              initialTab="marketplace"
+              stages={[stage]}
+              onClose={() => setAdding(false)}
+              onSaved={(result) => {
+                setAdding(false);
+                skills.reload();
+                if (usable(result.skill, stage)) attach(result.skill.id);
+              }}
+            />
+          )}
+        </>
+      ) : (
+        !skills.error && <p className="muted small">불러오는 중…</p>
+      )}
+      {problem && (
+        <p className="warn-text small" role="alert">
+          {problem}
+        </p>
+      )}
+    </fieldset>
+  );
+}

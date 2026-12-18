@@ -7,14 +7,16 @@ import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavaila
 import { CANVAS_HEIGHT, FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
 import { RunStartDialog, useQuickRun } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
-import { SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
+import { ChainSkillsField, SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
 import { StringListField } from "@/components/StringListField";
 import { useApi } from "@/components/SessionProvider";
 import { ApiError, errorText } from "@/lib/api";
 import {
   addNode,
   aiNodesFed,
+  attachSkill,
   convertToNewNodes,
+  detachSkill,
   edgeKey,
   groupByCategory,
   indexIssues,
@@ -24,6 +26,7 @@ import {
   portTypeTitle,
   removeEdge,
   removeNode,
+  runnerChainOf,
   issueText,
   placesLikeRunner,
   upgradeOf,
@@ -31,6 +34,7 @@ import {
   setParams,
   specOf,
   typeKey,
+  type ChainEditResult,
   type NodeTypeIndex,
 } from "@/lib/graph";
 import { useLeaveGuard, useLoad } from "@/lib/hooks";
@@ -678,6 +682,16 @@ function NodeProperties({
   for (const field of parsed?.skillFields ?? []) skillValues[field.name] = skillIdsFrom(node.params[field.name]);
   for (const field of parsed?.listFields ?? []) skillValues[field.name] = stringListFrom(node.params[field.name]);
   // 실행기 노드: 고른 실행기가 이 컴퓨터에 준비됐는지(고를 수는 있되 경고, 설계 P3 3.1)
+  // 스킬을 줄에서 받는 AI 작업 노드: 줄의 스킬을 보이고 여기서 붙이고 뺀다
+  const chain = runnerChainOf(graph, index, node.id);
+  const applyChain = (preview: ChainEditResult, edit: (g: Graph) => ChainEditResult): string | null => {
+    if (!preview.ok) return preview.reason;
+    onChange((g) => {
+      const result = edit(g);
+      return result.ok ? result.graph : g;
+    });
+    return null;
+  };
   const runner = spec ? runnerSummary(spec, { ...node, params: { ...node.params, ...values } }) : null;
   const state = runner ? runnerState(tools, runner.runner) : null;
 
@@ -765,6 +779,16 @@ function NodeProperties({
           onChange={(next) => onChange((g) => setParams(g, node.id, { ...values, ...skillValues, [field.name]: next }))}
         />
         ),
+      )}
+      {spec?.skillsFromRunner === true && spec.skillStage && (
+        <ChainSkillsField
+          stage={spec.skillStage}
+          attached={chain.skills.filter((s, i) => chain.skills.findIndex((o) => o.skillId === s.skillId) === i)}
+          hasRunner={graph.edges.some((e) => !e.loop && e.to.node === node.id && spec.inputs.some((p) => p.type === "runner" && p.name === e.to.port))}
+          idPrefix={`param-${node.id}-chain`}
+          onAttach={(skillId) => applyChain(attachSkill(graph, index, node.id, skillId), (g) => attachSkill(g, index, node.id, skillId))}
+          onDetach={(skillNodeId) => applyChain(detachSkill(graph, index, node.id, skillNodeId), (g) => detachSkill(g, index, node.id, skillNodeId))}
+        />
       )}
       {parsed?.listFields.map((field) => (
         <StringListField
