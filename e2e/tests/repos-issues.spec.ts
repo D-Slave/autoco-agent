@@ -1,7 +1,7 @@
 // 레포 작업 공간: 첫 화면은 레포(왼쪽 레포 목록), 레포를 누르면 GitHub 이슈(가짜 gh, PR은 빠짐)와 이슈별 진행 상태,
-// 이슈를 누르면 이슈 상세(왼쪽 레포 목록 없이 캔버스가 중심). 실행이 없으면 흐름이 편집 캔버스로 열려(오른쪽은 노드 추가 메뉴) 노드를 이번 실행에만
-// 고치고, [실행]하면 레포·이슈 번호를 채워 바로 시작한다. 같은 화면에서 진행 단계 줄·캔버스·승인 상자·단계 표를 보고 승인하고,
-// [다시 고쳐 실행]은 그 실행의 그래프를 편집으로 다시 연다. 왼쪽 목록에는 승인 대기 수가 보인다.
+// 이슈를 누르면 이슈 상세: 맨 위 제목 한 줄, 그 아래 캔버스와 오른쪽 노드 추가 메뉴뿐(왼쪽 레포 목록 없음). 캔버스는 늘 고칠 수 있어
+// 노드를 누르면 아래 칸에 속성, 고친 것은 이번 실행에만 쓰고 [▶ 이대로 실행]은 레포·이슈 번호를 채워 바로 시작한다. 실행하면 캔버스
+// 노드 색, 도구줄 아래 승인 상자, 이번 실행(단계 줄·단계 표)이 같은 화면에 보이고 그 자리에서 승인한다. 왼쪽 목록에는 승인 대기 수.
 // 이슈 화면의 설계 시작은 레포·이슈가 고정된 설계 양식을 열고, 시작하면 같은 이슈 화면으로 돌아온다.
 import { expect, test } from "@playwright/test";
 import { canvasNode, EXAMPLE_FLOW_NAME, openWithKey, putFakeApi, removeFakeApi, setClaudeScenario, state } from "./helpers";
@@ -63,10 +63,8 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     await expect(detail.getByRole("heading", { level: 1 })).toContainText("add 함수 문서화");
     await expect(page.getByTestId("repo-side")).toHaveCount(0);
     await expect(page.getByTestId("issue-body")).toContainText("add 함수 사용법을 적는다");
-    // 실행이 없으면 바로 편집 상태(앞선 시험이 이 이슈로 돌린 실행이 있으면 실행 상태 → 다시 고쳐 실행)
-    const reedit = detail.getByTestId("issue-reedit");
-    await expect(detail.getByTestId("issue-workspace").or(reedit)).toBeVisible();
-    if (await reedit.isVisible()) await reedit.click();
+    // 위는 캔버스와 오른쪽 노드 추가 메뉴뿐: 캔버스는 실행이 있든 없든 늘 고칠 수 있다
+    await expect(detail.getByTestId("issue-workspace")).toBeVisible();
     // 지난번에 쓴 흐름이면 이름 뒤에 표시가 붙는다
     const flowSelect = detail.getByTestId("issue-run-flow");
     const exampleId = (await flowSelect.locator("option", { hasText: EXAMPLE_FLOW_NAME }).first().getAttribute("value")) ?? "";
@@ -75,18 +73,22 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     const sidePanel = page.getByTestId("issue-side-panel");
     await expect(sidePanel.getByTestId("palette")).toContainText("노드 추가");
 
-    // 노드를 누르면 오른쪽 칸이 속성으로: 고친 것은 이번 실행에만 쓰고 원본은 그대로
+    // 노드를 누르면 캔버스 아래 칸에 속성(오른쪽은 늘 노드 추가 메뉴): 고친 것은 이번 실행에만 쓰고 원본은 그대로
     await canvasNode(page, "design").click();
-    await page.locator("#param-design-extraInstructions").fill("이번 실행만 쓰는 지시");
-    await expect(toolbar.getByTestId("run-copy-edited")).toBeVisible();
-    await expect(page.getByTestId("validation")).toHaveAttribute("data-valid", "true");
-    await sidePanel.getByTestId("back-to-palette").click();
+    const nodePanel = page.getByTestId("issue-node-panel");
+    await nodePanel.locator("#param-design-extraInstructions").fill("이번 실행만 쓰는 지시");
+    await expect(toolbar.getByTestId("run-copy-edited")).toHaveText("고친 곳 있음");
     await expect(sidePanel.getByTestId("palette")).toBeVisible();
+    const start = toolbar.getByTestId("issue-run-start");
+    await expect(start).toHaveText("▶ 이대로 실행");
+    await expect(start).toBeEnabled();
+    await nodePanel.getByTestId("issue-node-close").click();
+    await expect(nodePanel).toHaveCount(0);
     const flowId = await flowSelect.inputValue();
     // 레포·이슈 번호로 입력이 다 채워지니 창 없이 바로 시작한다
-    await toolbar.getByTestId("issue-run-start").click();
+    await start.click();
 
-    // 같은 이슈 화면에 실행이 들어온다: 진행 단계 줄 → 캔버스(오른쪽은 단계 상세 안내) → 승인 상자 → 단계 표
+    // 같은 이슈 화면에 실행이 들어온다: 캔버스 노드 색 → 도구줄 아래 승인 상자 → 이번 실행(단계 줄·단계 표)
     await page.waitForURL(/\/repos\/issue\/\?id=[0-9a-f]{32}&n=1&run=[0-9a-f]{32}$/);
     const run = detail.getByTestId("run-detail");
     const firstRunId = new URL(page.url()).searchParams.get("run") ?? "";
@@ -98,30 +100,31 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     expect(runGraph.inputs).toMatchObject({ repo: "octo/hello", issue: 1 });
     const original = await (await page.request.get(`${state().baseUrl}/api/flows/${flowId}/export`)).text();
     expect(original).not.toContain("이번 실행만 쓰는 지시");
-    await expect(run.getByTestId("run-side-hint")).toBeVisible();
     await expect(run.getByTestId("step-table")).toContainText("design");
-    const approval = run.getByTestId("approval-box");
+    const approval = page.getByTestId("approval-box");
     await expect(approval).toBeVisible({ timeout: 30_000 });
+    await expect(canvasNode(page, "approve")).toHaveAttribute("data-status", "WAITING_HUMAN");
     await expect(page.getByTestId("stage-line").locator('[data-node="approve"]')).toHaveAttribute("data-status", "WAITING_HUMAN");
     await expect(approval.getByTestId("spec-report")).toBeVisible();
+    // 실행이 도는 동안(승인 대기 포함)은 새로 실행할 수 없다
+    await expect(start).toBeDisabled();
+    // 노드를 누르면 아래 칸에 속성(그 실행의 그래프: 고친 지시 그대로)과 그 노드의 이번 실행 결과
+    await canvasNode(page, "design").click();
+    await expect(nodePanel.locator("#param-design-extraInstructions")).toHaveValue("이번 실행만 쓰는 지시");
+    await expect(nodePanel.getByTestId("issue-node-result").getByTestId("step-detail")).toBeVisible();
+    await nodePanel.getByTestId("issue-node-close").click();
     // 왼쪽 목록(레포 화면): 승인 대기가 하나 늘었다
     await detail.locator(".breadcrumb a").first().click();
     await expect(waitingBadge).toHaveText(String(waitingBefore + 1), { timeout: 20_000 });
     await page.goBack();
     await page.waitForURL(/&run=[0-9a-f]{32}$/);
 
-    // 승인 → 설계 PR까지 끝나면 이슈는 끝남, 실행 기록에 PR
+    // 승인 → 설계 PR까지 끝나면 이슈는 끝남, 실행 기록에 PR, 다시 실행할 수 있다
     await approval.getByRole("button", { name: "승인" }).click();
     await expect(page.getByTestId("stage-line").locator('[data-node="pr"]')).toHaveAttribute("data-status", "SUCCEEDED", { timeout: 40_000 });
+    await expect(canvasNode(page, "pr")).toHaveAttribute("data-status", "SUCCEEDED");
     await expect(page.getByTestId("issue-runs")).toContainText("PR #7");
-
-    // 다시 고쳐 실행: 그 실행의 그래프(이번 실행에 고친 것 포함)를 편집으로 연다. 편집 닫기로 실행 보기로 돌아온다
-    await run.getByTestId("issue-reedit").click();
-    await expect(toolbar.getByTestId("run-copy-edited")).toBeVisible();
-    await canvasNode(page, "design").click();
-    await expect(page.locator("#param-design-extraInstructions")).toHaveValue("이번 실행만 쓰는 지시");
-    await toolbar.getByTestId("issue-run-edit-close").click();
-    await expect(detail.getByTestId("run-detail")).toBeVisible();
+    await expect(start).toBeEnabled();
 
     // 이슈 목록에서도 끝남
     await detail.locator(".breadcrumb a").first().click();
@@ -135,7 +138,7 @@ test("레포 → 이슈 목록 → 이슈 상세에서 실행하고 그 자리�
     await expect(designForm.getByTestId("design-fixed-issue")).toHaveText("octo/hello #1");
     await designForm.getByRole("button", { name: "설계 시작" }).click();
     await page.waitForURL(/\/repos\/issue\/\?id=[0-9a-f]{32}&n=1&run=[0-9a-f]{32}$/);
-    const designApproval = detail.getByTestId("run-detail").getByTestId("approval-box");
+    const designApproval = page.getByTestId("approval-box");
     await expect(designApproval).toBeVisible({ timeout: 30_000 });
     await designApproval.getByRole("button", { name: "반려" }).click();
     await expect(page.getByTestId("stage-line").locator('[data-node="approve"]')).toHaveAttribute("data-status", "REJECTED", { timeout: 20_000 });
