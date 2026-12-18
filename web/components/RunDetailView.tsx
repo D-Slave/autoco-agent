@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ApprovalBox } from "@/components/ApprovalBox";
 import { useLimits } from "@/components/BudgetViews";
@@ -15,7 +15,7 @@ import { ApiError, errorText } from "@/lib/api";
 import { formatAmount, limitTokens } from "@/lib/budget";
 import { COST_NOTE, formatCost, formatDuration, formatMs, formatTime, formatTokens, stepErrorHint, stepErrorTitle, sumUsage, totalTokens } from "@/lib/format";
 import { portTypeTitle, specOf, type NodeTypeIndex } from "@/lib/graph";
-import { maxIteration, type StreamStatus } from "@/lib/runEvents";
+import { maxIteration, type RunViewAction, type StreamStatus } from "@/lib/runEvents";
 import {
   isTerminalRun,
   type Graph,
@@ -84,97 +84,34 @@ export function issuePageOf(inputs: Record<string, unknown>, repos: Repo[]): { h
   return found ? { href: issueHref(found.id, issue), label: `${found.repo} #${issue}` } : null;
 }
 
-/** 실행 상세. `embedded`면 이슈 화면 안에 넣는 모양(제목이 한 단계 낮고 main이 아님, 단계 표는 캔버스 아래, `actions`는 머리 줄 단추).
- * `onChange`는 실행·단계 상태가 바뀔 때. */
-export function RunDetailView({
-  runId,
-  embedded = false,
-  onChange,
-  actions,
-}: {
-  runId: string;
-  embedded?: boolean;
-  onChange?: () => void;
-  actions?: ReactNode;
-}) {
-  const api = useApi();
-  const repos = useRepos(!embedded);
+/** 실행 상세 화면. */
+export function RunDetailView({ runId }: { runId: string }) {
+  const repos = useRepos(true);
   const nodeTypes = useNodeTypes();
-  const limits = useLimits();
   const { state, error, dispatch, refresh } = useRunStream(runId);
   const [selected, setSelected] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [cancelling, setCancelling] = useState(false);
 
   const run = state.run;
-  const statusByNode = useMemo(() => {
-    const map: Record<string, StepStatus> = {};
-    for (const step of run?.steps ?? []) map[step.nodeId] = step.status;
-    return map;
-  }, [run]);
-  // 되돌림이 일어나면(새 회차) 쓴 횟수·지난 회차를 서버에서 다시 읽는다(SSE 단계 이벤트에는 없다)
-  const iterationNow = maxIteration(run);
-  useEffect(() => {
-    if (iterationNow > 0) void refresh();
-  }, [iterationNow, refresh]);
-  const signature = run ? `${run.status}|${run.steps.map((s) => `${s.nodeId}:${s.status}`).join(",")}` : "";
-  const onChangeRef = useRef(onChange);
-  useEffect(() => {
-    onChangeRef.current = onChange;
-  });
-  useEffect(() => {
-    if (signature) onChangeRef.current?.();
-  }, [signature]);
-  const iterationByNode = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const step of run?.steps ?? []) map[step.nodeId] = step.iteration ?? 0;
-    return map;
-  }, [run]);
+  const statusByNode = useStatusByNode(run);
+  const iterationByNode = useIterationByNode(run);
+  useIterationRefresh(run, refresh);
 
   if (error && !run) {
     const notFound = error instanceof ApiError && error.code === "RUN_NOT_FOUND";
-    const Wrapper = embedded ? "section" : "main";
     return (
-      <Wrapper>
+      <main>
         {notFound ? <Notice tone="warn">실행이 없습니다.</Notice> : <ErrorBox error={error} onRetry={() => void refresh()} />}
-        {!embedded && <GuardedLink href="/runs/">실행 목록으로</GuardedLink>}
-      </Wrapper>
+        <GuardedLink href="/runs/">실행 목록으로</GuardedLink>
+      </main>
     );
   }
   if (!run) return <p className="muted">불러오는 중…</p>;
 
-  const waiting = run.steps.filter((s) => s.status === "WAITING_HUMAN");
   const selectedStep = run.steps.find((s) => s.nodeId === selected) ?? null;
-  const terminal = isTerminalRun(run.status);
-
-  const cancel = async () => {
-    if (!window.confirm("이 실행을 취소할까요? 돌고 있는 단계의 프로세스를 끝냅니다.")) return;
-    setCancelling(true);
-    setActionError(null);
-    try {
-      await api.post<RunDetail>(`/api/runs/${encodeURIComponent(run.id)}/cancel`);
-      dispatch({ type: "cancel-requested", runId: run.id });
-    } catch (err) {
-      setActionError(errorText(err));
-      if (err instanceof ApiError && err.code === "RUN_FINISHED") void refresh();
-    } finally {
-      setCancelling(false);
-    }
-  };
-
-  const onStale = () => {
-    setActionError("이 단계는 이미 결정됐습니다. 새로 고칩니다.");
-    void refresh();
-  };
-
-  const totals = sumUsage([...run.steps, ...(run.history ?? [])].map((s) => s.usage));
-  const runLimit = limits.data?.limits.run ?? null;
-
-  const Wrapper = embedded ? "section" : "main";
-  const Title = embedded ? "h2" : "h1";
-  const issuePage = embedded ? null : issuePageOf(run.inputs, repos.data?.repos ?? []);
+  const issuePage = issuePageOf(run.inputs, repos.data?.repos ?? []);
   return (
-    <Wrapper className={embedded ? "run-detail run-embedded" : "run-detail"} data-testid="run-detail" data-run={run.id}>
+    <main className="run-detail" data-testid="run-detail" data-run={run.id}>
       {issuePage && (
         <p className="small" data-testid="run-issue-link">
           <GuardedLink href={issuePage.href}>← {issuePage.label} 이슈 화면</GuardedLink>
@@ -182,52 +119,13 @@ export function RunDetailView({
       )}
       <div className="page-head">
         <div>
-          <Title>
+          <h1>
             {run.flowName} <span className="muted small">v{run.flowVersion}</span>
-          </Title>
-          <p className="muted small">
-            실행 <code>{run.id.slice(0, 8)}</code> · 만든 시각 {formatTime(run.createdAt)} · 걸린 시간{" "}
-            {formatDuration(run.startedAt, run.finishedAt)}
-            {run.waitingMs ? ` (승인 대기 ${formatMs(run.waitingMs)})` : ""}
-          </p>
-          {totals && (
-            <p className="muted small" data-testid="run-totals" title={COST_NOTE}>
-              합계: 토큰 {formatTokens(totalTokens(totals))}(입력 {totals.inputTokens.toLocaleString()} · 출력{" "}
-              {totals.outputTokens.toLocaleString()}
-              {totals.cacheReadInputTokens > 0 ? ` · 캐시 읽기 ${totals.cacheReadInputTokens.toLocaleString()}` : ""}) · 비용(추정){" "}
-              {formatCost(totals.costUsd, totals.costComplete)} · 모델 단계 {totals.modelSteps}
-              {totals.partialSteps ? (
-                <span data-testid="partial-steps" title="모델 결과가 끝까지 오지 않은 단계는 흐름 중에 센 토큰만 있고 비용은 모를 수 있습니다">
-                  {" "}
-                  (도중까지 센 단계 {totals.partialSteps})
-                </span>
-              ) : null}
-              {runLimit && (runLimit.tokens !== null || runLimit.costUsd !== null) ? (
-                <span data-testid="run-limit" title="실행 한 번 한도. 토큰은 입력+출력+캐시 쓰기로 셉니다(캐시 읽기 뺌)">
-                  {" "}
-                  · 실행 한도{" "}
-                  {[
-                    runLimit.tokens !== null ? `토큰 ${formatAmount("tokens", limitTokens(totals))} / ${formatAmount("tokens", runLimit.tokens)}` : null,
-                    runLimit.costUsd !== null ? `비용 ${formatAmount("costUsd", totals.costUsd ?? 0)} / ${formatAmount("costUsd", runLimit.costUsd)}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              ) : null}
-            </p>
-          )}
+          </h1>
+          <RunFacts run={run} />
         </div>
         <div className="row">
-          {actions}
-          <StatusBadge status={run.status} />
-          <span className={`stream stream-${state.stream}`} data-testid="stream-status">
-            {STREAM_LABELS[state.stream]}
-          </span>
-          {!terminal && (
-            <button type="button" className="btn btn-danger" disabled={cancelling || run.cancelRequested} onClick={() => void cancel()}>
-              {run.cancelRequested ? "취소 요청됨" : cancelling ? "취소하는 중…" : "취소"}
-            </button>
-          )}
+          <RunStatusControls run={run} stream={state.stream} dispatch={dispatch} refresh={refresh} onError={setActionError} />
         </div>
       </div>
 
@@ -250,17 +148,7 @@ export function RunDetailView({
         )}
         <aside className="side-panel">
           {selectedStep && nodeTypes.data ? (
-            <StepDetail
-              step={selectedStep}
-              history={(run.history ?? []).filter((s) => s.nodeId === selectedStep.nodeId)}
-              stepRef={{ runId: run.id, stepId: selectedStep.id, workDirRemoved: run.workDirRemoved }}
-              index={nodeTypes.data.index}
-              portTypes={nodeTypes.data.response.portTypes}
-            />
-          ) : embedded ? (
-            <p className="muted small" data-testid="run-side-hint">
-              캔버스에서 노드를 누르면 그 단계의 입력·결과·로그가 여기 보입니다. 단계 표는 캔버스 아래에 있습니다.
-            </p>
+            <NodeRunResult run={run} nodeId={selectedStep.nodeId} />
           ) : (
             <StepTable steps={run.steps} onSelect={setSelected} />
           )}
@@ -268,10 +156,161 @@ export function RunDetailView({
       </div>
 
       {actionError && <Notice tone="warn">{actionError}</Notice>}
-      {waiting.map((step) => {
-        const subjects = approvalSubjects(run, step);
-        const index = nodeTypes.data?.index;
-        return (
+      <RunApprovals run={run} dispatch={dispatch} refresh={refresh} onError={setActionError} />
+      <RunInputs run={run} />
+      {run.workDirRemoved && <p className="muted small">보관 기간이 지나 작업 폴더를 지웠습니다.</p>}
+
+      <LogPanel logs={state.logs} dropped={state.droppedLogs} selectedNode={selected} onClearFilter={() => setSelected(null)} />
+    </main>
+  );
+}
+
+/** 노드별 단계 상태(캔버스 색). */
+export function useStatusByNode(run: RunDetail | null): Record<string, StepStatus> {
+  return useMemo(() => {
+    const map: Record<string, StepStatus> = {};
+    for (const step of run?.steps ?? []) map[step.nodeId] = step.status;
+    return map;
+  }, [run]);
+}
+
+/** 노드별 현재 회차. */
+export function useIterationByNode(run: RunDetail | null): Record<string, number> {
+  return useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const step of run?.steps ?? []) map[step.nodeId] = step.iteration ?? 0;
+    return map;
+  }, [run]);
+}
+
+/** 되돌림이 일어나면(새 회차) 쓴 횟수·지난 회차를 서버에서 다시 읽는다(SSE 단계 이벤트에는 없다). */
+export function useIterationRefresh(run: RunDetail | null, refresh: () => Promise<void>) {
+  const iterationNow = maxIteration(run);
+  useEffect(() => {
+    if (iterationNow > 0) void refresh();
+  }, [iterationNow, refresh]);
+}
+
+/** 실행·단계 상태가 바뀔 때마다 부른다(이슈 화면이 목록을 새로 읽는다). */
+export function useRunChanged(run: RunDetail | null, onChange: (() => void) | undefined) {
+  const signature = run ? `${run.status}|${run.steps.map((s) => `${s.nodeId}:${s.status}`).join(",")}` : "";
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  });
+  useEffect(() => {
+    if (signature) onChangeRef.current?.();
+  }, [signature]);
+}
+
+/** 실행 id·시각·걸린 시간과 토큰·비용 합계. */
+export function RunFacts({ run }: { run: RunDetail }) {
+  const limits = useLimits();
+  const totals = sumUsage([...run.steps, ...(run.history ?? [])].map((s) => s.usage));
+  const runLimit = limits.data?.limits.run ?? null;
+  return (
+    <>
+      <p className="muted small">
+        실행 <code>{run.id.slice(0, 8)}</code> · 만든 시각 {formatTime(run.createdAt)} · 걸린 시간 {formatDuration(run.startedAt, run.finishedAt)}
+        {run.waitingMs ? ` (승인 대기 ${formatMs(run.waitingMs)})` : ""}
+      </p>
+      {totals && (
+        <p className="muted small" data-testid="run-totals" title={COST_NOTE}>
+          합계: 토큰 {formatTokens(totalTokens(totals))}(입력 {totals.inputTokens.toLocaleString()} · 출력 {totals.outputTokens.toLocaleString()}
+          {totals.cacheReadInputTokens > 0 ? ` · 캐시 읽기 ${totals.cacheReadInputTokens.toLocaleString()}` : ""}) · 비용(추정){" "}
+          {formatCost(totals.costUsd, totals.costComplete)} · 모델 단계 {totals.modelSteps}
+          {totals.partialSteps ? (
+            <span data-testid="partial-steps" title="모델 결과가 끝까지 오지 않은 단계는 흐름 중에 센 토큰만 있고 비용은 모를 수 있습니다">
+              {" "}
+              (도중까지 센 단계 {totals.partialSteps})
+            </span>
+          ) : null}
+          {runLimit && (runLimit.tokens !== null || runLimit.costUsd !== null) ? (
+            <span data-testid="run-limit" title="실행 한 번 한도. 토큰은 입력+출력+캐시 쓰기로 셉니다(캐시 읽기 뺌)">
+              {" "}
+              · 실행 한도{" "}
+              {[
+                runLimit.tokens !== null ? `토큰 ${formatAmount("tokens", limitTokens(totals))} / ${formatAmount("tokens", runLimit.tokens)}` : null,
+                runLimit.costUsd !== null ? `비용 ${formatAmount("costUsd", totals.costUsd ?? 0)} / ${formatAmount("costUsd", runLimit.costUsd)}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          ) : null}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** 상태 뱃지·실시간 표시·취소 단추. */
+export function RunStatusControls({
+  run,
+  stream,
+  dispatch,
+  refresh,
+  onError,
+}: {
+  run: RunDetail;
+  stream: StreamStatus;
+  dispatch: (action: RunViewAction) => void;
+  refresh: () => Promise<void>;
+  onError: (message: string | null) => void;
+}) {
+  const api = useApi();
+  const [cancelling, setCancelling] = useState(false);
+  const cancel = async () => {
+    if (!window.confirm("이 실행을 취소할까요? 돌고 있는 단계의 프로세스를 끝냅니다.")) return;
+    setCancelling(true);
+    onError(null);
+    try {
+      await api.post<RunDetail>(`/api/runs/${encodeURIComponent(run.id)}/cancel`);
+      dispatch({ type: "cancel-requested", runId: run.id });
+    } catch (err) {
+      onError(errorText(err));
+      if (err instanceof ApiError && err.code === "RUN_FINISHED") void refresh();
+    } finally {
+      setCancelling(false);
+    }
+  };
+  return (
+    <>
+      <StatusBadge status={run.status} />
+      <span className={`stream stream-${stream}`} data-testid="stream-status">
+        {STREAM_LABELS[stream]}
+      </span>
+      {!isTerminalRun(run.status) && (
+        <button type="button" className="btn btn-danger" disabled={cancelling || run.cancelRequested} onClick={() => void cancel()}>
+          {run.cancelRequested ? "취소 요청됨" : cancelling ? "취소하는 중…" : "취소"}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** 사람 승인을 기다리는 단계마다 승인 상자(무엇을 승인하는지 앞 단계 출력과 함께). */
+export function RunApprovals({
+  run,
+  dispatch,
+  refresh,
+  onError,
+}: {
+  run: RunDetail;
+  dispatch: (action: RunViewAction) => void;
+  refresh: () => Promise<void>;
+  onError: (message: string | null) => void;
+}) {
+  const nodeTypes = useNodeTypes();
+  const index = nodeTypes.data?.index;
+  const onStale = () => {
+    onError("이 단계는 이미 결정됐습니다. 새로 고칩니다.");
+    void refresh();
+  };
+  return (
+    <>
+      {run.steps
+        .filter((s) => s.status === "WAITING_HUMAN")
+        .map((step) => (
           <ApprovalBox
             key={step.id}
             runId={run.id}
@@ -280,7 +319,7 @@ export function RunDetailView({
             onDecided={(updated) => dispatch({ type: "step-updated", step: updated })}
             onStale={onStale}
           >
-            {subjects.map(({ port, fromPort, source, value }) => {
+            {approvalSubjects(run, step).map(({ port, fromPort, source, value }) => {
               const spec = index ? specOf(index, { type: source.nodeType, typeVersion: source.typeVersion }) : undefined;
               const outPort = spec?.outputs.find((p) => p.name === fromPort);
               return (
@@ -288,48 +327,61 @@ export function RunDetailView({
                   <h4>
                     {outPort?.title ?? port} <span className="muted small">{source.nodeId}</span>
                   </h4>
-                  <OutputValue
-                    type={outPort?.type ?? port}
-                    value={value}
-                    step={{ runId: run.id, stepId: source.id, workDirRemoved: run.workDirRemoved }}
-                  />
+                  <OutputValue type={outPort?.type ?? port} value={value} step={{ runId: run.id, stepId: source.id, workDirRemoved: run.workDirRemoved }} />
                 </div>
               );
             })}
           </ApprovalBox>
-        );
-      })}
-
-      {embedded && <StepTable steps={run.steps} onSelect={setSelected} below />}
-      <dl className="kv small">
-        {Object.entries(run.inputs).map(([key, value]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            <dd>{typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value)}</dd>
-          </div>
         ))}
-        {triggerText(run.trigger) && (
-          <div>
-            <dt>시작</dt>
-            <dd>{triggerText(run.trigger)}</dd>
-          </div>
-        )}
-        <div>
-          <dt>흐름</dt>
-          <dd>
-            <GuardedLink href={`/flows/edit/?id=${encodeURIComponent(run.flowId)}`}>편집 화면</GuardedLink>
-            <span className="muted"> (실행은 시작 때의 사본으로 돈다)</span>
-          </dd>
-        </div>
-      </dl>
-      {run.workDirRemoved && <p className="muted small">보관 기간이 지나 작업 폴더를 지웠습니다.</p>}
-
-      <LogPanel logs={state.logs} dropped={state.droppedLogs} selectedNode={selected} onClearFilter={() => setSelected(null)} />
-    </Wrapper>
+    </>
   );
 }
 
-function StepTable({ steps, onSelect, below = false }: { steps: Step[]; onSelect: (nodeId: string) => void; below?: boolean }) {
+/** 실행 입력·시작 방식·흐름 편집 링크. */
+function RunInputs({ run }: { run: RunDetail }) {
+  return (
+    <dl className="kv small">
+      {Object.entries(run.inputs).map(([key, value]) => (
+        <div key={key}>
+          <dt>{key}</dt>
+          <dd>{typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value)}</dd>
+        </div>
+      ))}
+      {triggerText(run.trigger) && (
+        <div>
+          <dt>시작</dt>
+          <dd>{triggerText(run.trigger)}</dd>
+        </div>
+      )}
+      <div>
+        <dt>흐름</dt>
+        <dd>
+          <GuardedLink href={`/flows/edit/?id=${encodeURIComponent(run.flowId)}`}>편집 화면</GuardedLink>
+          <span className="muted"> (실행은 시작 때의 사본으로 돈다)</span>
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+/** 그 노드의 이번 실행 결과(입력·결과·로그·지난 회차). 이 실행에 없는 노드면 안내. */
+export function NodeRunResult({ run, nodeId }: { run: RunDetail; nodeId: string }) {
+  const nodeTypes = useNodeTypes();
+  const step = run.steps.find((s) => s.nodeId === nodeId);
+  if (!step) return <p className="muted small" data-testid="step-missing">이 실행에는 이 노드가 없습니다(실행 뒤에 더한 노드).</p>;
+  if (!nodeTypes.data) return null;
+  return (
+    <StepDetail
+      step={step}
+      history={(run.history ?? []).filter((s) => s.nodeId === nodeId)}
+      stepRef={{ runId: run.id, stepId: step.id, workDirRemoved: run.workDirRemoved }}
+      index={nodeTypes.data.index}
+      portTypes={nodeTypes.data.response.portTypes}
+    />
+  );
+}
+
+export function StepTable({ steps, onSelect, below = false }: { steps: Step[]; onSelect: (nodeId: string) => void; below?: boolean }) {
   return (
     <section className={below ? "step-table-below" : undefined} data-testid={below ? "step-table" : undefined}>
       <h3>단계</h3>
@@ -496,7 +548,7 @@ function UsageView({ usage }: { usage: NonNullable<Step["usage"]> }) {
   return <p className="muted small">사용량: {parts.join(" · ")}</p>;
 }
 
-function LogPanel({
+export function LogPanel({
   logs,
   dropped,
   selectedNode,

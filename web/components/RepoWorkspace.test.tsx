@@ -133,10 +133,14 @@ describe("이슈 상세", () => {
     const picker = (await screen.findByTestId("issue-run-flow")) as HTMLSelectElement;
     expect(picker.value).toBe("flow-1");
     expect([...picker.options].map((o) => o.value)).toEqual(["flow-1"]);
-    // 오른쪽 칸은 노드 추가 메뉴, 실행이 없으니 편집 닫기는 없다
+    // 오른쪽 칸은 노드 추가 메뉴뿐, 실행 단추는 캔버스 아래 도구줄에
     const side = await screen.findByTestId("issue-side-panel");
     expect(within(side).getByTestId("palette").textContent).toContain("노드 추가");
-    expect(screen.queryByTestId("issue-run-edit-close")).toBeNull();
+    expect(within(side).queryByTestId("validation")).toBeNull();
+    expect(screen.getByTestId("issue-run-start").textContent).toBe("▶ 이대로 실행");
+    // 맨 위는 제목 한 줄, 설계 시작·본문은 아래 이슈 칸에
+    expect(screen.getByTestId("issue-titlebar").textContent).toContain("SNS 공유 카드");
+    expect(within(screen.getByTestId("issue-info")).getByTestId("issue-design")).toBeTruthy();
   });
 
   it("바로 실행할 흐름이 없으면 흐름 화면으로 안내한다", async () => {

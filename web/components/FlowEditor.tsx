@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GuardedLink } from "@/components/AppShell";
 import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavailable } from "@/components/common";
-import { CANVAS_HEIGHT, FlowCanvas, PALETTE_MIME } from "@/components/FlowCanvas";
+import { CANVAS_HEIGHT, FlowCanvas, PALETTE_MIME, type FlowCanvasProps } from "@/components/FlowCanvas";
 import { RunStartDialog, useQuickRun } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
 import { ChainSkillsField, SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
@@ -73,18 +73,35 @@ export function nameProblem(name: string): string | null {
 
 type Banner = { tone: "bad" | "warn" | "ok" | "info"; text: string } | null;
 
-/** 이슈 화면 안에 연 편집: 고친 그래프는 이번 실행에만 쓰고 흐름 원본은 저장하지 않는다. */
+/** 이슈 화면 안에 연 편집: 고친 그래프는 이번 실행에만 쓰고 흐름 원본은 저장하지 않는다.
+ * 위는 캔버스와 오른쪽 노드 추가 메뉴뿐, 도구줄·승인·고른 노드·실행 정보는 캔버스 아래에 차례로 놓는다. */
 export interface IssueRunTarget {
   repo: string;
   issue: number;
   /** 흐름 고르기(도구줄 맨 앞) */
   picker?: ReactNode;
-  /** 흐름 대신 이 그래프로 시작한다(지난 실행을 다시 고쳐 실행). 처음부터 "이번 실행용으로 고침" */
+  /** 흐름 대신 이 그래프로 연다(지난 실행의 그래프). "원래대로"도 이 그래프로 돌린다 */
   initialGraph?: Graph;
+  /** 고치지 않은 동안 캔버스에 보일 지난 실행의 상태(노드 색·회차·되돌림 횟수) */
+  overlay?: Pick<FlowCanvasProps, "statusByNode" | "iterationByNode" | "loops">;
+  /** 지금 실행을 시작할 수 없는 이유(실행이 도는 중·승인 대기). 있으면 실행 단추를 막는다 */
+  runBlocked?: string | null;
+  /** 고른 노드(주면 부모가 들고 있다: 단계 표에서 고르기) */
+  selectedNodeId?: string | null;
+  onSelectNode?: (nodeId: string | null) => void;
+  /** 도구줄 바로 아래(승인 상자) */
+  afterToolbar?: ReactNode;
+  /** 고른 노드 칸 오른쪽: 그 노드의 이번 실행 결과 */
+  nodeResult?: (nodeId: string) => ReactNode;
+  /** 맨 아래(이번 실행 요약·단계 표·로그) */
+  footer?: ReactNode;
   /** 실행을 시작했다(이슈 화면이 그 실행을 보인다) */
   onStarted: (run: RunDetail) => void;
-  /** 편집을 닫고 실행 보기로(없으면 닫기 단추 없음). 고친 것은 버린다 */
-  onClose?: () => void;
+}
+
+/** 두 그래프가 같은지(이슈 화면에서 흐름 원본과 달라 이번 실행에 그래프를 보낼지). */
+export function sameGraph(a: Graph, b: Graph): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** 이슈 화면의 흐름 실행 편집: 고른 흐름을 그 화면 안의 캔버스로 열어 노드를 더하고 고친 뒤 이번 실행에만 반영해 실행한다. */
@@ -158,9 +175,11 @@ function EditorBody({
   const [saved, setSaved] = useState<Flow>(initial);
   const [name, setName] = useState(initial.name);
   const [graph, setGraph] = useState<Graph>(target?.initialGraph ?? initial.graph);
-  const [dirty, setDirty] = useState(target?.initialGraph !== undefined);
+  const [dirty, setDirty] = useState(false);
   const [validation, setValidation] = useState<Validation>(initial.validation);
-  const [selected, setSelectedNode] = useState<string | null>(null);
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const selected = target?.onSelectNode ? (target.selectedNodeId ?? null) : localSelected;
+  const setSelectedNode = target?.onSelectNode ?? setLocalSelected;
   const [selectedEdge, setSelectedEdgeKey] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
   const [toggling, setToggling] = useState(false);
@@ -195,8 +214,10 @@ function EditorBody({
   };
 
   // 편집하면 잠시 뒤 서버 검증(POST /api/flows/validate)으로 문제 목록을 새로 고친다
+  // 지난 실행의 그래프로 열었으면 고치기 전에도 한 번 검증한다
+  const unchecked = !dirty && graph !== saved.graph && target?.initialGraph === graph;
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !unchecked) return;
     const seq = ++validateSeq.current;
     const timer = window.setTimeout(() => {
       api.post<Validation>("/api/flows/validate", { graph }).then(
@@ -209,7 +230,7 @@ function EditorBody({
       );
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [api, graph, dirty]);
+  }, [api, graph, dirty, unchecked]);
 
   const issues = useMemo(() => indexIssues(validation.issues), [validation]);
   const nameError = nameProblem(name);
@@ -364,20 +385,75 @@ function EditorBody({
 
   // 고친 것을 버리고 흐름 원본으로 돌린다
   const resetCopy = () => {
-    setGraph(saved.graph);
-    setValidation(saved.validation);
+    setGraph(target?.initialGraph ?? saved.graph);
+    if (!target?.initialGraph) setValidation(saved.validation);
     setDirty(false);
     setSelected(null);
     setSelectedEdge(null);
     setFitKey((k) => k + 1);
   };
 
+  // 이슈 화면: 고치지 않은 동안 지난 실행의 상태를 노드 색으로
+  const overlay = target && !dirty ? target.overlay : undefined;
+  const canvas = (
+        <FlowCanvas
+          graph={graph}
+          index={index}
+          portTypes={portTypes}
+          editable
+          height={CANVAS_HEIGHT}
+          selectedNodeId={selected}
+          onSelectNode={setSelected}
+          selectedEdge={selectedEdge}
+          onSelectEdge={setSelectedEdge}
+          sandboxUnavailable={sandboxUnavailable}
+          tools={tools}
+          skills={skillList.data?.skills}
+          fitKey={fitKey}
+          issues={issues}
+          onGraphChange={changeGraph}
+          onReject={(reason) => setBanner({ tone: "warn", text: reason })}
+          onDropType={dropType}
+          statusByNode={overlay?.statusByNode}
+          iterationByNode={overlay?.iterationByNode}
+          loops={overlay?.loops}
+        />
+  );
+  const propsView = selectedNode ? (
+            <NodeProperties
+              key={selectedNode.id}
+              nodeId={selectedNode.id}
+              graph={graph}
+              index={index}
+              portTypes={portTypes}
+              tools={tools}
+              issues={issues.byNode.get(selectedNode.id) ?? []}
+              onChange={changeGraph}
+              onRemove={() => {
+                changeGraph((g) => removeNode(g, selectedNode.id));
+                setSelected(null);
+              }}
+            />
+          ) : selectedEdge && graph.edges.some((e) => edgeKey(e) === selectedEdge) ? (
+            <EdgeProperties
+              key={selectedEdge}
+              edgeId={selectedEdge}
+              graph={graph}
+              index={index}
+              issues={graph.edges.flatMap((e, i) => (edgeKey(e) === selectedEdge ? (issues.byEdge.get(i) ?? []) : []))}
+              onChange={changeGraph}
+              onRemove={() => {
+                changeGraph((g) => removeEdge(g, selectedEdge));
+                setSelectedEdge(null);
+              }}
+            />) : null;
+
   const toolbar = target ? (
     <div className="editor-toolbar" data-testid="issue-run-toolbar">
       {target.picker ?? <strong className="flow-name-text">{saved.name}</strong>}
       {dirty && (
         <span className="badge tone-warn" data-testid="run-copy-edited">
-          이번 실행용으로 고침
+          고친 곳 있음
         </span>
       )}
       <span className="spacer" />
@@ -387,11 +463,6 @@ function EditorBody({
       <button type="button" className="btn" onClick={() => void saveAsNew()} disabled={copying || !dirty} title="고친 흐름을 새 흐름으로 저장합니다(원본은 그대로)">
         {copying ? "저장하는 중…" : "새 흐름으로 저장"}
       </button>
-      {target.onClose && (
-        <button type="button" className="btn" onClick={target.onClose} data-testid="issue-run-edit-close" title="편집을 닫고 실행을 봅니다(고친 것은 버립니다)">
-          편집 닫기
-        </button>
-      )}
       <button
         type="button"
         className="btn btn-primary"
@@ -403,13 +474,13 @@ function EditorBody({
             graph,
             index,
             initialValues: { repo: target.repo, issue: target.issue },
-            sendGraph: dirty,
+            sendGraph: !sameGraph(graph, saved.graph),
           })
         }
-        disabled={!validation.valid || quick.busy}
-        title={!validation.valid ? "검증 문제를 고치세요" : `${target.repo} #${target.issue}로 바로 실행합니다`}
+        disabled={!validation.valid || quick.busy || Boolean(target.runBlocked)}
+        title={target.runBlocked ?? (!validation.valid ? "검증 문제를 고치세요" : `${target.repo} #${target.issue}로 바로 실행합니다`)}
       >
-        {quick.busy ? "시작하는 중…" : dirty ? "고친 흐름으로 실행" : "실행"}
+        {quick.busy ? "시작하는 중…" : "▶ 이대로 실행"}
       </button>
     </div>
   ) : null;
@@ -417,6 +488,14 @@ function EditorBody({
   const Wrapper = target ? "section" : "main";
   return (
     <Wrapper className={target ? "editor issue-run-editor" : "editor"} data-testid={target ? "issue-run-editor" : undefined}>
+      {target && (
+        <div className="editor-grid issue-editor-grid">
+          {canvas}
+          <aside className="side-panel" data-testid="issue-side-panel">
+            <Palette nodeTypes={nodeTypes} onAdd={addByClick} menu />
+          </aside>
+        </div>
+      )}
       {toolbar ?? (
       <div className="editor-toolbar">
         <GuardedLink href="/flows/" className="btn btn-small">
@@ -527,80 +606,52 @@ function EditorBody({
       )}
       {banner && <Notice tone={banner.tone}>{banner.text}</Notice>}
 
-      <div className={target ? "editor-grid issue-editor-grid" : "editor-grid"}>
-        {!target && <Palette nodeTypes={nodeTypes} onAdd={addByClick} />}
-        <FlowCanvas
-          graph={graph}
-          index={index}
-          portTypes={portTypes}
-          editable
-          height={CANVAS_HEIGHT}
-          selectedNodeId={selected}
-          onSelectNode={setSelected}
-          selectedEdge={selectedEdge}
-          onSelectEdge={setSelectedEdge}
-          sandboxUnavailable={sandboxUnavailable}
-          tools={tools}
-          skills={skillList.data?.skills}
-          fitKey={fitKey}
-          issues={issues}
-          onGraphChange={changeGraph}
-          onReject={(reason) => setBanner({ tone: "warn", text: reason })}
-          onDropType={dropType}
-        />
-        <aside className="side-panel" data-testid={target ? "issue-side-panel" : undefined}>
-          {target && (selectedNode || selectedEdge) && (
-            <button
-              type="button"
-              className="link-button small"
-              data-testid="back-to-palette"
-              onClick={() => {
-                setSelected(null);
-                setSelectedEdge(null);
-              }}
-            >
-              ← 노드 추가 메뉴
-            </button>
+      {!target && (
+        <div className="editor-grid">
+          <Palette nodeTypes={nodeTypes} onAdd={addByClick} />
+          {canvas}
+          <aside className="side-panel">
+            {propsView ?? (
+              <p className="muted">
+                노드를 누르면 속성이 보입니다. 왼쪽에서 노드를 끌어 놓고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 이으세요. 리뷰·검사의 지적을 앞 노드의
+                되돌림(↺) 입력으로 이으면 되돌림 연결(점선)이 됩니다.
+              </p>
+            )}
+            <ValidationList validation={validation} onSelect={setSelected} runCopy={false} />
+          </aside>
+        </div>
+      )}
+      {target && (
+        <>
+          {!validation.valid && <ValidationList validation={validation} onSelect={setSelected} runCopy />}
+          {target.afterToolbar}
+          {propsView && (
+            <section className="issue-node-panel" data-testid="issue-node-panel">
+              <div className="issue-node-props">
+                {propsView}
+                <button
+                  type="button"
+                  className="link-button small"
+                  data-testid="issue-node-close"
+                  onClick={() => {
+                    setSelected(null);
+                    setSelectedEdge(null);
+                  }}
+                >
+                  닫기
+                </button>
+              </div>
+              {selectedNode && target.nodeResult && (
+                <div className="issue-node-result" data-testid="issue-node-result">
+                  <h3>이번 실행 결과</h3>
+                  {target.nodeResult(selectedNode.id)}
+                </div>
+              )}
+            </section>
           )}
-          {selectedNode ? (
-            <NodeProperties
-              key={selectedNode.id}
-              nodeId={selectedNode.id}
-              graph={graph}
-              index={index}
-              portTypes={portTypes}
-              tools={tools}
-              issues={issues.byNode.get(selectedNode.id) ?? []}
-              onChange={changeGraph}
-              onRemove={() => {
-                changeGraph((g) => removeNode(g, selectedNode.id));
-                setSelected(null);
-              }}
-            />
-          ) : selectedEdge && graph.edges.some((e) => edgeKey(e) === selectedEdge) ? (
-            <EdgeProperties
-              key={selectedEdge}
-              edgeId={selectedEdge}
-              graph={graph}
-              index={index}
-              issues={graph.edges.flatMap((e, i) => (edgeKey(e) === selectedEdge ? (issues.byEdge.get(i) ?? []) : []))}
-              onChange={changeGraph}
-              onRemove={() => {
-                changeGraph((g) => removeEdge(g, selectedEdge));
-                setSelectedEdge(null);
-              }}
-            />
-          ) : target ? (
-            <Palette nodeTypes={nodeTypes} onAdd={addByClick} menu />
-          ) : (
-            <p className="muted">
-              노드를 누르면 속성이 보입니다. 왼쪽에서 노드를 끌어 놓고, 출력 포트(오른쪽 점)에서 입력 포트(왼쪽 점)로 이으세요. 리뷰·검사의 지적을 앞 노드의
-              되돌림(↺) 입력으로 이으면 되돌림 연결(점선)이 됩니다.
-            </p>
-          )}
-          <ValidationList validation={validation} onSelect={setSelected} runCopy={target !== null} />
-        </aside>
-      </div>
+          {target.footer}
+        </>
+      )}
 
       {showRun && (
         <RunStartDialog flowId={saved.id} flowName={saved.name} graph={saved.graph} index={index} onClose={() => setShowRun(false)} onStarted={startRun} />

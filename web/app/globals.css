@@ -1699,13 +1699,57 @@ textarea {
 .stage.tone-neutral {
   color: var(--muted);
 }
-.run-embedded {
-  border-top: 1px solid var(--border);
-  padding-top: 0.75rem;
+/* 이슈 화면: 맨 위 제목 한 줄, 그 아래 캔버스와 노드 추가 메뉴, 나머지는 캔버스 아래 */
+.issue-titlebar {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
 }
-.run-embedded h2 {
+.issue-titlebar .issue-heading {
   font-size: 1.15rem;
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.issue-run-editor .editor-toolbar {
+  margin-top: 0.6rem;
+}
+.issue-node-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  margin-top: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: var(--surface);
+}
+.issue-node-result h3 {
+  margin-top: 0;
+}
+@media (max-width: 900px) {
+  .issue-node-panel {
+    grid-template-columns: 1fr;
+  }
+}
+.issue-run-summary {
+  border-top: 1px solid var(--border);
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+}
+.issue-run-summary h2 {
+  font-size: 1.15rem;
+  margin: 0;
+}
+.issue-info {
+  margin-top: 1.25rem;
+}
+.issue-info h2 {
+  font-size: 1rem;
 }
 .issue-runs {
   margin-top: 1.25rem;
