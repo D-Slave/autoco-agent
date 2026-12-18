@@ -460,6 +460,108 @@ textarea {
   max-height: max(48rem, calc(100vh - 13rem));
   overflow: auto;
 }
+/* 단계 블록(간단히 보기): 블록 카드 한 줄 + 오른쪽 꺼진 블록 */
+.stage-grid {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+@media (max-width: 1100px) {
+  .stage-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.stage-board {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  min-height: 14rem;
+}
+.stage-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+.stage-item {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+.stage-arrow {
+  color: var(--muted);
+  align-self: center;
+}
+.stage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  width: 11rem;
+  min-height: 6.5rem;
+  padding: 0.6rem 0.7rem;
+  text-align: left;
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+.stage-card:hover {
+  border-color: var(--primary);
+}
+.stage-card.selected {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.stage-card.stage-off {
+  border-style: dashed;
+  opacity: 0.55;
+}
+.stage-card.stage-bad {
+  border-color: var(--bad);
+}
+.stage-title {
+  font-weight: 600;
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.stage-line {
+  color: var(--muted);
+}
+.stage-loops {
+  margin: 0.75rem 0 0;
+}
+.stage-settings {
+  margin-top: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  max-width: 44rem;
+}
+.segmented {
+  display: inline-flex;
+}
+.segmented .btn {
+  border-radius: 0;
+}
+.segmented .btn:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.segmented .btn:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.segmented .btn.active {
+  background: var(--primary);
+  color: var(--primary-text);
+  border-color: var(--primary);
+}
 /* 이슈 화면 편집: 캔버스 + 오른쪽 칸(노드 추가 메뉴·속성) */
 .issue-editor-grid {
   grid-template-columns: minmax(0, 1fr) 320px;

@@ -56,6 +56,9 @@ test("열쇠 주소로 세션을 열고 예제 흐름을 편집·저장한다", 
 
   await row.getByRole("link", { name: EXAMPLE_FLOW_NAME }).click();
   await page.waitForURL(/\/flows\/edit\/\?id=/);
+  // 예제는 단계 블록으로 열린다(설계 → PR). 노드 그래프는 자세히 보기에서
+  await expect(page.getByTestId("stage-board")).toBeVisible();
+  await page.getByTestId("view-detail").click();
   await expect(canvasNode(page, "pr")).toBeVisible();
   await expect(page.locator(".editor-toolbar")).toContainText("버전 1");
   // 처음 열면 흐름 전체가 캔버스 안에 보인다(노드 일부만 재고 최대로 확대된 채 열리면 안 된다)

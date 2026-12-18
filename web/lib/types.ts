@@ -1,3 +1,5 @@
+import type { Stages } from "@/lib/stages";
+
 // API 모양(docs/specs/2026-12-06-p0-api.md). 서버가 보내는 글(이름·이슈·모델 글·로그)은 신뢰하지 않는 글이다.
 
 export type PortTypeName = string;
@@ -154,6 +156,8 @@ export interface Flow {
   imported?: boolean;
   /** 트리거 노드 종류(없으면 null). */
   trigger?: string | null;
+  /** 단계 설정(저장한 것, 없으면 그래프에서 짐작한 것). 블록으로 나타낼 수 없는 흐름이면 null. 옛 서버엔 없다. */
+  stages?: Stages | null;
 }
 
 export interface FlowSummary {

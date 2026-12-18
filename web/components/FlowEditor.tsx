@@ -7,6 +7,7 @@ import { ErrorBox, Notice, useEnvironmentTools, useNodeTypes, useSandboxUnavaila
 import { CANVAS_HEIGHT, FlowCanvas, PALETTE_MIME, type FlowCanvasProps } from "@/components/FlowCanvas";
 import { RunStartDialog, useQuickRun } from "@/components/RunStartDialog";
 import { SchemaForm } from "@/components/SchemaForm";
+import { OffBlocks, StageBoard, StageSettings } from "@/components/StageBoard";
 import { ChainSkillsField, SingleSkillField, SkillPickerField, useSkills } from "@/components/SkillPicker";
 import { StringListField } from "@/components/StringListField";
 import { useApi } from "@/components/SessionProvider";
@@ -42,6 +43,7 @@ import { setLeaveGuard } from "@/lib/leaveGuard";
 import { RUNNER_STATE_TEXT, runnerState, runnerSummary } from "@/lib/runners";
 import { skillIdsFrom } from "@/lib/skills";
 import { defaultsOf, parseFormSchema, stringListFrom, validateValues, valuesFrom } from "@/lib/schema";
+import { issuesByBlock, type BlockId, type Stages } from "@/lib/stages";
 import type { Flow, Graph, Issue, NodeTypeSpec, PortTypeInfo, RunDetail, ToolInfo, Validation } from "@/lib/types";
 
 const PERMISSION_TITLES: Record<string, string> = {
@@ -190,6 +192,11 @@ function EditorBody({
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState<Flow | null>(null);
   const validateSeq = useRef(0);
+  // 단계 블록(흐름 편집 화면만): 단계 설정이 있으면 간단히 보기로 연다. 자세히 보기에서 그래프를 고치면 단계 설정을 버린다
+  const [stages, setStages] = useState<Stages | null>(target ? null : (initial.stages ?? null));
+  const [view, setView] = useState<"simple" | "detail">(!target && initial.stages ? "simple" : "detail");
+  const [selectedBlock, setSelectedBlock] = useState<BlockId | null>(null);
+  const simple = view === "simple" && stages !== null;
 
   useLeaveGuard(dirty);
   const sandboxUnavailable = useSandboxUnavailable(graph.nodes.some((n) => specOf(index, n)?.sandboxed === true));
@@ -211,13 +218,42 @@ function EditorBody({
   const changeGraph = (update: (g: Graph) => Graph) => {
     setGraph((g) => update(g));
     setDirty(true);
+    if (stages !== null && !target) {
+      setStages(null);
+      setBanner({
+        tone: "info",
+        text: "노드 그래프를 고쳤습니다. 이 흐름은 간단히 보기로 돌아갈 수 없게 될 수 있습니다(저장한 뒤 다시 열면 블록으로 나타낼 수 있는지 봅니다).",
+      });
+    }
+  };
+
+  // 단계 설정을 고치면 잠시 뒤 서버가 그래프를 만들고 검증한다(POST /api/flows/compile)
+  const compileSeq = useRef(0);
+  const changeStages = (next: Stages) => {
+    setStages(next);
+    setDirty(true);
+    const seq = ++compileSeq.current;
+    window.setTimeout(() => {
+      if (seq !== compileSeq.current) return;
+      api.post<{ graph: Graph; validation: Validation }>("/api/flows/compile", { stages: next }).then(
+        (result) => {
+          if (seq !== compileSeq.current) return;
+          validateSeq.current += 1;
+          setGraph(result.graph);
+          setValidation(result.validation);
+        },
+        (err) => {
+          if (seq === compileSeq.current) setBanner({ tone: "bad", text: errorText(err) });
+        },
+      );
+    }, 300);
   };
 
   // 편집하면 잠시 뒤 서버 검증(POST /api/flows/validate)으로 문제 목록을 새로 고친다
   // 지난 실행의 그래프로 열었으면 고치기 전에도 한 번 검증한다
   const unchecked = !dirty && graph !== saved.graph && target?.initialGraph === graph;
   useEffect(() => {
-    if (!dirty && !unchecked) return;
+    if ((!dirty && !unchecked) || simple) return;
     const seq = ++validateSeq.current;
     const timer = window.setTimeout(() => {
       api.post<Validation>("/api/flows/validate", { graph }).then(
@@ -230,7 +266,7 @@ function EditorBody({
       );
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [api, graph, dirty, unchecked]);
+  }, [api, graph, dirty, unchecked, simple]);
 
   const issues = useMemo(() => indexIssues(validation.issues), [validation]);
   const nameError = nameProblem(name);
@@ -243,12 +279,11 @@ function EditorBody({
     setSaving(true);
     setBanner(null);
     try {
-      const result = await api.put<Flow>(`/api/flows/${encodeURIComponent(saved.id)}`, {
-        name: name.trim(),
-        graph,
-        version,
-      });
+      const body = stages !== null ? { name: name.trim(), stages, version } : { name: name.trim(), graph, version };
+      compileSeq.current += 1;
+      const result = await api.put<Flow>(`/api/flows/${encodeURIComponent(saved.id)}`, body);
       setSaved(result);
+      if (!target) setStages(result.stages ?? null);
       setName(result.name);
       setGraph(result.graph);
       setValidation(result.validation);
@@ -518,6 +553,37 @@ function EditorBody({
         <span className="muted small">버전 {saved.version}</span>
         {dirty && <span className="badge tone-warn">저장 안 됨</span>}
         <span className="spacer" />
+        <div className="segmented" role="group" aria-label="보기">
+          <button
+            type="button"
+            className={`btn btn-small${simple ? " active" : ""}`}
+            aria-pressed={simple}
+            data-testid="view-simple"
+            disabled={stages === null}
+            title={stages === null ? "이 흐름은 단계 블록으로 나타낼 수 없습니다(노드 그래프를 직접 고친 흐름)" : "설계·구현·테스트·PR·병합 블록으로 봅니다"}
+            onClick={() => {
+              setView("simple");
+              setSelected(null);
+              setSelectedEdge(null);
+            }}
+          >
+            간단히
+          </button>
+          <button
+            type="button"
+            className={`btn btn-small${simple ? "" : " active"}`}
+            aria-pressed={!simple}
+            data-testid="view-detail"
+            title="노드 그래프로 봅니다"
+            onClick={() => {
+              setView("detail");
+              setSelectedBlock(null);
+              setFitKey((k) => k + 1);
+            }}
+          >
+            자세히
+          </button>
+        </div>
         <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || !dirty}>
           {saving ? "저장하는 중…" : "저장"}
         </button>
@@ -606,7 +672,35 @@ function EditorBody({
       )}
       {banner && <Notice tone={banner.tone}>{banner.text}</Notice>}
 
-      {!target && (
+      {!target && simple && stages && (
+        <>
+          <div className="editor-grid stage-grid">
+            <StageBoard stages={stages} index={index} selected={selectedBlock} onSelect={setSelectedBlock} issues={issuesByBlock(validation.issues)} />
+            <aside className="side-panel">
+              <OffBlocks stages={stages} onChange={changeStages} onSelect={setSelectedBlock} />
+              {validation.valid ? (
+                <p className="ok-text small" data-testid="stage-valid">
+                  검증 통과
+                </p>
+              ) : (
+                <p className="warn-text small">검증 문제 {validation.issues.length}개(빨간 블록)</p>
+              )}
+            </aside>
+          </div>
+          {selectedBlock && (
+            <StageSettings
+              key={selectedBlock}
+              block={selectedBlock}
+              stages={stages}
+              index={index}
+              issues={issuesByBlock(validation.issues).get(selectedBlock) ?? []}
+              onChange={changeStages}
+              onClose={() => setSelectedBlock(null)}
+            />
+          )}
+        </>
+      )}
+      {!target && !simple && (
         <div className="editor-grid">
           <Palette nodeTypes={nodeTypes} onAdd={addByClick} />
           {canvas}

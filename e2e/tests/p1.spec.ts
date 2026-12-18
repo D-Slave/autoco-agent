@@ -143,6 +143,7 @@ test("흐름을 내보내고 다시 가져오면 꺼진 새 흐름이 된다", a
   await page.waitForURL(/\/flows\/edit\/\?id=/);
   expect(new URL(page.url()).searchParams.get("id")).not.toBe(flowId);
   await expect(page.getByText("가져온 흐름입니다.")).toBeVisible();
+  await page.getByTestId("view-detail").click();
   await expect(canvasNode(page, "implement")).toBeVisible();
   await expect(page.locator(".react-flow__edge-text").filter({ hasText: "↺ 최대 2" })).toHaveCount(3);
 });
