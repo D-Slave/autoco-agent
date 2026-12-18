@@ -447,6 +447,81 @@ export function convertToNewNodes(graph: Graph, index: NodeTypeIndex): ConvertRe
   return { ok: true, graph: next, converted: targets.length, added, skillNodes };
 }
 
+/** 다른 노드와 겹치지 않을 때까지 아래로 내린 자리(노드 한 칸쯤을 겹침으로 본다). */
+function freeSpot(graph: Graph, start: { x: number; y: number }): { x: number; y: number } {
+  const spot = { ...start };
+  for (let i = 0; i < 20 && graph.nodes.some((n) => Math.abs(n.position.x - spot.x) < 220 && Math.abs(n.position.y - spot.y) < 150); i += 1) {
+    spot.y += 160;
+  }
+  return spot;
+}
+
+export type ChainEditResult = { ok: true; graph: Graph } | { ok: false; reason: string };
+
+/** 스킬을 줄에서 받는 AI 작업 노드의 실행기 입력 포트 이름(아니면 null). */
+function runnerInputOf(index: NodeTypeIndex, node: GraphNode | undefined): string | null {
+  const spec = node ? specOf(index, node) : undefined;
+  if (!spec || spec.skillsFromRunner !== true) return null;
+  return spec.inputs.find((p) => p.type === "runner")?.name ?? null;
+}
+
+/**
+ * AI 작업 노드 속성의 "스킬 붙이기": 그 노드의 실행기 입력 바로 앞에 스킬 노드를 하나 끼운다.
+ * 이 노드로 들어오는 연결만 바꾸니, 같은 실행기를 쓰는 다른 AI 작업 노드에는 붙지 않는다.
+ */
+export function attachSkill(graph: Graph, index: NodeTypeIndex, nodeId: string, skillId: string): ChainEditResult {
+  const target = graph.nodes.find((n) => n.id === nodeId);
+  const port = runnerInputOf(index, target);
+  const skillSpec = skillNodeSpec(index);
+  const skillIn = skillSpec?.inputs.find((p) => p.type === "runner");
+  const skillOut = skillSpec?.outputs.find((p) => p.type === "runner");
+  if (!target || port === null) return { ok: false, reason: "실행기 줄에서 스킬을 받는 AI 작업 노드가 아닙니다" };
+  if (!skillSpec || !skillIn || !skillOut) return { ok: false, reason: "이 서버에는 스킬 노드가 없습니다" };
+  const incoming = graph.edges.findIndex((e) => !e.loop && e.to.node === nodeId && e.to.port === port);
+  if (incoming === -1) return { ok: false, reason: "실행기 입력을 먼저 이으세요" };
+  if (chainSkillIds(runnerChainOf(graph, index, nodeId)).includes(skillId)) return { ok: false, reason: "이미 붙은 스킬입니다" };
+  if (graph.nodes.length >= RULE_NODE_LIMIT) return { ok: false, reason: `노드는 ${RULE_NODE_LIMIT}개까지 둘 수 있습니다` };
+  const from = graph.edges[incoming].from;
+  const source = graph.nodes.find((n) => n.id === from.node);
+  const id = nextNodeId(graph, skillSpec.type, true);
+  const start = source
+    ? { x: Math.round((source.position.x + target.position.x) / 2), y: Math.round((source.position.y + target.position.y) / 2) + 120 }
+    : { x: target.position.x - NODE_GAP, y: target.position.y + 120 };
+  const position = freeSpot(graph, start);
+  return {
+    ok: true,
+    graph: {
+      nodes: [...graph.nodes, { id, type: skillSpec.type, typeVersion: skillSpec.typeVersion, params: { skills: [skillId] }, position }],
+      edges: [
+        ...graph.edges.filter((_, i) => i !== incoming),
+        { from, to: { node: id, port: skillIn.name } },
+        { from: { node: id, port: skillOut.name }, to: { node: nodeId, port } },
+      ],
+    },
+  };
+}
+
+/**
+ * AI 작업 노드 속성의 "빼기": 줄의 스킬 노드를 지우고 그 앞뒤를 다시 잇는다.
+ * 그 스킬 노드가 다른 AI 작업 노드에도 스킬을 대면 빼지 않는다(캔버스에서 직접 고친다).
+ */
+export function detachSkill(graph: Graph, index: NodeTypeIndex, nodeId: string, skillNodeId: string): ChainEditResult {
+  const skillNode = graph.nodes.find((n) => n.id === skillNodeId);
+  const spec = skillNode ? specOf(index, skillNode) : undefined;
+  if (!skillNode || spec?.skillRelay !== true) return { ok: false, reason: "스킬 노드가 아닙니다" };
+  const others = aiNodesFed(graph, index, skillNodeId).filter((n) => n.id !== nodeId);
+  if (others.length > 0) {
+    return { ok: false, reason: `이 스킬 노드는 ${others.map((n) => n.id).join(", ")}에도 스킬을 댑니다. 캔버스에서 직접 고치세요` };
+  }
+  const inPort = spec.inputs.find((p) => p.type === "runner")?.name;
+  const incoming = graph.edges.find((e) => !e.loop && e.to.node === skillNodeId && e.to.port === inPort);
+  const outgoing = graph.edges.filter((e) => !e.loop && e.from.node === skillNodeId);
+  const kept = removeNode(graph, skillNodeId);
+  if (!incoming) return { ok: true, graph: kept };
+  const relinked = outgoing.map((e) => ({ from: incoming.from, to: e.to }));
+  return { ok: true, graph: { ...kept, edges: [...kept.edges, ...relinked] } };
+}
+
 /** 검증 이슈 글: 이유가 있으면 덧붙인다. */
 export function issueText(issue: Issue): string {
   const reason = issue.reason && issue.reason in SKILL_REASON_TEXT ? SKILL_REASON_TEXT[issue.reason as keyof typeof SKILL_REASON_TEXT] : undefined;

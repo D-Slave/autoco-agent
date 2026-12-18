@@ -166,3 +166,39 @@ test("P4 전 흐름(속성에 스킬)을 새 노드 모양으로 바꾸면 스�
   await approval.getByRole("button", { name: "반려" }).click();
   await expect(runStatus(page)).toHaveAttribute("data-status", "REJECTED");
 });
+
+test("AI 설계 노드 속성에서 스킬을 붙이면 실행기와 설계 사이에 스킬 노드가 끼워지고, 빼면 다시 바로 잇는다", async ({ page }) => {
+  page.on("dialog", (dialog) => void dialog.accept());
+  await openWithKey(page);
+  await page
+    .getByTestId("flow-table")
+    .locator("tr", { hasText: EXAMPLE_FLOW_NAME })
+    .first()
+    .getByRole("link", { name: EXAMPLE_FLOW_NAME })
+    .click();
+  await page.waitForURL(/\/flows\/edit\/\?id=/);
+  await expect(canvasNode(page, "design")).toBeVisible();
+  const edges = page.locator(".react-flow__edge");
+  await expect(edges).not.toHaveCount(0);
+  const before = await edges.count();
+
+  await canvasNode(page, "design").click();
+  const chain = page.getByTestId("chain-skills");
+  await expect(chain).toContainText("붙은 스킬이 없습니다");
+  // 설계 단계에 쓸 수 있는 스킬만 고를 수 있다(구현용은 목록에 없다)
+  const select = chain.getByLabel("붙일 스킬");
+  await expect(select.locator("option", { hasText: IMPLEMENT_SKILL })).toHaveCount(0);
+  await select.selectOption({ label: DESIGN_SKILL });
+  await chain.getByTestId("chain-skill-attach").click();
+
+  await expect(chain.getByRole("button", { name: `${DESIGN_SKILL} 빼기` })).toBeVisible();
+  await expect(canvasNode(page, "design").getByTestId("skill-count")).toHaveText("스킬 1");
+  await expect(canvasNode(page, "skill").getByTestId("skill-summary")).toContainText(DESIGN_SKILL);
+  await expect(edges).toHaveCount(before + 1);
+  await expect(page.getByTestId("validation")).toHaveAttribute("data-valid", "true");
+
+  await chain.getByRole("button", { name: `${DESIGN_SKILL} 빼기` }).click();
+  await expect(chain).toContainText("붙은 스킬이 없습니다");
+  await expect(canvasNode(page, "skill")).toHaveCount(0);
+  await expect(edges).toHaveCount(before);
+});
