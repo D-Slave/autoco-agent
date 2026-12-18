@@ -26,6 +26,8 @@ class FlowRow(SQLModel, table=True):
     activated_at: datetime | None = None
     # 가져온 뒤 아직 저장하지 않음(태스크 5)
     imported: bool = False
+    # 단계 블록으로 만든 흐름의 단계 설정(JSON). 없으면 그래프만 있는 흐름(단계 블록 설계 2장)
+    stages_json: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
 
 
 class RunRow(SQLModel, table=True):
