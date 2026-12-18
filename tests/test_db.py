@@ -21,7 +21,8 @@ def test_migrations_create_tables_in_wal_mode(tmp_path: Path) -> None:
     assert {"notifications_sent", "repos"} <= tables
     with engine.connect() as connection:
         assert connection.execute(text("PRAGMA journal_mode")).scalar() == "wal"
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0008"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0009"
+    assert "stages_json" in {c["name"] for c in inspect(engine).get_columns("flows")}
     engine.dispose()
 
 
